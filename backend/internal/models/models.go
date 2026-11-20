@@ -1253,3 +1253,31 @@ type SkillAnalyticsResponse struct {
 	Recommendations []string                 `json:"recommendations"`
 	History         []SkillAttemptHistory    `json:"history"`
 }
+
+type ShortlistItem struct {
+	UserID               string    `json:"userId"`
+	InstitutionID        string    `json:"institutionId"`
+	InstitutionName      string    `json:"institutionName"`
+	Country              string    `json:"country"`
+	MinScore             int       `json:"minScore"`
+	RequirementSource    string    `json:"requirementSource,omitempty"`
+	RequirementCheckedAt string    `json:"requirementCheckedAt,omitempty"`
+	Notes                string    `json:"notes,omitempty"`
+	Tier                 string    `json:"tier,omitempty"` // reach | target | safety | unverified | needs_baseline
+	CreatedAt            time.Time `json:"createdAt"`
+}
+
+type SaveShortlistRequest struct {
+	InstitutionID        string `json:"institutionId"`
+	InstitutionName      string `json:"institutionName"`
+	Country              string `json:"country"`
+	MinScore             int    `json:"minScore"`
+	RequirementSource    string `json:"requirementSource"`
+	RequirementCheckedAt string `json:"requirementCheckedAt"`
+	Notes                string `json:"notes"`
+}
+
+type ShortlistResponse struct {
+	Items          []ShortlistItem `json:"items"`
+	EstimatedRange *ScoreRange     `json:"estimatedRange,omitempty"`
+}

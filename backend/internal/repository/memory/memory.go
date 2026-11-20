@@ -37,6 +37,7 @@ type MemoryStorage struct {
 	institutions        map[string]*models.Institution
 	socialAccounts      map[string][]models.SocialAccount    // userID -> []SocialAccount
 	goals               map[string]*models.UserGoal          // userID -> *UserGoal
+	shortlist           map[string]map[string]models.ShortlistItem // userID -> institutionID -> item
 	emailPreferences    map[string]bool                      // userID -> digest enabled
 	calibrationConsents map[string]models.CalibrationConsent // userID -> consent
 	calibrationReviews  map[string][]models.CalibrationReview // evaluationID -> reviews
@@ -79,6 +80,7 @@ func New() *MemoryStorage {
 		institutions:        make(map[string]*models.Institution),
 		socialAccounts:      make(map[string][]models.SocialAccount),
 		goals:               make(map[string]*models.UserGoal),
+		shortlist:           make(map[string]map[string]models.ShortlistItem),
 		emailPreferences:    make(map[string]bool),
 		calibrationConsents: make(map[string]models.CalibrationConsent),
 		calibrationReviews:  make(map[string][]models.CalibrationReview),
@@ -2495,6 +2497,42 @@ func (r *studyMemoryRepo) UpsertGoals(ctx context.Context, goal *models.UserGoal
 	}
 	cp.UpdatedAt = time.Now()
 	r.s.goals[goal.UserID] = &cp
+	return nil
+}
+
+func (r *studyMemoryRepo) ListShortlist(_ context.Context, userID string) ([]models.ShortlistItem, error) {
+	r.s.mu.RLock()
+	defer r.s.mu.RUnlock()
+	m := r.s.shortlist[userID]
+	items := make([]models.ShortlistItem, 0, len(m))
+	for _, it := range m {
+		items = append(items, it)
+	}
+	sort.Slice(items, func(i, j int) bool {
+		return items[i].CreatedAt.After(items[j].CreatedAt)
+	})
+	return items, nil
+}
+
+func (r *studyMemoryRepo) SaveShortlistItem(_ context.Context, item *models.ShortlistItem) error {
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	if item.CreatedAt.IsZero() {
+		item.CreatedAt = time.Now().UTC()
+	}
+	if r.s.shortlist[item.UserID] == nil {
+		r.s.shortlist[item.UserID] = make(map[string]models.ShortlistItem)
+	}
+	r.s.shortlist[item.UserID][item.InstitutionID] = *item
+	return nil
+}
+
+func (r *studyMemoryRepo) RemoveShortlistItem(_ context.Context, userID, institutionID string) error {
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	if m := r.s.shortlist[userID]; m != nil {
+		delete(m, institutionID)
+	}
 	return nil
 }
 

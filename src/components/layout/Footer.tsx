@@ -77,6 +77,11 @@ export const Footer: React.FC = () => {
                   {t.verifyLink} <ArrowUpRight className="w-3 h-3 text-[#D2F544]" />
                 </Link>
               </li>
+              <li>
+                <Link href="/methodology" className="hover:text-white transition-colors flex items-center gap-1">
+                  {locale === 'ru' ? 'Методика оценки' : 'Scoring Methodology'} <ArrowUpRight className="w-3 h-3 text-[#D2F544]" />
+                </Link>
+              </li>
               {user?.role === 'admin' && (
                 <li>
                   <Link href="/admin" className="hover:text-white transition-colors flex items-center gap-1">

@@ -1734,6 +1734,63 @@ func (r *StudyRepo) UpsertGoals(ctx context.Context, goal *models.UserGoal) erro
 	return err
 }
 
+func (r *StudyRepo) ListShortlist(ctx context.Context, userID string) ([]models.ShortlistItem, error) {
+	rows, err := execer(ctx, r.db).QueryContext(ctx, `
+		SELECT user_id, institution_id, institution_name, country, min_score,
+		       COALESCE(requirement_source, ''), COALESCE(requirement_checked_at, ''),
+		       COALESCE(notes, ''), created_at
+		FROM user_shortlist
+		WHERE user_id = $1
+		ORDER BY created_at DESC
+	`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]models.ShortlistItem, 0)
+	for rows.Next() {
+		var it models.ShortlistItem
+		if err := rows.Scan(
+			&it.UserID, &it.InstitutionID, &it.InstitutionName, &it.Country,
+			&it.MinScore, &it.RequirementSource, &it.RequirementCheckedAt,
+			&it.Notes, &it.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, it)
+	}
+	return items, rows.Err()
+}
+
+func (r *StudyRepo) SaveShortlistItem(ctx context.Context, item *models.ShortlistItem) error {
+	if item.CreatedAt.IsZero() {
+		item.CreatedAt = time.Now().UTC()
+	}
+	_, err := execer(ctx, r.db).ExecContext(ctx, `
+		INSERT INTO user_shortlist (
+			user_id, institution_id, institution_name, country, min_score,
+			requirement_source, requirement_checked_at, notes, created_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		ON CONFLICT (user_id, institution_id) DO UPDATE SET
+			institution_name = EXCLUDED.institution_name,
+			country = EXCLUDED.country,
+			min_score = EXCLUDED.min_score,
+			requirement_source = EXCLUDED.requirement_source,
+			requirement_checked_at = EXCLUDED.requirement_checked_at,
+			notes = EXCLUDED.notes
+	`, item.UserID, item.InstitutionID, item.InstitutionName, item.Country, item.MinScore,
+		item.RequirementSource, item.RequirementCheckedAt, item.Notes, item.CreatedAt,
+	)
+	return err
+}
+
+func (r *StudyRepo) RemoveShortlistItem(ctx context.Context, userID, institutionID string) error {
+	_, err := execer(ctx, r.db).ExecContext(ctx, `
+		DELETE FROM user_shortlist WHERE user_id = $1 AND institution_id = $2
+	`, userID, institutionID)
+	return err
+}
+
 func (r *StudyRepo) GetErrors(ctx context.Context, userID string) ([]models.UserErrorItem, error) {
 	query := `
 		SELECT id, user_id, question_type, prompt, user_answer, correct_answer,

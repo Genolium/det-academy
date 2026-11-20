@@ -638,6 +638,81 @@ func (s *StudyService) ExportUserData(ctx context.Context, userID string) (map[s
 	}, nil
 }
 
+func classifyShortlistTier(minScore int, checkedAt string, est *models.ScoreRange) string {
+	if minScore <= 0 || strings.TrimSpace(checkedAt) == "" {
+		return "unverified"
+	}
+	if est == nil || est.High <= 0 {
+		return "needs_baseline"
+	}
+	if est.High < minScore {
+		return "reach"
+	}
+	if est.Low >= minScore {
+		return "safety"
+	}
+	return "target"
+}
+
+func (s *StudyService) GetShortlist(ctx context.Context, userID string) (*models.ShortlistResponse, error) {
+	if userID == "" {
+		return nil, errors.New("authorization required")
+	}
+	items, err := s.storage.Study().ListShortlist(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	sessions, _ := s.catService.GetUserSessions(ctx, userID)
+	var completed []models.TestSession
+	for _, sess := range sessions {
+		if sess.Status == "COMPLETED" && intVal(sess.OverallScore) > 0 {
+			completed = append(completed, sess)
+		}
+	}
+	sort.Slice(completed, func(i, j int) bool {
+		return timeVal(completed[i].CompletedAt).After(timeVal(completed[j].CompletedAt))
+	})
+	estRange := estimateScoreRange(completed)
+	for i := range items {
+		items[i].Tier = classifyShortlistTier(items[i].MinScore, items[i].RequirementCheckedAt, estRange)
+	}
+	return &models.ShortlistResponse{
+		Items:          items,
+		EstimatedRange: estRange,
+	}, nil
+}
+
+func (s *StudyService) SaveShortlistItem(ctx context.Context, userID string, req models.SaveShortlistRequest) (*models.ShortlistItem, error) {
+	if userID == "" {
+		return nil, errors.New("authorization required")
+	}
+	if strings.TrimSpace(req.InstitutionID) == "" || strings.TrimSpace(req.InstitutionName) == "" {
+		return nil, errors.New("institutionId and institutionName are required")
+	}
+	item := &models.ShortlistItem{
+		UserID:               userID,
+		InstitutionID:        strings.TrimSpace(req.InstitutionID),
+		InstitutionName:      strings.TrimSpace(req.InstitutionName),
+		Country:              strings.TrimSpace(req.Country),
+		MinScore:             req.MinScore,
+		RequirementSource:    strings.TrimSpace(req.RequirementSource),
+		RequirementCheckedAt: strings.TrimSpace(req.RequirementCheckedAt),
+		Notes:                strings.TrimSpace(req.Notes),
+		CreatedAt:            time.Now().UTC(),
+	}
+	if err := s.storage.Study().SaveShortlistItem(ctx, item); err != nil {
+		return nil, err
+	}
+	return item, nil
+}
+
+func (s *StudyService) RemoveShortlistItem(ctx context.Context, userID, institutionID string) error {
+	if userID == "" || strings.TrimSpace(institutionID) == "" {
+		return errors.New("institutionId is required")
+	}
+	return s.storage.Study().RemoveShortlistItem(ctx, userID, strings.TrimSpace(institutionID))
+}
+
 // GetPlacement returns the estimated level from the most recent completed
 // diagnostic. It is the onboarding placement test: no extra schema, the short
 // server-driven diagnostic is the source of truth.

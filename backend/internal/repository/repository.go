@@ -177,6 +177,11 @@ type StudyRepository interface {
 	GetGoals(ctx context.Context, userID string) (*models.UserGoal, error)
 	UpsertGoals(ctx context.Context, goal *models.UserGoal) error
 
+	// University Shortlist
+	ListShortlist(ctx context.Context, userID string) ([]models.ShortlistItem, error)
+	SaveShortlistItem(ctx context.Context, item *models.ShortlistItem) error
+	RemoveShortlistItem(ctx context.Context, userID, institutionID string) error
+
 	// Error Notebook
 	GetErrors(ctx context.Context, userID string) ([]models.UserErrorItem, error)
 	GetErrorByID(ctx context.Context, userID, errorID string) (*models.UserErrorItem, error)

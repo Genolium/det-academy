@@ -377,6 +377,9 @@ func main() {
 			r.Delete("/sessions/{id}", authHandler.RevokeActiveSession)
 			r.Get("/export", studyHandler.ExportMyData)
 			r.Delete("/account", authHandler.DeleteMyAccount)
+			r.Get("/shortlist", studyHandler.GetShortlist)
+			r.Put("/shortlist", studyHandler.SaveShortlistItem)
+			r.Delete("/shortlist/{id}", studyHandler.DeleteShortlistItem)
 		})
 
 		// Theory routes (Strictly authenticated progress)

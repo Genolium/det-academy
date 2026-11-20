@@ -629,3 +629,54 @@ func (h *StudyHandler) ExportMyData(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	RespondJSON(w, http.StatusOK, data)
 }
+
+func (h *StudyHandler) GetShortlist(w http.ResponseWriter, r *http.Request) {
+	userID := GetUserIDFromContext(r.Context())
+	if userID == "" {
+		RespondError(w, http.StatusUnauthorized, "authorization required")
+		return
+	}
+	res, err := h.studyService.GetShortlist(r.Context(), userID)
+	if err != nil {
+		RespondError(w, http.StatusInternalServerError, "failed to load shortlist")
+		return
+	}
+	RespondJSON(w, http.StatusOK, res)
+}
+
+func (h *StudyHandler) SaveShortlistItem(w http.ResponseWriter, r *http.Request) {
+	userID := GetUserIDFromContext(r.Context())
+	if userID == "" {
+		RespondError(w, http.StatusUnauthorized, "authorization required")
+		return
+	}
+	var req models.SaveShortlistRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil {
+		RespondError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	item, err := h.studyService.SaveShortlistItem(r.Context(), userID, req)
+	if err != nil {
+		RespondError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	RespondJSON(w, http.StatusOK, item)
+}
+
+func (h *StudyHandler) DeleteShortlistItem(w http.ResponseWriter, r *http.Request) {
+	userID := GetUserIDFromContext(r.Context())
+	if userID == "" {
+		RespondError(w, http.StatusUnauthorized, "authorization required")
+		return
+	}
+	instID := chi.URLParam(r, "id")
+	if instID == "" {
+		RespondError(w, http.StatusBadRequest, "institution id is required")
+		return
+	}
+	if err := h.studyService.RemoveShortlistItem(r.Context(), userID, instID); err != nil {
+		RespondError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	RespondJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+}

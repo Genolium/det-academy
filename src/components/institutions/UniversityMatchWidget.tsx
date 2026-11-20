@@ -3,10 +3,13 @@
 import React, { useEffect, useState, useMemo, useRef } from 'react';
 import Link from 'next/link';
 import { useSettingsStore } from '@/store/useSettingsStore';
+import { useAuthStore } from '@/store/useAuthStore';
+import { api, ShortlistItem } from '@/lib/api';
 import { localizeCountry } from '@/lib/countryNames';
 import { safeHttpUrl } from '@/lib/safe-url';
 import {
   Building2,
+  Bookmark,
   Sparkles,
   Search,
   ExternalLink,
@@ -78,11 +81,56 @@ export const UniversityMatchWidget: React.FC<UniversityMatchWidgetProps> = ({
       setSimulatedScore(currentPredictedScore);
     }
   }, [currentPredictedScore]);
+  const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
   const [activeTier, setActiveTier] = useState<'ALL' | 'IVY' | 'TOP100'>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [catalog, setCatalog] = useState<RankedInstitution[]>([]);
+  const [shortlist, setShortlist] = useState<ShortlistItem[]>([]);
+  const [savingShortlistId, setSavingShortlistId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      setShortlist([]);
+      return;
+    }
+    let mounted = true;
+    api
+      .getShortlist()
+      .then((res) => {
+        if (mounted) setShortlist(res.items || []);
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, [isAuthenticated]);
+
+  const toggleShortlist = async (uni: RankedInstitution) => {
+    if (!isAuthenticated) return;
+    setSavingShortlistId(uni.id);
+    try {
+      const exists = shortlist.some((item) => item.institutionId === uni.id);
+      if (exists) {
+        await api.removeShortlistItem(uni.id);
+        setShortlist((prev) => prev.filter((item) => item.institutionId !== uni.id));
+      } else {
+        await api.saveShortlistItem({
+          institutionId: uni.id,
+          institutionName: uni.name,
+          country: uni.country,
+          minScore: uni.minScore,
+          requirementSource: uni.requirementVerified ? uni.requirementSource : '',
+          requirementCheckedAt: uni.requirementVerified ? uni.requirementCheckedAt : '',
+        });
+        const refreshed = await api.getShortlist();
+        setShortlist(refreshed.items || []);
+      }
+    } finally {
+      setSavingShortlistId(null);
+    }
+  };
 
   // The matcher uses the same catalogue as the interactive map: one model of
   // data, one set of verified coordinates and thresholds.
@@ -305,6 +353,56 @@ export const UniversityMatchWidget: React.FC<UniversityMatchWidgetProps> = ({
         </div>
       </div>
 
+      {/* Persisted Shortlist */}
+      {isAuthenticated && shortlist.length > 0 && (
+        <div className="rounded-2xl border border-[#D2F544]/30 bg-[#0B120E] p-4 space-y-2.5" data-testid="university-shortlist">
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-black uppercase tracking-wider text-[#D2F544]">
+              {t(`Мой шортлист (${shortlist.length})`, `My shortlist (${shortlist.length})`)}
+            </span>
+            <span className="text-[11px] text-neutral-400">
+              {t('Сопоставлено с estimatedRange', 'Matched against estimatedRange')}
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {shortlist.map((entry) => {
+              const tierLabel =
+                entry.tier === 'safety'
+                  ? 'Safety'
+                  : entry.tier === 'target'
+                  ? 'Target'
+                  : entry.tier === 'reach'
+                  ? 'Reach'
+                  : entry.tier === 'unverified'
+                  ? t('Не подтверждён', 'Unverified')
+                  : t('Нет диагностики', 'No baseline');
+              return (
+                <div
+                  key={entry.institutionId}
+                  className="inline-flex items-center gap-2 rounded-xl border border-neutral-800 bg-neutral-900 px-3 py-1.5 text-xs text-white"
+                >
+                  <span className="font-bold">{entry.institutionName}</span>
+                  {entry.minScore > 0 && (
+                    <span className="text-neutral-400 font-mono">{entry.minScore}+</span>
+                  )}
+                  <span className="rounded-md bg-neutral-800 px-1.5 py-0.5 text-[10px] font-bold text-[#D2F544]">
+                    {tierLabel}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void api.removeShortlistItem(entry.institutionId).then(() => setShortlist((prev) => prev.filter((i) => i.institutionId !== entry.institutionId)))}
+                    className="text-neutral-500 hover:text-rose-400 font-bold cursor-pointer"
+                    aria-label={t(`Удалить ${entry.institutionName} из шортлиста`, `Remove ${entry.institutionName}`)}
+                  >
+                    ×
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* University Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
         {filteredUniversities.map((uni) => {
@@ -370,6 +468,25 @@ export const UniversityMatchWidget: React.FC<UniversityMatchWidgetProps> = ({
                 </div>
 
                 <div className="flex items-center gap-3">
+                  {isAuthenticated && (
+                    <button
+                      type="button"
+                      disabled={savingShortlistId === uni.id}
+                      onClick={() => void toggleShortlist(uni)}
+                      className={`text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors ${
+                        shortlist.some((item) => item.institutionId === uni.id)
+                          ? 'text-[#D2F544]'
+                          : 'text-neutral-400 hover:text-white'
+                      }`}
+                    >
+                      <Bookmark className="w-3 h-3" />
+                      <span>
+                        {shortlist.some((item) => item.institutionId === uni.id)
+                          ? t('В шортлисте', 'Shortlisted')
+                          : t('В шортлист', 'Shortlist')}
+                      </span>
+                    </button>
+                  )}
                   {safeHttpUrl(uni.requirementSource) && (
                     <a
                       href={safeHttpUrl(uni.requirementSource)!}

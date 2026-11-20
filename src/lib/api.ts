@@ -1663,6 +1663,43 @@ class ApiClient {
     }
   }
 
+  async getShortlist(): Promise<ShortlistResponse> {
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/user/shortlist`);
+    if (!res.ok) {
+      throw new ApiError('Failed to load shortlist', res.status);
+    }
+    return res.json();
+  }
+
+  async saveShortlistItem(item: {
+    institutionId: string;
+    institutionName: string;
+    country: string;
+    minScore: number;
+    requirementSource?: string;
+    requirementCheckedAt?: string;
+    notes?: string;
+  }): Promise<ShortlistItem> {
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/user/shortlist`, {
+      method: 'PUT',
+      body: JSON.stringify(item),
+    });
+    if (!res.ok) {
+      throw new ApiError('Failed to save shortlist item', res.status);
+    }
+    return res.json();
+  }
+
+  async removeShortlistItem(institutionId: string): Promise<void> {
+    const res = await this.authFetch(
+      `${API_BASE_URL}/api/v1/user/shortlist/${encodeURIComponent(institutionId)}`,
+      { method: 'DELETE' }
+    );
+    if (!res.ok) {
+      throw new ApiError('Failed to remove shortlist item', res.status);
+    }
+  }
+
   // --- Stage D: Study Plan, SRS, Error Notebook & Skills ---
 
   async getUserGoals(): Promise<UserGoalsResponse> {
@@ -2098,6 +2135,29 @@ export interface ActiveDeviceSession {
   createdAt: string;
   expiresAt: string;
   isCurrent: boolean;
+}
+
+export interface ShortlistItem {
+  userId: string;
+  institutionId: string;
+  institutionName: string;
+  country: string;
+  minScore: number;
+  requirementSource?: string;
+  requirementCheckedAt?: string;
+  notes?: string;
+  tier?: 'reach' | 'target' | 'safety' | 'unverified' | 'needs_baseline';
+  createdAt: string;
+}
+
+export interface ShortlistResponse {
+  items: ShortlistItem[];
+  estimatedRange?: {
+    low: number;
+    high: number;
+    confidence: 'low' | 'medium' | 'high';
+    basis: string;
+  };
 }
 
 export const api = new ApiClient();
