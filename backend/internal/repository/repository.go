@@ -252,6 +252,14 @@ type LeaderboardQueryRepository interface {
 	TopMockLeaderboard(ctx context.Context, limit int) ([]LeaderboardUserScore, error)
 }
 
+type CalibrationRepository interface {
+	ListCalibrationQueue(ctx context.Context, skill, reviewerID string, limit int) ([]models.CalibrationQueueItem, error)
+	UpsertCalibrationReview(ctx context.Context, review *models.CalibrationReview) error
+	GetEvaluationSkill(ctx context.Context, evaluationID string) (string, error)
+	ListEvaluatedCalibrationItems(ctx context.Context, skill string) ([]models.CalibrationQueueItem, error)
+	GetConsentedMediaAsset(ctx context.Context, assetID string) (*models.MediaAsset, error)
+}
+
 type Storage interface {
 	Users() UserRepository
 	Theory() TheoryRepository
@@ -266,6 +274,7 @@ type Storage interface {
 	RefreshTokens() RefreshTokenRepository
 	Limits() LimitRepository
 	Analytics() AnalyticsRepository
+	Calibration() CalibrationRepository
 	Ping(ctx context.Context) error
 	Close() error
 }

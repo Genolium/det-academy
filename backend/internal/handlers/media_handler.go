@@ -22,9 +22,10 @@ import (
 )
 
 type MediaHandler struct {
-	catService *service.CATService
-	store      blob.Store
-	limits     *service.LimitGuard
+	catService         *service.CATService
+	calibrationService *service.CalibrationService
+	store              blob.Store
+	limits             *service.LimitGuard
 }
 
 func NewMediaHandler(catService *service.CATService, uploadDir string) *MediaHandler {
@@ -32,6 +33,10 @@ func NewMediaHandler(catService *service.CATService, uploadDir string) *MediaHan
 		catService: catService,
 		store:      blob.NewFromEnv(uploadDir),
 	}
+}
+
+func (h *MediaHandler) SetCalibrationService(cal *service.CalibrationService) {
+	h.calibrationService = cal
 }
 
 // UploadAudio handles audio file uploads from MediaRecorder for Speaking tasks.
@@ -230,9 +235,34 @@ func (h *MediaHandler) ServeAudio(w http.ResponseWriter, r *http.Request) {
 		RespondError(w, http.StatusNotFound, "Audio file not found")
 		return
 	}
+	h.serveAudioFile(w, r, cleanFilename, asset.FilePath)
+}
 
+// ServeCalibrationAudio streams consented student audio to admins reviewing calibration items.
+// GET /api/v1/admin/calibration/audio/{filename}
+func (h *MediaHandler) ServeCalibrationAudio(w http.ResponseWriter, r *http.Request) {
+	if h.calibrationService == nil {
+		RespondError(w, http.StatusServiceUnavailable, "Calibration service unavailable")
+		return
+	}
+	filename := chi.URLParam(r, "filename")
+	if filename == "" {
+		RespondError(w, http.StatusBadRequest, "Missing filename")
+		return
+	}
+	cleanFilename := filepath.Base(filename)
+	assetID := strings.TrimSuffix(cleanFilename, filepath.Ext(cleanFilename))
+	asset, err := h.calibrationService.GetConsentedMediaAsset(r.Context(), assetID)
+	if err != nil || asset == nil {
+		RespondError(w, http.StatusNotFound, "Consented calibration audio not found")
+		return
+	}
+	h.serveAudioFile(w, r, cleanFilename, asset.FilePath)
+}
+
+func (h *MediaHandler) serveAudioFile(w http.ResponseWriter, r *http.Request, cleanFilename, rawPath string) {
 	root := filepath.Clean(h.store.Root())
-	filePath := filepath.Clean(asset.FilePath)
+	filePath := filepath.Clean(rawPath)
 	if !strings.HasPrefix(filePath, root+string(os.PathSeparator)) {
 		RespondError(w, http.StatusNotFound, "Audio file not found")
 		return

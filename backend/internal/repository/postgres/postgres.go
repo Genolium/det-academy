@@ -33,6 +33,7 @@ type PostgresStorage struct {
 	refreshTokens     *RefreshTokenRepo
 	limits            *LimitRepo
 	analytics         *AnalyticsRepo
+	calibration       *CalibrationRepo
 }
 
 func New(dbURL string) (*PostgresStorage, error) {
@@ -65,6 +66,7 @@ func New(dbURL string) (*PostgresStorage, error) {
 		refreshTokens:     &RefreshTokenRepo{db: db},
 		limits:            &LimitRepo{db: db},
 		analytics:         &AnalyticsRepo{db: db},
+		calibration:       &CalibrationRepo{db: db},
 	}
 
 	return s, nil
@@ -115,7 +117,8 @@ func (s *PostgresStorage) OAuthTransactions() repository.OAuthTransactionReposit
 func (s *PostgresStorage) RefreshTokens() repository.RefreshTokenRepository {
 	return s.refreshTokens
 }
-func (s *PostgresStorage) Limits() repository.LimitRepository { return s.limits }
+func (s *PostgresStorage) Limits() repository.LimitRepository          { return s.limits }
+func (s *PostgresStorage) Calibration() repository.CalibrationRepository { return s.calibration }
 func (s *PostgresStorage) Ping(ctx context.Context) error     { return s.db.PingContext(ctx) }
 func (s *PostgresStorage) Close() error                       { return s.db.Close() }
 

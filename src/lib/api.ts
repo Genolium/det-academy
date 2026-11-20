@@ -1583,6 +1583,43 @@ class ApiClient {
     }
   }
 
+  async getAdminCalibrationQueue(
+    skill: 'speaking' | 'writing' | 'all' = 'all',
+    limit = 50
+  ): Promise<{ items: CalibrationQueueItem[]; total: number }> {
+    const res = await this.authFetch(
+      `${API_BASE_URL}/api/v1/admin/calibration/queue?skill=${encodeURIComponent(skill)}&limit=${limit}`
+    );
+    if (!res.ok) {
+      throw new ApiError('Failed to load calibration queue', res.status);
+    }
+    return res.json();
+  }
+
+  async submitAdminCalibrationReview(data: {
+    evaluationId: string;
+    rubricScore: number;
+    notes: string;
+    isAdjudication: boolean;
+  }): Promise<CalibrationReview> {
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/admin/calibration/reviews`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+    if (!res.ok) {
+      throw new ApiError('Failed to submit calibration review', res.status);
+    }
+    return res.json();
+  }
+
+  async getAdminCalibrationReport(): Promise<CalibrationReportResponse> {
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/admin/calibration/report`);
+    if (!res.ok) {
+      throw new ApiError('Failed to load calibration report', res.status);
+    }
+    return res.json();
+  }
+
   // --- Stage D: Study Plan, SRS, Error Notebook & Skills ---
 
   async getUserGoals(): Promise<UserGoalsResponse> {
@@ -1947,6 +1984,68 @@ export interface ArenaLeaderboardEntry {
   ratingSource?: string;
   /** Best completed mock score behind the rating. */
   bestScore?: number;
+}
+
+export interface CalibrationReview {
+  id: string;
+  evaluationId: string;
+  reviewerId: string;
+  skill: 'speaking' | 'writing';
+  rubricScore: number;
+  notes: string;
+  isAdjudication: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CalibrationQueueItem {
+  evaluationId: string;
+  sessionId: string;
+  questionId: string;
+  questionType: string;
+  skill: 'speaking' | 'writing';
+  promptText: string;
+  responseText: string;
+  audioUrl?: string;
+  modelScore: number;
+  modelRubricScore: number;
+  provider: string;
+  evaluatorVersion: string;
+  feedbackStatus: string;
+  createdAt: string;
+  reviews: CalibrationReview[];
+  reviewCount: number;
+  adjudicatedScore?: number;
+  myScore?: number;
+}
+
+export interface CalibrationDriftSlice {
+  evaluatorVersion: string;
+  provider: string;
+  count: number;
+  humanModelQwk: number;
+  mae: number;
+  meanBias: number;
+}
+
+export interface CalibrationSkillMetrics {
+  skill: string;
+  reviewedCount: number;
+  adjudicatedCount: number;
+  humanModelQwk: number;
+  humanHumanQwk: number;
+  pearsonR: number;
+  mae: number;
+  meanBias: number;
+  driftAlert: boolean;
+  driftSlices: CalibrationDriftSlice[];
+}
+
+export interface CalibrationReportResponse {
+  overall: CalibrationSkillMetrics;
+  speaking: CalibrationSkillMetrics;
+  writing: CalibrationSkillMetrics;
+  consentPolicyNote: string;
 }
 
 export const api = new ApiClient();

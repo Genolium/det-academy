@@ -208,6 +208,8 @@ func main() {
 	bannerHandler := handlers.NewBannerHandler(bannerService)
 	institutionHandler := handlers.NewInstitutionHandler(institutionService)
 	adminHandler := handlers.NewAdminHandler(adminService, authService)
+	calibrationService := service.NewCalibrationService(store.Calibration())
+	adminHandler.SetCalibrationService(calibrationService)
 	digestHandler := handlers.NewDigestHandler(digestService)
 	analyticsHandler := handlers.NewAnalyticsHandler(analyticsService)
 	studyHandler := handlers.NewStudyHandler(studyService)
@@ -220,6 +222,7 @@ func main() {
 		mediaUploadDir = "data/media/audio"
 	}
 	mediaHandler := handlers.NewMediaHandler(catService, mediaUploadDir)
+	mediaHandler.SetCalibrationService(calibrationService)
 
 	// Text-to-speech: generated audio is cached forever under the persistent
 	// media volume and served with immutable headers.
@@ -448,6 +451,12 @@ func main() {
 			r.Post("/banners", adminHandler.CreateBanner)
 			r.Put("/banners/{id}", adminHandler.UpdateBanner)
 			r.Delete("/banners/{id}", adminHandler.DeleteBanner)
+			r.Route("/calibration", func(r chi.Router) {
+				r.Get("/queue", adminHandler.GetCalibrationQueue)
+				r.Post("/reviews", adminHandler.SubmitCalibrationReview)
+				r.Get("/report", adminHandler.GetCalibrationReport)
+				r.Get("/audio/{filename}", mediaHandler.ServeCalibrationAudio)
+			})
 		})
 	})
 

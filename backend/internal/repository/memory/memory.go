@@ -39,6 +39,7 @@ type MemoryStorage struct {
 	goals               map[string]*models.UserGoal          // userID -> *UserGoal
 	emailPreferences    map[string]bool                      // userID -> digest enabled
 	calibrationConsents map[string]models.CalibrationConsent // userID -> consent
+	calibrationReviews  map[string][]models.CalibrationReview // evaluationID -> reviews
 	adminAudit          []models.AdminAudit
 	errors              map[string]map[string]*models.UserErrorItem   // userID -> errorID -> *UserErrorItem
 	srsStats            map[string]*models.SRSStats                   // userID -> *SRSStats
@@ -80,6 +81,7 @@ func New() *MemoryStorage {
 		goals:               make(map[string]*models.UserGoal),
 		emailPreferences:    make(map[string]bool),
 		calibrationConsents: make(map[string]models.CalibrationConsent),
+		calibrationReviews:  make(map[string][]models.CalibrationReview),
 		errors:              make(map[string]map[string]*models.UserErrorItem),
 		srsStats:            make(map[string]*models.SRSStats),
 		srsCards:            make(map[string]map[string]*models.SRSCardProgress),
@@ -124,7 +126,8 @@ func (s *MemoryStorage) OAuthTransactions() repository.OAuthTransactionRepositor
 func (s *MemoryStorage) RefreshTokens() repository.RefreshTokenRepository {
 	return &refreshTokenMemoryRepo{s: s}
 }
-func (s *MemoryStorage) Limits() repository.LimitRepository { return &limitMemoryRepo{s: s} }
+func (s *MemoryStorage) Limits() repository.LimitRepository          { return &limitMemoryRepo{s: s} }
+func (s *MemoryStorage) Calibration() repository.CalibrationRepository { return &calibrationMemoryRepo{s: s} }
 func (s *MemoryStorage) Ping(ctx context.Context) error     { return nil }
 func (s *MemoryStorage) Close() error                       { return nil }
 

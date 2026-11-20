@@ -12,8 +12,9 @@ import (
 )
 
 type AdminHandler struct {
-	adminService *service.AdminService
-	authService  *service.AuthService
+	adminService       *service.AdminService
+	authService        *service.AuthService
+	calibrationService *service.CalibrationService
 }
 
 func NewAdminHandler(adminService *service.AdminService, authService *service.AuthService) *AdminHandler {
@@ -21,6 +22,10 @@ func NewAdminHandler(adminService *service.AdminService, authService *service.Au
 		adminService: adminService,
 		authService:  authService,
 	}
+}
+
+func (h *AdminHandler) SetCalibrationService(cal *service.CalibrationService) {
+	h.calibrationService = cal
 }
 
 func (h *AdminHandler) GetStats(w http.ResponseWriter, r *http.Request) {
@@ -243,4 +248,60 @@ func (h *AdminHandler) DeleteBanner(w http.ResponseWriter, r *http.Request) {
 	}
 
 	RespondJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+}
+
+func (h *AdminHandler) GetCalibrationQueue(w http.ResponseWriter, r *http.Request) {
+	if h.calibrationService == nil {
+		RespondError(w, http.StatusServiceUnavailable, "calibration service unavailable")
+		return
+	}
+	skill := r.URL.Query().Get("skill")
+	limit := 50
+	if l, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && l > 0 {
+		limit = l
+	}
+	reviewerID := GetUserIDFromContext(r.Context())
+	items, err := h.calibrationService.ListQueue(r.Context(), skill, reviewerID, limit)
+	if err != nil {
+		RespondError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	RespondJSON(w, http.StatusOK, map[string]interface{}{
+		"items": items,
+		"total": len(items),
+	})
+}
+
+func (h *AdminHandler) SubmitCalibrationReview(w http.ResponseWriter, r *http.Request) {
+	if h.calibrationService == nil {
+		RespondError(w, http.StatusServiceUnavailable, "calibration service unavailable")
+		return
+	}
+	var req models.SubmitCalibrationReviewRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		RespondError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	reviewerID := GetUserIDFromContext(r.Context())
+	review, err := h.calibrationService.SubmitReview(r.Context(), reviewerID, req)
+	if err != nil {
+		RespondError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	h.authService.AuditAdminAction(r.Context(), reviewerID, "calibration.review", req.EvaluationID, RequestIP(r))
+	RespondJSON(w, http.StatusOK, review)
+}
+
+func (h *AdminHandler) GetCalibrationReport(w http.ResponseWriter, r *http.Request) {
+	if h.calibrationService == nil {
+		RespondError(w, http.StatusServiceUnavailable, "calibration service unavailable")
+		return
+	}
+	report, err := h.calibrationService.GetReport(r.Context())
+	if err != nil {
+		log.Printf("[Admin] calibration report error: %v", err)
+		RespondError(w, http.StatusInternalServerError, "failed to compute calibration report")
+		return
+	}
+	RespondJSON(w, http.StatusOK, report)
 }
