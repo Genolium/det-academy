@@ -267,12 +267,24 @@ export const ErrorNotebookWidget: React.FC = () => {
                       <div className="flex items-center justify-between text-[11px]">
                         <span className="text-[#D2F544] font-bold flex items-center gap-1">
                           <Sparkles className="w-3 h-3" />
-                          {ru ? 'Контрольный ввод по памяти' : 'Recall from memory'}
+                          {err.consecutiveSuccesses === 1
+                            ? ru
+                              ? 'Перенос в новый контекст'
+                              : 'Transfer to new context'
+                            : ru
+                            ? 'Контрольный ввод по памяти'
+                            : 'Recall from memory'}
                         </span>
                         <span className="text-neutral-400 text-[10px]">
                           {ru ? 'Прогресс' : 'Progress'}: {err.consecutiveSuccesses}/2
                         </span>
                       </div>
+
+                      {err.consecutiveSuccesses === 1 && err.contextVariants && err.contextVariants[0]?.prompt && (
+                        <div className="rounded-lg border border-[#D2F544]/30 bg-[#D2F544]/10 p-2 text-[11px] text-neutral-100 leading-relaxed">
+                          {err.contextVariants[0].prompt}
+                        </div>
+                      )}
 
                       <div className="flex items-center gap-2">
                         <input

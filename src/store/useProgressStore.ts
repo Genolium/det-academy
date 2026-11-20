@@ -64,7 +64,13 @@ interface ProgressState {
   setTargetDate: (date: string) => Promise<void>;
   setDailyMinutes: (minutes: number) => Promise<void>;
   loadStudyPlan: () => Promise<void>;
-  saveGoals: (goals: { targetScore: number; targetDate: string; dailyMinutes: number }) => Promise<void>;
+  saveGoals: (goals: {
+    targetScore: number;
+    targetDate: string;
+    dailyMinutes: number;
+    timezone?: string;
+    weekdayMinutes?: Record<string, number>;
+  }) => Promise<void>;
   completeDailyTask: (taskId: string) => Promise<void>;
   toggleLessonCompleted: (slug: string) => Promise<void>;
   syncWithBackend: (userId?: string | null) => Promise<void>;
@@ -322,6 +328,8 @@ export const useProgressStore = create<ProgressState>((set, get) => ({
       targetScore: goals.targetScore,
       targetDate: goals.targetDate,
       dailyMinutes: goals.dailyMinutes,
+      timezone: goals.timezone,
+      weekdayMinutes: goals.weekdayMinutes,
     });
     const uid = get().userId;
     if (typeof window !== 'undefined') {

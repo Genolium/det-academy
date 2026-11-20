@@ -12,6 +12,7 @@ import { ErrorNotebookWidget } from '@/components/dashboard/ErrorNotebookWidget'
 import { WeeklyReportCard } from '@/components/dashboard/WeeklyReportCard';
 import { EmailVerificationBanner } from '@/components/dashboard/EmailVerificationBanner';
 import { GoalOnboarding } from '@/components/dashboard/GoalOnboarding';
+import { GuidedSessionRunner } from '@/components/dashboard/GuidedSessionRunner';
 import { XpLeagueCard } from '@/components/dashboard/XpLeagueCard';
 import { DailyLimitsCard } from '@/components/dashboard/DailyLimitsCard';
 import { PlacementCard } from '@/components/dashboard/PlacementCard';
@@ -447,18 +448,24 @@ function DashboardContent() {
 
             {/* Dynamic Daily Plan Tasks */}
             {studyPlan?.tasksToday && studyPlan.tasksToday.length > 0 && (
-              <div className="mt-5 p-4 rounded-2xl bg-neutral-950/70 border border-neutral-800/80 space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <Sparkles className="w-4 h-4 text-[#D2F544]" />
-                    <h3 className="text-xs font-black uppercase tracking-wider text-white">
-                      {d.todayTitle} ({studyPlan.daysRemaining} {d.daysLeft})
-                    </h3>
+              <>
+                <GuidedSessionRunner
+                  tasks={studyPlan.tasksToday}
+                  todayBudgetMinutes={studyPlan.todayBudgetMinutes ?? dailyMinutes}
+                  ru={locale === 'ru'}
+                />
+                <div className="mt-4 p-4 rounded-2xl bg-neutral-950/70 border border-neutral-800/80 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <Sparkles className="w-4 h-4 text-[#D2F544]" />
+                      <h3 className="text-xs font-black uppercase tracking-wider text-white">
+                        {d.todayTitle} ({studyPlan.daysRemaining} {d.daysLeft})
+                      </h3>
+                    </div>
+                    <span className="text-[11px] text-neutral-400">
+                      {d.budget}: <strong>{studyPlan.todayBudgetMinutes ?? dailyMinutes} {d.minutesShort}</strong>
+                    </span>
                   </div>
-                  <span className="text-[11px] text-neutral-400">
-                    {d.budget}: <strong>{dailyMinutes} {d.minutesShort}</strong>
-                  </span>
-                </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {studyPlan.tasksToday.map((task) => (
                     <div
@@ -510,6 +517,7 @@ function DashboardContent() {
                   ))}
                 </div>
               </div>
+              </>
             )}
 
             {/* Quick Actions Footer */}

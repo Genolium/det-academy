@@ -94,12 +94,37 @@ func (s *StudyService) UpdateGoals(ctx context.Context, userID string, req model
 		return nil, errors.New("targetDate must use the YYYY-MM-DD format")
 	}
 
+	tz := strings.TrimSpace(req.Timezone)
+	if tz == "" {
+		tz = "UTC"
+	} else if _, locErr := time.LoadLocation(tz); locErr != nil {
+		return nil, errors.New("timezone must be a valid IANA timezone identifier")
+	}
+
+	var schedule map[string]int
+	if len(req.WeekdayMinutes) > 0 {
+		validDays := map[string]bool{"mon": true, "tue": true, "wed": true, "thu": true, "fri": true, "sat": true, "sun": true}
+		schedule = make(map[string]int, len(req.WeekdayMinutes))
+		for rawDay, mins := range req.WeekdayMinutes {
+			day := strings.ToLower(strings.TrimSpace(rawDay))
+			if !validDays[day] {
+				return nil, fmt.Errorf("invalid weekday key %q", rawDay)
+			}
+			if mins < 0 || mins > 240 {
+				return nil, fmt.Errorf("weekdayMinutes[%s] must be between 0 and 240", day)
+			}
+			schedule[day] = mins
+		}
+	}
+
 	goal := &models.UserGoal{
 		UserID:             userID,
 		TargetScore:        req.TargetScore,
 		TargetDate:         req.TargetDate,
 		DailyMinutes:       req.DailyMinutes,
 		TargetUniversityID: req.TargetUniversityID,
+		Timezone:           tz,
+		WeekdayMinutes:     schedule,
 		UpdatedAt:          time.Now(),
 	}
 
@@ -495,7 +520,8 @@ func (s *StudyService) GetStudyPlan(ctx context.Context, userID string) (*models
 		}
 	}
 
-	tasks = fitTasksToBudget(tasks, goal.DailyMinutes)
+	todayBudget := resolveTodayBudgetMinutes(goal, time.Now())
+	tasks = fitTasksToBudget(tasks, todayBudget)
 	estimatedRange := estimateScoreRange(completedSessions)
 	projectedRange := projectTrajectory(completedSessions, goal.TargetScore, daysRemaining)
 	nextBestAction := buildNextBestAction(errorsList, weakestSkill)
@@ -506,6 +532,9 @@ func (s *StudyService) GetStudyPlan(ctx context.Context, userID string) (*models
 		TargetDate:         goal.TargetDate,
 		DaysRemaining:      daysRemaining,
 		DailyMinutes:       goal.DailyMinutes,
+		TodayBudgetMinutes: todayBudget,
+		Timezone:           goal.Timezone,
+		WeekdayMinutes:     goal.WeekdayMinutes,
 		CurrentEstimate:    currentEstimate,
 		WeakestSkill:       weakestSkill,
 		WeeklyHoursNeeded:  weeklyHours,
@@ -518,6 +547,26 @@ func (s *StudyService) GetStudyPlan(ctx context.Context, userID string) (*models
 		ProjectedRange:     projectedRange,
 		NextBestAction:     nextBestAction,
 	}, nil
+}
+
+func resolveTodayBudgetMinutes(goal *models.UserGoal, now time.Time) int {
+	if goal == nil {
+		return 30
+	}
+	if len(goal.WeekdayMinutes) == 0 {
+		return goal.DailyMinutes
+	}
+	loc := time.UTC
+	if strings.TrimSpace(goal.Timezone) != "" {
+		if loaded, err := time.LoadLocation(goal.Timezone); err == nil {
+			loc = loaded
+		}
+	}
+	key := strings.ToLower(now.In(loc).Weekday().String()[:3])
+	if mins, ok := goal.WeekdayMinutes[key]; ok {
+		return mins
+	}
+	return goal.DailyMinutes
 }
 
 // GetAIUsage aggregates provider calls for the admin dashboard. Prices are
@@ -790,8 +839,17 @@ func (s *StudyService) RecallError(ctx context.Context, userID, errorID, answer 
 		}
 
 		item.Mastered = false
+		if len(item.ContextVariants) == 0 {
+			item.ContextVariants = GenerateContextVariants(item.ErrorCategory, item.Prompt, item.CorrectAnswer, item.ErrorRule)
+		}
 		if err := s.storage.Study().SaveError(ctx, item); err != nil {
 			return nil, err
+		}
+		transferPrompt := ""
+		transferHint := ""
+		if len(item.ContextVariants) > 0 {
+			transferPrompt = item.ContextVariants[0].Prompt
+			transferHint = item.ContextVariants[0].Explanation
 		}
 		return &models.RecallErrorResponse{
 			Success:              true,
@@ -799,7 +857,9 @@ func (s *StudyService) RecallError(ctx context.Context, userID, errorID, answer 
 			Mastered:             false,
 			CorrectAnswer:        item.CorrectAnswer,
 			Explanation:          item.Explanation,
-			Message:              "Верно! Повторите задание в следующем раунде для окончательного закрепления (1 из 2).",
+			TransferPrompt:       transferPrompt,
+			TransferHint:         transferHint,
+			Message:              "Верно! Для закрепления перенесите слово в новый контекст на втором шаге (1 из 2).",
 		}, nil
 	}
 
@@ -2046,42 +2106,59 @@ func DeduceErrorRule(category, explanation string) string {
 }
 
 // GenerateContextVariants creates alternate practice sentences for deep retention.
+func maskTransferToken(answer string) string {
+	runes := []rune(strings.TrimSpace(answer))
+	if len(runes) <= 2 {
+		return strings.Repeat("_", len(runes))
+	}
+	prefixLen := 1
+	if len(runes) >= 6 {
+		prefixLen = 2
+	}
+	return string(runes[:prefixLen]) + strings.Repeat("_", len(runes)-prefixLen)
+}
+
 func GenerateContextVariants(category, prompt, correctAnswer, rule string) []models.ContextVariant {
 	var variants []models.ContextVariant
 	cleanAns := strings.TrimSpace(correctAnswer)
 	if cleanAns == "" {
 		return variants
 	}
+	masked := maskTransferToken(cleanAns)
 
 	switch category {
 	case "connector":
 		variants = append(variants, models.ContextVariant{
-			Prompt:        fmt.Sprintf("The research hypotheses were rigorous; _______, empirical validation required additional trials. (Use: %s)", cleanAns),
+			Prompt:        fmt.Sprintf("The research hypotheses were rigorous; %s, empirical validation required additional trials.", masked),
 			CorrectAnswer: cleanAns,
-			Explanation:   "Use contrasting or causal transition appropriate for academic discourse.",
+			Explanation:   "Подберите логический связующий переход (без подсказки ответа).",
 		})
 		variants = append(variants, models.ContextVariant{
-			Prompt:        fmt.Sprintf("Initial simulations failed to reproduce expected outcomes; _______, the engineers refined the model parameters. (Use: %s)", cleanAns),
+			Prompt:        fmt.Sprintf("Initial simulations failed to reproduce expected outcomes; %s, the engineers refined the parameters.", masked),
 			CorrectAnswer: cleanAns,
-			Explanation:   "Maintain cohesive flow between independent scientific clauses.",
+			Explanation:   "Свяжите два независимых научных утверждения.",
 		})
 	case "collocation":
 		variants = append(variants, models.ContextVariant{
-			Prompt:        fmt.Sprintf("Scholars generally agree that sustainable development plays a crucial role in economic policy. Complete the academic phrase: %s", cleanAns),
+			Prompt:        fmt.Sprintf("Scholars emphasize that evidence must %s claims in peer-reviewed policy debates (%s).", masked, rule),
 			CorrectAnswer: cleanAns,
-			Explanation:   "Adhere to high-frequency AWL collocations.",
+			Explanation:   "Закрепите академическую коллокацию в новом контексте.",
 		})
 	case "morpheme":
 		variants = append(variants, models.ContextVariant{
-			Prompt:        fmt.Sprintf("Complete the sentence with correct derivative: The government implemented a comprehensive str________ plan. (Root/target: %s)", cleanAns),
+			Prompt:        fmt.Sprintf("The committee reviewed a %s proposal designed to unify regional standards.", masked),
 			CorrectAnswer: cleanAns,
-			Explanation:   "Ensure correct morphological inflection.",
+			Explanation:   "Обратите внимание на корректную морфологическую форму и суффикс.",
 		})
 	default:
+		hintNote := rule
+		if hintNote == "" {
+			hintNote = fmt.Sprintf("длина: %d симв.", len([]rune(cleanAns)))
+		}
 		variants = append(variants, models.ContextVariant{
-			Prompt:        fmt.Sprintf("Active recall in context: Re-apply the target knowledge [%s] under novel conditions.", cleanAns),
+			Prompt:        fmt.Sprintf("Перенос в новый контекст: вставьте подходящее выражение (%s) — %s.", masked, hintNote),
 			CorrectAnswer: cleanAns,
-			Explanation:   rule,
+			Explanation:   hintNote,
 		})
 	}
 

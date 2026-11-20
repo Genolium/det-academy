@@ -347,6 +347,8 @@ export interface UserGoal {
   targetDate: string; // YYYY-MM-DD
   dailyMinutes: number;
   targetUniversityId?: string;
+  timezone?: string;
+  weekdayMinutes?: Record<string, number>;
   updatedAt: string;
 }
 
@@ -355,6 +357,8 @@ export interface UpdateGoalsRequest {
   targetDate: string;
   dailyMinutes: number;
   targetUniversityId?: string;
+  timezone?: string;
+  weekdayMinutes?: Record<string, number>;
 }
 
 export interface DailyTask {
@@ -401,6 +405,9 @@ export interface StudyPlanResponse {
   targetDate: string;
   daysRemaining: number;
   dailyMinutes: number;
+  todayBudgetMinutes?: number;
+  timezone?: string;
+  weekdayMinutes?: Record<string, number>;
   currentEstimate: number;
   weakestSkill: string;
   weeklyHoursNeeded: number;
@@ -480,6 +487,8 @@ export interface RecallErrorResponse {
   correctAnswer: string;
   explanation?: string;
   message: string;
+  transferPrompt?: string;
+  transferHint?: string;
 }
 
 export interface SRSCardProgress {

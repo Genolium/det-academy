@@ -41,6 +41,8 @@ interface RecallResult {
   correctAnswer: string;
   explanation?: string;
   message: string;
+  transferPrompt?: string;
+  transferHint?: string;
   networkError?: boolean;
 }
 

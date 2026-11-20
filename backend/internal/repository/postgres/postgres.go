@@ -1681,13 +1681,16 @@ type StudyRepo struct{ db *sql.DB }
 
 func (r *StudyRepo) GetGoals(ctx context.Context, userID string) (*models.UserGoal, error) {
 	query := `
-		SELECT user_id, target_score, target_date, daily_minutes, COALESCE(target_university_id, ''), updated_at
+		SELECT user_id, target_score, target_date, daily_minutes, COALESCE(target_university_id, ''),
+		       COALESCE(timezone, 'UTC'), COALESCE(weekday_minutes, '{}'::jsonb), updated_at
 		FROM user_goals
 		WHERE user_id = $1
 	`
 	var g models.UserGoal
+	var scheduleBytes []byte
 	err := execer(ctx, r.db).QueryRowContext(ctx, query, userID).Scan(
-		&g.UserID, &g.TargetScore, &g.TargetDate, &g.DailyMinutes, &g.TargetUniversityID, &g.UpdatedAt,
+		&g.UserID, &g.TargetScore, &g.TargetDate, &g.DailyMinutes, &g.TargetUniversityID,
+		&g.Timezone, &scheduleBytes, &g.UpdatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		// "No goal yet" is a normal state: the student has not chosen a target.
@@ -1696,22 +1699,37 @@ func (r *StudyRepo) GetGoals(ctx context.Context, userID string) (*models.UserGo
 	if err != nil {
 		return nil, err
 	}
+	if len(scheduleBytes) > 0 {
+		_ = json.Unmarshal(scheduleBytes, &g.WeekdayMinutes)
+	}
 	return &g, nil
 }
 
 func (r *StudyRepo) UpsertGoals(ctx context.Context, goal *models.UserGoal) error {
+	tz := goal.Timezone
+	if tz == "" {
+		tz = "UTC"
+	}
+	scheduleBytes := []byte(`{}`)
+	if len(goal.WeekdayMinutes) > 0 {
+		if b, err := json.Marshal(goal.WeekdayMinutes); err == nil {
+			scheduleBytes = b
+		}
+	}
 	query := `
-		INSERT INTO user_goals (user_id, target_score, target_date, daily_minutes, target_university_id, updated_at)
-		VALUES ($1, $2, $3, $4, $5, NOW())
+		INSERT INTO user_goals (user_id, target_score, target_date, daily_minutes, target_university_id, timezone, weekday_minutes, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
 		ON CONFLICT (user_id) DO UPDATE SET
 			target_score = EXCLUDED.target_score,
 			target_date = EXCLUDED.target_date,
 			daily_minutes = EXCLUDED.daily_minutes,
 			target_university_id = EXCLUDED.target_university_id,
+			timezone = EXCLUDED.timezone,
+			weekday_minutes = EXCLUDED.weekday_minutes,
 			updated_at = NOW()
 	`
 	_, err := execer(ctx, r.db).ExecContext(ctx, query,
-		goal.UserID, goal.TargetScore, goal.TargetDate, goal.DailyMinutes, goal.TargetUniversityID,
+		goal.UserID, goal.TargetScore, goal.TargetDate, goal.DailyMinutes, goal.TargetUniversityID, tz, scheduleBytes,
 	)
 	return err
 }

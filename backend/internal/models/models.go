@@ -1009,19 +1009,23 @@ type EvaluationJob struct {
 // Stage D: User Goals, Personalized Study Plan, SRS, and Error Notebook
 
 type UserGoal struct {
-	UserID             string    `json:"userId"`
-	TargetScore        int       `json:"targetScore"`
-	TargetDate         string    `json:"targetDate"` // YYYY-MM-DD
-	DailyMinutes       int       `json:"dailyMinutes"`
-	TargetUniversityID string    `json:"targetUniversityId,omitempty"`
-	UpdatedAt          time.Time `json:"updatedAt"`
+	UserID             string         `json:"userId"`
+	TargetScore        int            `json:"targetScore"`
+	TargetDate         string         `json:"targetDate"` // YYYY-MM-DD
+	DailyMinutes       int            `json:"dailyMinutes"`
+	TargetUniversityID string         `json:"targetUniversityId,omitempty"`
+	Timezone           string         `json:"timezone,omitempty"`
+	WeekdayMinutes     map[string]int `json:"weekdayMinutes,omitempty"`
+	UpdatedAt          time.Time      `json:"updatedAt"`
 }
 
 type UpdateGoalsRequest struct {
-	TargetScore        int    `json:"targetScore"`
-	TargetDate         string `json:"targetDate"` // YYYY-MM-DD
-	DailyMinutes       int    `json:"dailyMinutes"`
-	TargetUniversityID string `json:"targetUniversityId,omitempty"`
+	TargetScore        int            `json:"targetScore"`
+	TargetDate         string         `json:"targetDate"` // YYYY-MM-DD
+	DailyMinutes       int            `json:"dailyMinutes"`
+	TargetUniversityID string         `json:"targetUniversityId,omitempty"`
+	Timezone           string         `json:"timezone,omitempty"`
+	WeekdayMinutes     map[string]int `json:"weekdayMinutes,omitempty"`
 }
 
 type DailyTask struct {
@@ -1044,11 +1048,14 @@ type DailyTask struct {
 type StudyPlanResponse struct {
 	// Configured is false until the student has chosen a target.
 	Configured        bool    `json:"configured"`
-	TargetScore       int     `json:"targetScore"`
-	TargetDate        string  `json:"targetDate"`
-	DaysRemaining     int     `json:"daysRemaining"`
-	DailyMinutes      int     `json:"dailyMinutes"`
-	CurrentEstimate   int     `json:"currentEstimate"`
+	TargetScore        int            `json:"targetScore"`
+	TargetDate         string         `json:"targetDate"`
+	DaysRemaining      int            `json:"daysRemaining"`
+	DailyMinutes       int            `json:"dailyMinutes"`
+	TodayBudgetMinutes int            `json:"todayBudgetMinutes,omitempty"`
+	Timezone           string         `json:"timezone,omitempty"`
+	WeekdayMinutes     map[string]int `json:"weekdayMinutes,omitempty"`
+	CurrentEstimate    int            `json:"currentEstimate"`
 	WeakestSkill      string  `json:"weakestSkill"`
 	WeeklyHoursNeeded float64 `json:"weeklyHoursNeeded"`
 	// ReadinessAvailable is false until there is enough evidence. A single
@@ -1151,6 +1158,8 @@ type RecallErrorResponse struct {
 	CorrectAnswer        string `json:"correctAnswer"`
 	Explanation          string `json:"explanation,omitempty"`
 	Message              string `json:"message"`
+	TransferPrompt       string `json:"transferPrompt,omitempty"`
+	TransferHint         string `json:"transferHint,omitempty"`
 }
 
 type SRSCardProgress struct {

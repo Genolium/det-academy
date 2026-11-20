@@ -23,6 +23,16 @@ export const GoalOnboarding: React.FC = () => {
     return date.toISOString().slice(0, 10);
   });
   const [dailyMinutes, setDailyMinutes] = useState('45');
+  const [showSchedule, setShowSchedule] = useState(false);
+  const [weekdayMinutes, setWeekdayMinutes] = useState<Record<string, number>>({
+    mon: 45,
+    tue: 45,
+    wed: 45,
+    thu: 45,
+    fri: 45,
+    sat: 60,
+    sun: 30,
+  });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -44,7 +54,15 @@ export const GoalOnboarding: React.FC = () => {
 
     setSaving(true);
     try {
-      await saveGoals({ targetScore: score, targetDate, dailyMinutes: Number(dailyMinutes) });
+      const detectedTz =
+        typeof Intl !== 'undefined' ? Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC' : 'UTC';
+      await saveGoals({
+        targetScore: score,
+        targetDate,
+        dailyMinutes: Number(dailyMinutes),
+        timezone: detectedTz,
+        ...(showSchedule ? { weekdayMinutes } : {}),
+      });
     } catch {
       setError(ru ? 'Не удалось сохранить цель. Попробуйте ещё раз.' : 'Could not save the goal. Please retry.');
     } finally {
@@ -120,7 +138,55 @@ export const GoalOnboarding: React.FC = () => {
           </select>
         </label>
 
-        <div className="sm:col-span-3 flex flex-col sm:flex-row sm:items-center gap-3">
+        <div className="sm:col-span-3 space-y-3">
+          <button
+            type="button"
+            onClick={() => setShowSchedule((prev) => !prev)}
+            className="text-xs font-semibold text-[#D2F544] hover:underline cursor-pointer"
+          >
+            {showSchedule
+              ? ru
+                ? 'Скрыть расписание по дням недели'
+                : 'Hide weekly schedule'
+              : ru
+              ? '+ Настроить расписание по дням недели (Пн–Вс)'
+              : '+ Customize weekly schedule (Mon–Sun)'}
+          </button>
+
+          {showSchedule && (
+            <div className="grid grid-cols-2 sm:grid-cols-7 gap-2 rounded-2xl bg-neutral-900/70 border border-neutral-800 p-3">
+              {(
+                [
+                  ['mon', ru ? 'Пн' : 'Mon'],
+                  ['tue', ru ? 'Вт' : 'Tue'],
+                  ['wed', ru ? 'Ср' : 'Wed'],
+                  ['thu', ru ? 'Чт' : 'Thu'],
+                  ['fri', ru ? 'Пт' : 'Fri'],
+                  ['sat', ru ? 'Сб' : 'Sat'],
+                  ['sun', ru ? 'Вс' : 'Sun'],
+                ] as const
+              ).map(([key, label]) => (
+                <label key={key} className="flex flex-col gap-1 text-[11px] text-neutral-400">
+                  <span className="font-bold">{label}</span>
+                  <select
+                    value={weekdayMinutes[key] ?? 45}
+                    onChange={(e) =>
+                      setWeekdayMinutes((prev) => ({ ...prev, [key]: Number(e.target.value) }))
+                    }
+                    className="bg-neutral-950 border border-neutral-800 rounded-lg px-2 py-1 text-xs text-white focus:outline-none focus:border-[#D2F544]"
+                  >
+                    {[0, 15, 30, 45, 60, 90, 120].map((m) => (
+                      <option key={m} value={m}>
+                        {m === 0 ? (ru ? 'Вых.' : 'Off') : `${m}m`}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ))}
+            </div>
+          )}
+
+          <div className="flex flex-col sm:flex-row sm:items-center gap-3">
           <button
             type="submit"
             disabled={saving}
@@ -134,6 +200,7 @@ export const GoalOnboarding: React.FC = () => {
               {error}
             </p>
           )}
+          </div>
         </div>
       </form>
     </section>

@@ -2474,6 +2474,12 @@ func (r *studyMemoryRepo) GetGoals(ctx context.Context, userID string) (*models.
 		return nil, nil
 	}
 	cp := *g
+	if len(g.WeekdayMinutes) > 0 {
+		cp.WeekdayMinutes = make(map[string]int, len(g.WeekdayMinutes))
+		for k, v := range g.WeekdayMinutes {
+			cp.WeekdayMinutes[k] = v
+		}
+	}
 	return &cp, nil
 }
 
@@ -2481,6 +2487,12 @@ func (r *studyMemoryRepo) UpsertGoals(ctx context.Context, goal *models.UserGoal
 	r.s.mu.Lock()
 	defer r.s.mu.Unlock()
 	cp := *goal
+	if len(goal.WeekdayMinutes) > 0 {
+		cp.WeekdayMinutes = make(map[string]int, len(goal.WeekdayMinutes))
+		for k, v := range goal.WeekdayMinutes {
+			cp.WeekdayMinutes[k] = v
+		}
+	}
 	cp.UpdatedAt = time.Now()
 	r.s.goals[goal.UserID] = &cp
 	return nil

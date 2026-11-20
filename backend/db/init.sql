@@ -278,6 +278,8 @@ CREATE TABLE IF NOT EXISTS user_goals (
     target_date VARCHAR(20) NOT NULL DEFAULT '',
     daily_minutes INT NOT NULL DEFAULT 45,
     target_university_id VARCHAR(100) DEFAULT '',
+    timezone VARCHAR(64) NOT NULL DEFAULT 'UTC',
+    weekday_minutes JSONB NOT NULL DEFAULT '{}'::jsonb,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
