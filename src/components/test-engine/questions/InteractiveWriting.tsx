@@ -5,6 +5,7 @@ import { useTestStore } from '@/store/useTestStore';
 import { useSettingsStore } from '@/store/useSettingsStore';
 import { translations } from '@/lib/translations';
 import { submitOrQueueResponse } from '@/lib/response-outbox';
+import { useWritingDraftAutosave } from '@/lib/useWritingDraftAutosave';
 import { Button } from '@/components/ui/Button';
 import { ArrowRight, Clock, Lock } from 'lucide-react';
 
@@ -38,6 +39,19 @@ export const InteractiveWriting: React.FC<InteractiveWritingProps> = ({ onComple
   const [part2Text, setPart2Text] = useState('');
   const [timeLeft, setTimeLeft] = useState(300);
 
+  const part1Draft = useWritingDraftAutosave({
+    sessionId: backendSessionId,
+    questionKey: serverQ?.id ? `${serverQ.id}-p1` : 'interactive-writing-p1',
+    value: part1Text,
+    onRestore: setPart1Text,
+  });
+  const part2Draft = useWritingDraftAutosave({
+    sessionId: backendSessionId,
+    questionKey: serverQ?.id ? `${serverQ.id}-p2` : 'interactive-writing-p2',
+    value: part2Text,
+    onRestore: setPart2Text,
+  });
+
   const part1Ref = useRef(part1Text);
   const part2Ref = useRef(part2Text);
   useEffect(() => {
@@ -62,6 +76,8 @@ export const InteractiveWriting: React.FC<InteractiveWritingProps> = ({ onComple
       const part2Spent = Math.max(0, 180 - timeLeft);
 
       if (backendSessionId && serverQ) {
+        part1Draft.clearDraft();
+        part2Draft.clearDraft();
         submitOrQueueResponse(backendSessionId, {
           questionId: serverQ.id,
           userResponse: { part1: finalP1, part2: finalP2 },
@@ -166,7 +182,14 @@ export const InteractiveWriting: React.FC<InteractiveWritingProps> = ({ onComple
             autoFocus
           />
 
-          <div className="flex justify-end pt-2">
+          <div className="flex items-center justify-between gap-2 pt-2">
+            <span className="text-[11px] text-neutral-500">
+              {(part === 1 ? part1Draft.savedAt : part2Draft.savedAt)
+                ? locale === 'ru'
+                  ? `Черновик сохранён в ${part === 1 ? part1Draft.savedAt : part2Draft.savedAt}`
+                  : `Draft saved at ${part === 1 ? part1Draft.savedAt : part2Draft.savedAt}`
+                : ''}
+            </span>
             <Button variant="primary" size="lg" onClick={handleNext} icon={<ArrowRight className="w-4 h-4" />}>
               {part === 1 ? t.advanceToFollowUpBtn : t.finishWritingBtn}
             </Button>

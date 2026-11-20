@@ -6,6 +6,7 @@ import { useTestStore } from '@/store/useTestStore';
 import { useSettingsStore } from '@/store/useSettingsStore';
 import { translations } from '@/lib/translations';
 import { submitOrQueueResponse } from '@/lib/response-outbox';
+import { useWritingDraftAutosave } from '@/lib/useWritingDraftAutosave';
 import { Button } from '@/components/ui/Button';
 import { TaskPrompt } from '@/components/test-engine/TaskPrompt';
 import { ArrowRight, Clock } from 'lucide-react';
@@ -47,6 +48,12 @@ export const WriteAboutPhoto: React.FC<WriteAboutPhotoProps> = ({ onComplete }) 
   const [timeLeft, setTimeLeft] = useState(photos[0]?.timeLimitSec || 60);
 
   const currentPhoto = photos[photoIndex];
+  const { savedAt, clearDraft } = useWritingDraftAutosave({
+    sessionId: backendSessionId,
+    questionKey: currentPhoto?.id,
+    value: currentText,
+    onRestore: setCurrentText,
+  });
 
   const currentTextRef = useRef(currentText);
   useEffect(() => {
@@ -62,6 +69,7 @@ export const WriteAboutPhoto: React.FC<WriteAboutPhotoProps> = ({ onComplete }) 
     setTexts(updatedTexts);
 
     if (backendSessionId && currentPhoto) {
+      clearDraft();
       void submitOrQueueResponse(backendSessionId, {
         questionId: currentPhoto.id,
         userResponse: { text: textToSubmit },
@@ -76,7 +84,7 @@ export const WriteAboutPhoto: React.FC<WriteAboutPhotoProps> = ({ onComplete }) 
       isAdvancingRef.current = true;
       onComplete();
     }
-  }, [backendSessionId, currentPhoto, onComplete, photoIndex, photos.length, texts, timeLeft]);
+  }, [backendSessionId, clearDraft, currentPhoto, onComplete, photoIndex, photos.length, texts, timeLeft]);
 
   const handleNextPhotoRef = useRef(handleNextPhoto);
   useEffect(() => {
@@ -185,7 +193,10 @@ export const WriteAboutPhoto: React.FC<WriteAboutPhotoProps> = ({ onComplete }) 
             </div>
           </div>
 
-          <div className="flex justify-end pt-4">
+          <div className="flex items-center justify-between gap-2 pt-4">
+            <span className="text-[11px] text-neutral-500">
+              {savedAt ? (locale === 'ru' ? `Черновик сохранён в ${savedAt}` : `Draft saved at ${savedAt}`) : ''}
+            </span>
             <Button variant="primary" size="md" onClick={handleNextPhoto} icon={<ArrowRight className="w-4 h-4" />}>
               {photoIndex + 1 === photos.length ? t.finishPhotoTestBtn : t.nextPhotoBtn}
             </Button>

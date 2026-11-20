@@ -5,6 +5,7 @@ import { useTestStore } from '@/store/useTestStore';
 import { useSettingsStore } from '@/store/useSettingsStore';
 import { translations } from '@/lib/translations';
 import { submitOrQueueResponse } from '@/lib/response-outbox';
+import { useWritingDraftAutosave } from '@/lib/useWritingDraftAutosave';
 import { Button } from '@/components/ui/Button';
 import { ArrowRight, Clock, Award } from 'lucide-react';
 
@@ -26,6 +27,12 @@ export const WritingSample: React.FC<WritingSampleProps> = ({ onComplete }) => {
 
   const [essayText, setEssayText] = useState('');
   const [timeLeft, setTimeLeft] = useState(300); // 5 minutes = 300s
+  const { savedAt, clearDraft } = useWritingDraftAutosave({
+    sessionId: backendSessionId,
+    questionKey: serverQ?.id || 'writing-sample',
+    value: essayText,
+    onRestore: setEssayText,
+  });
 
   const essayRef = useRef(essayText);
   useEffect(() => {
@@ -39,6 +46,7 @@ export const WritingSample: React.FC<WritingSampleProps> = ({ onComplete }) => {
     const textToSubmit = essayRef.current;
 
     if (backendSessionId && serverQ) {
+      clearDraft();
       submitOrQueueResponse(backendSessionId, {
         questionId: serverQ.id,
         userResponse: { text: textToSubmit },
@@ -49,7 +57,7 @@ export const WritingSample: React.FC<WritingSampleProps> = ({ onComplete }) => {
 
     recordWritingSampleResult(textToSubmit);
     onComplete();
-  }, [backendSessionId, onComplete, recordWritingSampleResult, serverQ, timeLeft]);
+  }, [backendSessionId, clearDraft, onComplete, recordWritingSampleResult, serverQ, timeLeft]);
 
   const handleSubmitRef = useRef(handleSubmit);
   useEffect(() => {
@@ -132,7 +140,10 @@ export const WritingSample: React.FC<WritingSampleProps> = ({ onComplete }) => {
             autoFocus
           />
 
-          <div className="flex justify-end pt-2">
+          <div className="flex items-center justify-between gap-2 pt-2">
+            <span className="text-[11px] text-neutral-500">
+              {savedAt ? (locale === 'ru' ? `Черновик сохранён в ${savedAt}` : `Draft saved at ${savedAt}`) : ''}
+            </span>
             <Button variant="primary" size="lg" onClick={handleSubmit} icon={<ArrowRight className="w-4 h-4" />}>
               {t.finishSampleBtn}
             </Button>

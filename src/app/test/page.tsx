@@ -11,6 +11,7 @@ import { PillBadge } from '@/components/ui/PillBadge';
 import { Button } from '@/components/ui/Button';
 import { AuthRequiredGuard } from '@/components/auth/AuthRequiredGuard';
 import { CalibrationConsentCard } from '@/components/test/CalibrationConsentCard';
+import { HardwarePreflightCard } from '@/components/test/HardwarePreflightCard';
 import { PlayCircle, ShieldCheck } from 'lucide-react';
 
 export default function TestLobbyPage() {
@@ -102,6 +103,7 @@ export default function TestLobbyPage() {
           </div>
 
           <CalibrationConsentCard />
+          <HardwarePreflightCard />
 
           <div className="grid grid-cols-1 md:grid-cols-12 gap-8 items-start mb-12">
             {/* Form Card (5 cols) */}

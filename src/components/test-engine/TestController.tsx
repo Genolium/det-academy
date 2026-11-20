@@ -129,6 +129,58 @@ export const TestController: React.FC = () => {
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
   const [deadlineNotice, setDeadlineNotice] = useState(false);
   const [resumeUnavailable, setResumeUnavailable] = useState(false);
+  const [strictProctorEnabled, setStrictProctorEnabled] = useState(false);
+  const [proctorWarnings, setProctorWarnings] = useState(0);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      setStrictProctorEnabled(localStorage.getItem('det_strict_proctoring') === 'true');
+    } catch {}
+  }, []);
+
+  // Warn before accidentally leaving an in-progress exam.
+  useEffect(() => {
+    if (
+      typeof window === 'undefined' ||
+      !backendSessionId ||
+      isFinalStageComplete ||
+      attemptStatus === 'completed' ||
+      attemptStatus === 'failed'
+    ) {
+      return;
+    }
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [attemptStatus, backendSessionId, isFinalStageComplete]);
+
+  // Strict Proctoring Simulation: monitor focus losses & tab switches.
+  useEffect(() => {
+    if (
+      !strictProctorEnabled ||
+      typeof document === 'undefined' ||
+      !backendSessionId ||
+      isFinalStageComplete ||
+      attemptStatus === 'completed'
+    ) {
+      return;
+    }
+    const onFocusLoss = () => {
+      if (document.visibilityState === 'hidden' || !document.hasFocus()) {
+        setProctorWarnings((count) => count + 1);
+      }
+    };
+    document.addEventListener('visibilitychange', onFocusLoss);
+    window.addEventListener('blur', onFocusLoss);
+    return () => {
+      document.removeEventListener('visibilitychange', onFocusLoss);
+      window.removeEventListener('blur', onFocusLoss);
+    };
+  }, [attemptStatus, backendSessionId, isFinalStageComplete, strictProctorEnabled]);
 
   const finalizeAttempt = useCallback(
     async (sessionId: string) => {
@@ -692,6 +744,23 @@ export const TestController: React.FC = () => {
             >
               <RefreshCw className="w-3.5 h-3.5" /> {tr('Повторить', 'Retry')}
             </button>
+          </div>
+        </div>
+      )}
+
+      {strictProctorEnabled && proctorWarnings > 0 && (
+        <div className="max-w-4xl mx-auto w-full px-4 mt-3">
+          <div
+            role="alert"
+            className="flex items-center justify-between gap-3 rounded-2xl border border-amber-500/50 bg-amber-950/60 px-4 py-2.5 text-xs text-amber-200"
+          >
+            <span className="flex items-center gap-2">
+              <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0" />
+              {tr(
+                `Режим прокторинга: зафиксировано переключений окна (${proctorWarnings}). На реальном DET это может аннулировать попытку.`,
+                `Proctoring notice: window focus loss detected (${proctorWarnings}). Leaving the window during a live DET invalidates the test.`
+              )}
+            </span>
           </div>
         </div>
       )}
