@@ -16,31 +16,24 @@ import { NextRequest } from 'next/server';
 
 export const dynamic = 'force-dynamic';
 
-const READ_ONLY_COLLECTIONS = new Set([
-  'theory_lessons',
-  'institutions',
-  'ad_banners',
-  'vocabulary_publication',
-]);
-
-const ALLOWED_FILE_PREFIXES = ['assets/', 'files/'];
+import {
+  buildSafeDirectusUpstreamUrl,
+  isAllowedDirectusContentType,
+  validateDirectusPath,
+} from '@/lib/directus-proxy';
 
 const UPSTREAM_TIMEOUT_MS = 4_000;
 
 function directusBaseUrl(): string {
-  const configured = process.env.DIRECTUS_INTERNAL_URL || process.env.NEXT_PUBLIC_DIRECTUS_URL || '';
-  return configured.replace(/\/+$/, '');
-}
-
-function isAllowedPath(path: string): boolean {
-  if (ALLOWED_FILE_PREFIXES.some((prefix) => path.startsWith(prefix))) {
-    return true;
+  const internal = process.env.DIRECTUS_INTERNAL_URL?.trim();
+  if (internal) {
+    return internal.replace(/\/+$/, '');
   }
-  if (!path.startsWith('items/')) {
-    return false;
+  const publicUrl = process.env.NEXT_PUBLIC_DIRECTUS_URL?.trim() || '';
+  if (publicUrl.startsWith('http://') || publicUrl.startsWith('https://')) {
+    return publicUrl.replace(/\/+$/, '');
   }
-  const collection = path.slice('items/'.length).split('/')[0];
-  return READ_ONLY_COLLECTIONS.has(collection);
+  return '';
 }
 
 async function proxy(request: NextRequest, path: string[]): Promise<Response> {
@@ -48,22 +41,25 @@ async function proxy(request: NextRequest, path: string[]): Promise<Response> {
   if (!base) {
     return Response.json(
       { error: 'cms_unavailable', message: 'DIRECTUS_INTERNAL_URL is not configured' },
-      { status: 503 },
+      { status: 503, headers: { 'Cache-Control': 'no-store' } },
     );
   }
 
-  const joined = path.join('/');
-  if (!isAllowedPath(joined)) {
+  const safePath = validateDirectusPath(path);
+  if (!safePath) {
     return Response.json(
-      { error: 'forbidden', message: `path /${joined} is not proxied` },
-      { status: 403 },
+      { error: 'forbidden', message: 'path is not proxied' },
+      { status: 403, headers: { 'Cache-Control': 'no-store' } },
     );
   }
 
-  const upstream = new URL(`${base}/${joined}`);
-  request.nextUrl.searchParams.forEach((value, key) => {
-    upstream.searchParams.append(key, value);
-  });
+  const upstream = buildSafeDirectusUpstreamUrl(base, safePath, request.nextUrl.searchParams);
+  if (!upstream) {
+    return Response.json(
+      { error: 'forbidden', message: 'invalid directus upstream target' },
+      { status: 403, headers: { 'Cache-Control': 'no-store' } },
+    );
+  }
 
   const headers: Record<string, string> = { Accept: 'application/json' };
   const token = process.env.DIRECTUS_TOKEN || process.env.DIRECTUS_STATIC_TOKEN;
@@ -71,28 +67,71 @@ async function proxy(request: NextRequest, path: string[]): Promise<Response> {
     headers.Authorization = `Bearer ${token}`;
   }
 
+  const method = request.method === 'HEAD' ? 'HEAD' : 'GET';
+
   try {
     const response = await fetch(upstream.toString(), {
-      method: 'GET',
+      method,
       headers,
       signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
       cache: 'no-store',
+      redirect: 'manual',
     });
 
-    const contentType = response.headers.get('content-type') || 'application/json';
-    const body = await response.arrayBuffer();
+    if (response.status >= 300 && response.status < 400) {
+      return Response.json(
+        { error: 'cms_unavailable', message: 'cms redirect rejected' },
+        { status: 502, headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
+
+    const fallbackContentType = safePath.startsWith('assets/')
+      ? 'application/octet-stream'
+      : 'application/json';
+    const contentType = response.headers.get('content-type') || fallbackContentType;
+
+    if (!isAllowedDirectusContentType(safePath, contentType)) {
+      if (response.ok) {
+        return Response.json(
+          { error: 'unsupported_media_type', message: 'Directus returned disallowed content type' },
+          {
+            status: 415,
+            headers: {
+              'X-Content-Type-Options': 'nosniff',
+              'Cache-Control': 'no-store',
+            },
+          },
+        );
+      }
+      const errorStatus = response.status >= 400 && response.status < 600 ? response.status : 502;
+      return Response.json(
+        { error: 'cms_error', message: 'cms request failed' },
+        {
+          status: errorStatus,
+          headers: {
+            'X-Content-Type-Options': 'nosniff',
+            'Cache-Control': 'no-store',
+          },
+        },
+      );
+    }
+
+    const body = method === 'HEAD' ? null : await response.arrayBuffer();
 
     return new Response(body, {
       status: response.status,
       headers: {
         'Content-Type': contentType,
-        'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=300',
+        'X-Content-Type-Options': 'nosniff',
+        'Cache-Control': response.ok
+          ? 'public, s-maxage=60, stale-while-revalidate=300'
+          : 'no-store',
       },
     });
-  } catch (error) {
+  } catch {
     return Response.json(
-      { error: 'cms_unavailable', message: error instanceof Error ? error.message : 'cms request failed' },
-      { status: 502 },
+      { error: 'cms_unavailable', message: 'cms request failed' },
+      { status: 502, headers: { 'Cache-Control': 'no-store' } },
     );
   }
 }

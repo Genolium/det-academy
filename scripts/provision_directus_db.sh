@@ -22,13 +22,45 @@ SELECT format('CREATE ROLE %I LOGIN PASSWORD %L', 'directus', :'pw')
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'directus')
 \gexec
 
-ALTER ROLE directus WITH LOGIN PASSWORD :'pw';
-GRANT CONNECT ON DATABASE det_academy TO directus;
-GRANT USAGE, CREATE ON SCHEMA public TO directus;
-GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO directus;
-GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO directus;
-ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO directus;
-ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO directus;
+ALTER ROLE directus WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT PASSWORD :'pw';
+SELECT format('GRANT CONNECT, TEMP ON DATABASE %I TO directus', current_database()) \gexec
+CREATE SCHEMA IF NOT EXISTS directus AUTHORIZATION directus;
+REVOKE CREATE ON SCHEMA public FROM directus;
+GRANT USAGE ON SCHEMA public TO directus;
+ALTER ROLE directus SET search_path TO directus, public;
+DO $$
+DECLARE
+  tbl record;
+  seq record;
+BEGIN
+  FOR tbl IN
+    SELECT schemaname, tablename
+    FROM pg_tables
+    WHERE schemaname = 'public'
+      AND (
+        tablename LIKE 'directus\_%' ESCAPE '\'
+        OR tablename IN ('theory_lessons', 'institutions', 'ad_banners', 'vocabulary_publication')
+      )
+  LOOP
+    EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE %I.%I TO directus', tbl.schemaname, tbl.tablename);
+  END LOOP;
+
+  FOR seq IN
+    SELECT sequence_schema, sequence_name
+    FROM information_schema.sequences
+    WHERE sequence_schema = 'public'
+      AND (
+        sequence_name LIKE 'directus\_%' ESCAPE '\'
+        OR sequence_name LIKE 'theory\_lessons\_%' ESCAPE '\'
+        OR sequence_name LIKE 'institutions\_%' ESCAPE '\'
+        OR sequence_name LIKE 'ad\_banners\_%' ESCAPE '\'
+        OR sequence_name LIKE 'vocabulary\_publication\_%' ESCAPE '\'
+      )
+  LOOP
+    EXECUTE format('GRANT USAGE, SELECT, UPDATE ON SEQUENCE %I.%I TO directus', seq.sequence_schema, seq.sequence_name);
+  END LOOP;
+END
+$$;
 SQL
 
 echo "directus role is ready (non-superuser)"

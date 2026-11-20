@@ -39,9 +39,9 @@ function resolveDirectusUrl(): string {
  * Browser requests to the CMS are bounded so that an unreachable CMS never
  * blocks the page. Server side requests keep the default behaviour.
  */
-function clientTimeoutSignal(): AbortSignal | undefined {
+function clientTimeoutSignal(): AbortSignal {
   if (typeof window === 'undefined') {
-    return undefined;
+    return AbortSignal.timeout(4000);
   }
   return AbortSignal.timeout(5000);
 }
@@ -157,9 +157,10 @@ class DirectusCmsClient {
     try {
       const baseUrl = this.getBaseUrl();
       const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:18055';
+      const encodedSlug = encodeURIComponent(slug);
       const targetUrl = baseUrl.startsWith('http')
-        ? `${baseUrl}/items/theory_lessons?filter[slug][_eq]=${slug}`
-        : `${origin}${baseUrl}/items/theory_lessons?filter[slug][_eq]=${slug}`;
+        ? `${baseUrl}/items/theory_lessons?filter[slug][_eq]=${encodedSlug}`
+        : `${origin}${baseUrl}/items/theory_lessons?filter[slug][_eq]=${encodedSlug}`;
       const res = await fetch(targetUrl, {
         next: { revalidate: 60 },
         signal: clientTimeoutSignal(),
