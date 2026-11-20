@@ -2,12 +2,14 @@ package service
 
 import (
 	"context"
+	"crypto/rand"
 	"det-academy-backend/internal/models"
 	"det-academy-backend/internal/repository"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
+	"math/big"
 	"sort"
 	"strings"
 	"time"
@@ -1566,7 +1568,7 @@ func (s *StudyService) ResolveQuestionType(ctx context.Context, questionType, qu
 	return questionType
 }
 
-func (s *StudyService) CreatePracticeAssignment(ctx context.Context, userID, questionType string) (*models.PracticeAssignment, error) {
+func (s *StudyService) CreatePracticeAssignment(ctx context.Context, userID, questionType string, excludeQuestionIDs ...string) (*models.PracticeAssignment, error) {
 	if questionType == "" {
 		return nil, errors.New("questionType is required")
 	}
@@ -1582,16 +1584,56 @@ func (s *StudyService) CreatePracticeAssignment(ctx context.Context, userID, que
 	}
 
 	selected := questions[0]
-	if len(questions) > 1 && userID != "" {
-		recent, _ := s.storage.Study().GetPracticeAttempts(ctx, userID, questionType, 1)
-		if len(recent) > 0 {
-			for _, q := range questions {
-				if q.ID != recent[0].QuestionID {
-					selected = q
-					break
+	if len(questions) > 1 {
+		excludeSet := make(map[string]struct{}, len(excludeQuestionIDs)+25)
+		for _, id := range excludeQuestionIDs {
+			if trimmed := strings.TrimSpace(id); trimmed != "" {
+				excludeSet[trimmed] = struct{}{}
+			}
+		}
+		var recent []models.PracticeAttempt
+		if userID != "" {
+			recent, _ = s.storage.Study().GetPracticeAttempts(ctx, userID, questionType, 25)
+			for _, att := range recent {
+				if trimmed := strings.TrimSpace(att.QuestionID); trimmed != "" {
+					excludeSet[trimmed] = struct{}{}
 				}
 			}
 		}
+		candidates := make([]models.Question, 0, len(questions))
+		for _, q := range questions {
+			if _, excluded := excludeSet[q.ID]; !excluded {
+				candidates = append(candidates, q)
+			}
+		}
+		if len(candidates) == 0 {
+			// Once the learner finishes all active items in the pool, only avoid
+			// repeating the explicitly excluded ID and the immediately preceding item.
+			immediateExclude := make(map[string]struct{}, len(excludeQuestionIDs)+1)
+			for _, id := range excludeQuestionIDs {
+				if trimmed := strings.TrimSpace(id); trimmed != "" {
+					immediateExclude[trimmed] = struct{}{}
+				}
+			}
+			if len(recent) > 0 && strings.TrimSpace(recent[0].QuestionID) != "" {
+				immediateExclude[strings.TrimSpace(recent[0].QuestionID)] = struct{}{}
+			}
+			for _, q := range questions {
+				if _, excluded := immediateExclude[q.ID]; !excluded {
+					candidates = append(candidates, q)
+				}
+			}
+		}
+		if len(candidates) == 0 {
+			candidates = questions
+		}
+		idx := 0
+		if len(candidates) > 1 {
+			if n, randErr := rand.Int(rand.Reader, big.NewInt(int64(len(candidates)))); randErr == nil {
+				idx = int(n.Int64())
+			}
+		}
+		selected = candidates[idx]
 	}
 
 	sanitizedPayload := sanitizeContentPayload(selected.Type, selected.ContentPayload)
@@ -1683,6 +1725,8 @@ func (s *StudyService) RecordPracticeAttempt(ctx context.Context, userID, assign
 	if err := s.storage.Study().SubmitPracticeAssignment(ctx, userID, assignmentID, attempt); err != nil {
 		return nil, err
 	}
+	attempt.CorrectAnswers = asgn.CorrectAnswers
+	attempt.CorrectAnswer = humanizeAnswer(asgn.QuestionType, asgn.CorrectAnswers)
 
 	today := time.Now().UTC().Format("2006-01-02")
 	_ = s.storage.Study().RecordActivity(ctx, userID, today, "practice")
@@ -1736,7 +1780,7 @@ func humanizeAnswer(questionType string, raw json.RawMessage) string {
 				return "no"
 			}
 		}
-		for _, key := range []string{"sentence", "expectedSentence", "text", "word", "answer"} {
+		for _, key := range []string{"fullWord", "sentence", "expectedSentence", "text", "word", "answer", "missingLetters"} {
 			if value, ok := generic[key].(string); ok && strings.TrimSpace(value) != "" {
 				return strings.TrimSpace(value)
 			}

@@ -868,17 +868,19 @@ type LearningEvent struct {
 
 // PracticeAttempt records one exercise submission in the Practice Hub.
 type PracticeAttempt struct {
-	ID            string          `json:"id"`
-	AssignmentID  string          `json:"assignmentId,omitempty"`
-	UserID        string          `json:"userId"`
-	QuestionType  string          `json:"questionType"`
-	QuestionID    string          `json:"questionId,omitempty"`
-	PromptContext string          `json:"promptContext"`
-	UserResponse  json.RawMessage `json:"userResponse"`
-	IsCorrect     bool            `json:"isCorrect"`
-	Score         float64         `json:"score"`
-	TimeSpentSec  int             `json:"timeSpentSec"`
-	CreatedAt     time.Time       `json:"createdAt"`
+	ID             string          `json:"id"`
+	AssignmentID   string          `json:"assignmentId,omitempty"`
+	UserID         string          `json:"userId"`
+	QuestionType   string          `json:"questionType"`
+	QuestionID     string          `json:"questionId,omitempty"`
+	PromptContext  string          `json:"promptContext"`
+	UserResponse   json.RawMessage `json:"userResponse"`
+	IsCorrect      bool            `json:"isCorrect"`
+	Score          float64         `json:"score"`
+	TimeSpentSec   int             `json:"timeSpentSec"`
+	CorrectAnswer  string          `json:"correctAnswer,omitempty"`
+	CorrectAnswers json.RawMessage `json:"correctAnswers,omitempty"`
+	CreatedAt      time.Time       `json:"createdAt"`
 }
 
 // PracticeAssignment is a server-issued drill assignment without private answers.

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { GeneratedCTest, getRandomGeneratedCTest } from '@/lib/generators/cTestGenerator';
 import { generateReadSelectBatch, VocabularyItem, generateRandomFillInBlank, GeneratedFillInBlank } from '@/lib/generators/vocabularyGenerator';
 import { getRandomDictation, DictationItem, playSynthesizedDictation, evaluateDictationAccuracy } from '@/lib/generators/audioDictationGenerator';
@@ -111,6 +111,9 @@ export const InteractiveLessonDrill: React.FC<InteractiveLessonDrillProps> = ({
   const [practiceTimeLeft, setPracticeTimeLeft] = useState(practiceLimit);
   const [practiceExpired, setPracticeExpired] = useState(false);
   const [assignment, setAssignment] = useState<PracticeAssignment | null>(null);
+  const [loadingNextAssignment, setLoadingNextAssignment] = useState(false);
+  const [nextAssignmentError, setNextAssignmentError] = useState<string | null>(null);
+  const [serverSolvedCount, setServerSolvedCount] = useState(0);
   // A malformed payload (for example an empty object from a proxy) must never
   // crash the drill: without a usable assignment the local mode is used.
   const hasServerAssignment = Boolean(assignment?.assignmentId);
@@ -157,34 +160,82 @@ export const InteractiveLessonDrill: React.FC<InteractiveLessonDrillProps> = ({
     }
   };
 
+  const resolvedAssignmentType = isCTest
+    ? 'C_TEST'
+    : isReadSelect
+      ? 'READ_SELECT'
+      : isFillBlanks
+        ? 'FILL_BLANKS'
+        : isListenType
+          ? 'LISTEN_TYPE'
+          : isInteractiveReading
+            ? 'INTERACTIVE_READING'
+            : isInteractiveListening
+              ? 'INTERACTIVE_LISTENING'
+              : isPhotoWriting
+                ? 'WRITE_PHOTO'
+                : isInteractiveWriting || isWritingSample
+                  ? 'WRITING_SAMPLE'
+                  : isReadThenSpeak
+                    ? 'READ_THEN_SPEAK'
+                    : isPhotoSpeaking || isSpeakingSample
+                      ? 'SPEAKING_SAMPLE'
+                      : '';
+
+  const loadAssignment = useCallback(async (excludeQuestionId?: string) => {
+    if (!resolvedAssignmentType) return null;
+    if (excludeQuestionId) {
+      setLoadingNextAssignment(true);
+      setNextAssignmentError(null);
+    }
+    try {
+      const asgn = await api.getPracticeAssignment(resolvedAssignmentType, excludeQuestionId);
+      if (asgn?.assignmentId) {
+        setAssignment(asgn);
+        setNextAssignmentError(null);
+      }
+      return asgn;
+    } catch (err: unknown) {
+      if (excludeQuestionId) {
+        const status = err && typeof err === 'object' && 'status' in err ? Number((err as { status?: number }).status) : 0;
+        setNextAssignmentError(
+          status === 429
+            ? 'Дневной лимит заданий исчерпан. Попробуйте завтра.'
+            : 'Не удалось загрузить следующее задание. Попробуйте ещё раз.'
+        );
+      }
+      return null;
+    } finally {
+      if (excludeQuestionId) {
+        setLoadingNextAssignment(false);
+      }
+    }
+  }, [resolvedAssignmentType]);
+
   useEffect(() => {
     let active = true;
-    const fetchAssignment = async () => {
-      let qType = '';
-      if (isCTest) qType = 'C_TEST';
-      else if (isReadSelect) qType = 'READ_SELECT';
-      else if (isFillBlanks) qType = 'FILL_BLANKS';
-      else if (isListenType) qType = 'LISTEN_TYPE';
-      else if (isInteractiveReading) qType = 'INTERACTIVE_READING';
-      else if (isInteractiveListening) qType = 'INTERACTIVE_LISTENING';
-      else if (isPhotoWriting) qType = 'WRITE_PHOTO';
-      else if (isInteractiveWriting || isWritingSample) qType = 'WRITING_SAMPLE';
-      else if (isReadThenSpeak) qType = 'READ_THEN_SPEAK';
-      else if (isPhotoSpeaking || isSpeakingSample) qType = 'SPEAKING_SAMPLE';
-
-      if (!qType) return;
-      try {
-        const asgn = await api.getPracticeAssignment(qType);
-        if (active && asgn) {
+    setAssignment(null);
+    setNextAssignmentError(null);
+    setServerSolvedCount(0);
+    if (!resolvedAssignmentType) {
+      return () => {
+        active = false;
+      };
+    }
+    void api
+      .getPracticeAssignment(resolvedAssignmentType)
+      .then((asgn) => {
+        if (active && asgn?.assignmentId) {
           setAssignment(asgn);
         }
-      } catch {
+      })
+      .catch(() => {
         // Guest mode fallback
-      }
+      });
+    return () => {
+      active = false;
     };
-    void fetchAssignment();
-    return () => { active = false; };
-  }, [lessonSlug, isCTest, isReadSelect, isFillBlanks, isListenType, isInteractiveReading, isInteractiveListening, isPhotoWriting, isInteractiveWriting, isWritingSample, isPhotoSpeaking, isReadThenSpeak, isSpeakingSample]);
+  }, [resolvedAssignmentType]);
 
   // 1. C-Test Drill State
   const [cTest, setCTest] = useState<GeneratedCTest>(() => getRandomGeneratedCTest());
@@ -685,7 +736,20 @@ export const InteractiveLessonDrill: React.FC<InteractiveLessonDrillProps> = ({
     assignment &&
     ['READ_SELECT', 'FILL_BLANKS', 'C_TEST', 'LISTEN_TYPE'].includes(assignment.questionType)
   ) {
-    return <ServerAssignmentDrill assignment={assignment} onCompleted={onDrillCompleted} />;
+    return (
+      <ServerAssignmentDrill
+        key={assignment.assignmentId}
+        assignment={assignment}
+        solvedCount={serverSolvedCount}
+        loadingNext={loadingNextAssignment}
+        nextError={nextAssignmentError}
+        onSubmitted={() => setServerSolvedCount((count) => count + 1)}
+        onCompleted={onDrillCompleted}
+        onNextAssignment={async () => {
+          await loadAssignment(assignment.questionId);
+        }}
+      />
+    );
   }
 
   return (

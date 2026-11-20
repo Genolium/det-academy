@@ -41,11 +41,15 @@ func GradeClosedItem(q *models.Question, userResponse json.RawMessage) (isCorrec
 		}
 		var userBool bool
 		var userObj struct {
-			Selected bool `json:"selected"`
-			IsReal   bool `json:"isReal"`
+			Selected *bool `json:"selected"`
+			IsReal   *bool `json:"isReal"`
 		}
-		if err := json.Unmarshal(userResponse, &userObj); err == nil && (userObj.Selected || userObj.IsReal) {
-			userBool = userObj.Selected || userObj.IsReal
+		if err := json.Unmarshal(userResponse, &userObj); err == nil && (userObj.IsReal != nil || userObj.Selected != nil) {
+			if userObj.IsReal != nil {
+				userBool = *userObj.IsReal
+			} else {
+				userBool = *userObj.Selected
+			}
 		} else if err := json.Unmarshal(userResponse, &userBool); err != nil {
 			userBool = strings.EqualFold(trimmedResponse, "true") || strings.EqualFold(trimmedResponse, "real")
 		}

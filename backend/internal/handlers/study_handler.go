@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -400,7 +401,16 @@ func (h *StudyHandler) GetPracticeAssignment(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	asgn, err := h.studyService.CreatePracticeAssignment(r.Context(), userID, questionType)
+	excludeQuestionID := strings.TrimSpace(r.URL.Query().Get("exclude"))
+	var (
+		asgn *models.PracticeAssignment
+		err  error
+	)
+	if excludeQuestionID != "" {
+		asgn, err = h.studyService.CreatePracticeAssignment(r.Context(), userID, questionType, excludeQuestionID)
+	} else {
+		asgn, err = h.studyService.CreatePracticeAssignment(r.Context(), userID, questionType)
+	}
 	if err != nil {
 		if errors.Is(err, service.ErrDailyLimitReached) {
 			RespondError(w, http.StatusTooManyRequests, "Дневной лимит заданий исчерпан. Возвращайтесь завтра.")

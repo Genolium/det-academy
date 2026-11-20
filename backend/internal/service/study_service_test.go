@@ -357,3 +357,77 @@ func TestGetAIUsagePricesTTSRequests(t *testing.T) {
 		t.Fatalf("tts cost = %v, want 30.50 RUB", summary.Cost)
 	}
 }
+
+func TestPracticeAttemptReturnsCorrectAnswerAfterConsuming(t *testing.T) {
+	store := memory.New()
+	theory := NewTheoryService(store.Theory())
+	cat := NewCATService(store.Sessions(), store.Questions(), store.Theory(), store.Certificates(), theory, store.Study())
+	study := NewStudyService(store, theory, cat)
+	ctx := context.Background()
+	userID := "user-practice-reveal-1"
+
+	for _, qType := range []string{"READ_SELECT", "FILL_BLANKS", "C_TEST", "LISTEN_TYPE"} {
+		asgn, err := study.CreatePracticeAssignment(ctx, userID, qType)
+		if err != nil {
+			t.Fatalf("CreatePracticeAssignment(%s): %v", qType, err)
+		}
+		rawAssignmentJSON, err := json.Marshal(asgn)
+		if err != nil {
+			t.Fatalf("marshal assignment: %v", err)
+		}
+		if strings.Contains(string(rawAssignmentJSON), "correctAnswers") {
+			t.Fatalf("assignment response leaked correctAnswers for %s: %s", qType, string(rawAssignmentJSON))
+		}
+
+		// Submit an intentionally wrong answer so we also verify READ_SELECT handles false cleanly.
+		var wrongPayload []byte
+		if qType == "READ_SELECT" {
+			var ca struct {
+				IsReal bool `json:"isReal"`
+			}
+			_ = json.Unmarshal(asgn.CorrectAnswers, &ca)
+			if ca.IsReal {
+				wrongPayload = []byte(`{"isReal": false}`)
+			} else {
+				wrongPayload = []byte(`{"isReal": true}`)
+			}
+		} else {
+			wrongPayload = []byte(`{"input": "zzzwrong"}`)
+		}
+
+		attempt, err := study.RecordPracticeAttempt(ctx, userID, asgn.AssignmentID, wrongPayload, 7)
+		if err != nil {
+			t.Fatalf("RecordPracticeAttempt(%s): %v", qType, err)
+		}
+		if attempt.IsCorrect {
+			t.Fatalf("expected incorrect grade for %s wrong submission", qType)
+		}
+		if strings.TrimSpace(attempt.CorrectAnswer) == "" {
+			t.Fatalf("expected non-empty CorrectAnswer for %s", qType)
+		}
+		if len(attempt.CorrectAnswers) == 0 {
+			t.Fatalf("expected non-empty CorrectAnswers JSON for %s", qType)
+		}
+	}
+
+	// Verify continuous READ_SELECT drills visit > 2 distinct questions and honor exclude.
+	seen := make(map[string]bool)
+	lastID := ""
+	for i := 0; i < 5; i++ {
+		asgn, err := study.CreatePracticeAssignment(ctx, "user-rotation-1", "READ_SELECT", lastID)
+		if err != nil {
+			t.Fatalf("CreatePracticeAssignment iter %d: %v", i, err)
+		}
+		if lastID != "" && asgn.QuestionID == lastID {
+			t.Fatalf("iter %d repeated excluded questionId %q", i, lastID)
+		}
+		seen[asgn.QuestionID] = true
+		lastID = asgn.QuestionID
+		if _, err := study.RecordPracticeAttempt(ctx, "user-rotation-1", asgn.AssignmentID, []byte(`{"isReal": true}`), 3); err != nil {
+			t.Fatalf("RecordPracticeAttempt iter %d: %v", i, err)
+		}
+	}
+	if len(seen) <= 2 {
+		t.Fatalf("expected rotation across >2 distinct questions, only saw %d: %v", len(seen), seen)
+	}
+}

@@ -744,6 +744,8 @@ export interface PracticeAttemptResult {
   isCorrect: boolean;
   score: number;
   timeSpentSec: number;
+  correctAnswer?: string;
+  correctAnswers?: Record<string, unknown>;
   createdAt: string;
 }
 
@@ -1636,8 +1638,11 @@ class ApiClient {
     return res.json();
   }
 
-  async getPracticeAssignment(type: string): Promise<PracticeAssignment> {
-    const res = await this.authFetch(`${API_BASE_URL}/api/v1/user/practice/assignment?type=${encodeURIComponent(type)}`);
+  async getPracticeAssignment(type: string, excludeQuestionId?: string): Promise<PracticeAssignment> {
+    const excludeQuery = excludeQuestionId ? `&exclude=${encodeURIComponent(excludeQuestionId)}` : '';
+    const res = await this.authFetch(
+      `${API_BASE_URL}/api/v1/user/practice/assignment?type=${encodeURIComponent(type)}${excludeQuery}`
+    );
     if (!res.ok) {
       throw new ApiError('Failed to get practice assignment', res.status);
     }
