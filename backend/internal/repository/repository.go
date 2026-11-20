@@ -48,6 +48,8 @@ type RefreshTokenRepository interface {
 	Claim(ctx context.Context, tokenHash string) (*models.RefreshToken, error)
 	Revoke(ctx context.Context, tokenHash string) error
 	RevokeAllForUser(ctx context.Context, userID string) error
+	ListActiveForUser(ctx context.Context, userID string) ([]models.RefreshToken, error)
+	RevokeByID(ctx context.Context, userID, tokenID string) error
 }
 
 type TheoryRepository interface {

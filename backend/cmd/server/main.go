@@ -303,6 +303,12 @@ func main() {
 
 		r.Route("/auth", func(r chi.Router) {
 			r.Use(handlers.RateLimitMiddleware(60, time.Minute))
+			r.Use(func(next http.Handler) http.Handler {
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					ctx := service.WithRefreshClientMetadata(r.Context(), r.UserAgent(), service.MaskIPPrefix(handlers.RequestIP(r)))
+					next.ServeHTTP(w, r.WithContext(ctx))
+				})
+			})
 			r.Post("/register", authHandler.Register)
 			r.Post("/login", authHandler.Login)
 			r.With(handlers.OptionalAuthMiddleware(authService)).Post("/logout", authHandler.Logout)
@@ -367,6 +373,10 @@ func main() {
 			r.Get("/coach/{sessionId}", studyHandler.GetCoachReport)
 			r.Post("/coach/{sessionId}/errors", studyHandler.SaveCoachErrors)
 			r.Delete("/coach/{sessionId}/audio", mediaHandler.DeleteSessionAudio)
+			r.Get("/sessions", authHandler.ListActiveSessions)
+			r.Delete("/sessions/{id}", authHandler.RevokeActiveSession)
+			r.Get("/export", studyHandler.ExportMyData)
+			r.Delete("/account", authHandler.DeleteMyAccount)
 		})
 
 		// Theory routes (Strictly authenticated progress)

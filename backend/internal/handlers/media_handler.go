@@ -261,6 +261,17 @@ func (h *MediaHandler) ServeCalibrationAudio(w http.ResponseWriter, r *http.Requ
 }
 
 func (h *MediaHandler) serveAudioFile(w http.ResponseWriter, r *http.Request, cleanFilename, rawPath string) {
+	if presigner, ok := h.store.(blob.PresignableStore); ok {
+		signedURL, err := presigner.PresignGet(rawPath, 5*time.Minute)
+		if err != nil {
+			RespondError(w, http.StatusInternalServerError, "Failed to sign audio URL")
+			return
+		}
+		w.Header().Set("Cache-Control", "private, no-store")
+		http.Redirect(w, r, signedURL, http.StatusTemporaryRedirect)
+		return
+	}
+
 	root := filepath.Clean(h.store.Root())
 	filePath := filepath.Clean(rawPath)
 	if !strings.HasPrefix(filePath, root+string(os.PathSeparator)) {
@@ -348,13 +359,23 @@ func (h *MediaHandler) DeleteSessionAudio(w http.ResponseWriter, r *http.Request
 
 	root := filepath.Clean(h.store.Root())
 	deletedFiles := 0
-	for _, path := range paths {
-		clean := filepath.Clean(path)
-		if !strings.HasPrefix(clean, root+string(os.PathSeparator)) {
-			continue
+	if _, isPresign := h.store.(blob.PresignableStore); isPresign {
+		for _, path := range paths {
+			if path != "" {
+				if err := h.store.Delete(path); err == nil {
+					deletedFiles++
+				}
+			}
 		}
-		if err := os.Remove(clean); err == nil {
-			deletedFiles++
+	} else {
+		for _, path := range paths {
+			clean := filepath.Clean(path)
+			if !strings.HasPrefix(clean, root+string(os.PathSeparator)) {
+				continue
+			}
+			if err := os.Remove(clean); err == nil {
+				deletedFiles++
+			}
 		}
 	}
 

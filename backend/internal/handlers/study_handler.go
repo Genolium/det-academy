@@ -613,3 +613,19 @@ func (h *StudyHandler) GetAIUsage(w http.ResponseWriter, r *http.Request) {
 	}
 	RespondJSON(w, http.StatusOK, summary)
 }
+
+func (h *StudyHandler) ExportMyData(w http.ResponseWriter, r *http.Request) {
+	userID := GetUserIDFromContext(r.Context())
+	if userID == "" {
+		RespondError(w, http.StatusUnauthorized, "authorization required")
+		return
+	}
+	data, err := h.studyService.ExportUserData(r.Context(), userID)
+	if err != nil {
+		RespondError(w, http.StatusInternalServerError, "failed to export user data")
+		return
+	}
+	w.Header().Set("Content-Disposition", `attachment; filename="det-academy-data-export.json"`)
+	w.Header().Set("Cache-Control", "no-store")
+	RespondJSON(w, http.StatusOK, data)
+}

@@ -606,6 +606,38 @@ func (s *StudyService) GetAIUsage(ctx context.Context, days int) (*models.AIUsag
 	return summary, nil
 }
 
+// ExportUserData builds a complete, credential-free GDPR/privacy export for the user.
+func (s *StudyService) ExportUserData(ctx context.Context, userID string) (map[string]interface{}, error) {
+	if userID == "" {
+		return nil, errors.New("authorization required")
+	}
+	user, err := s.storage.Users().GetByID(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	goal, _ := s.storage.Study().GetGoals(ctx, userID)
+	sessions, _ := s.catService.GetUserSessions(ctx, userID)
+	errorsList, _ := s.GetErrors(ctx, userID)
+	srsState, _ := s.GetSRSState(ctx, userID)
+	xpProfile, _ := s.GetXPProfile(ctx, userID)
+	certs, _ := s.storage.Certificates().GetByUserID(ctx, userID)
+	consent, _ := s.storage.Users().GetCalibrationConsent(ctx, userID)
+	digestPref, _ := s.storage.Users().GetEmailDigestEnabled(ctx, userID)
+
+	return map[string]interface{}{
+		"exportedAt":   time.Now().UTC().Format(time.RFC3339),
+		"user":         user,
+		"goal":         goal,
+		"sessions":     sessions,
+		"errors":       errorsList,
+		"srs":          srsState,
+		"xp":           xpProfile,
+		"certificates": certs,
+		"consent":      consent,
+		"emailDigest":  digestPref,
+	}, nil
+}
+
 // GetPlacement returns the estimated level from the most recent completed
 // diagnostic. It is the onboarding placement test: no extra schema, the short
 // server-driven diagnostic is the source of truth.

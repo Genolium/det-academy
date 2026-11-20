@@ -3153,6 +3153,36 @@ func (r *refreshTokenMemoryRepo) RevokeAllForUser(ctx context.Context, userID st
 	return nil
 }
 
+func (r *refreshTokenMemoryRepo) ListActiveForUser(_ context.Context, userID string) ([]models.RefreshToken, error) {
+	r.s.mu.RLock()
+	defer r.s.mu.RUnlock()
+	now := time.Now().UTC()
+	var list []models.RefreshToken
+	for _, token := range r.s.refreshTokens {
+		if token.UserID == userID && token.RevokedAt == nil && token.ExpiresAt.After(now) {
+			list = append(list, token)
+		}
+	}
+	sort.Slice(list, func(i, j int) bool {
+		return list[i].CreatedAt.After(list[j].CreatedAt)
+	})
+	return list, nil
+}
+
+func (r *refreshTokenMemoryRepo) RevokeByID(_ context.Context, userID, tokenID string) error {
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	now := time.Now().UTC()
+	for hash, token := range r.s.refreshTokens {
+		if token.UserID == userID && token.ID == tokenID && token.RevokedAt == nil {
+			token.RevokedAt = &now
+			r.s.refreshTokens[hash] = token
+			return nil
+		}
+	}
+	return errors.New("session not found or already revoked")
+}
+
 // --- Daily limit counters ---
 
 type limitMemoryRepo struct{ s *MemoryStorage }

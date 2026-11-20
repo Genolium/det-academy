@@ -623,9 +623,20 @@ type RefreshToken struct {
 	ID        string     `json:"id"`
 	UserID    string     `json:"userId"`
 	TokenHash string     `json:"-"`
+	UserAgent string     `json:"userAgent,omitempty"`
+	IPPrefix  string     `json:"ipPrefix,omitempty"`
 	ExpiresAt time.Time  `json:"expiresAt"`
 	RevokedAt *time.Time `json:"revokedAt,omitempty"`
 	CreatedAt time.Time  `json:"createdAt"`
+}
+
+type ActiveDeviceSession struct {
+	ID        string    `json:"id"`
+	UserAgent string    `json:"userAgent"`
+	IPPrefix  string    `json:"ipPrefix"`
+	CreatedAt time.Time `json:"createdAt"`
+	ExpiresAt time.Time `json:"expiresAt"`
+	IsCurrent bool      `json:"isCurrent"`
 }
 
 type SocialAccount struct {

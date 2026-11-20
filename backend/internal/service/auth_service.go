@@ -14,6 +14,7 @@ import (
 	"io"
 	"log"
 	"math/big"
+	"net"
 	"net/http"
 	"net/mail"
 	"net/url"
@@ -1638,6 +1639,32 @@ func (s *AuthService) SetRefreshTokenRepo(repo repository.RefreshTokenRepository
 	s.refreshRepo = repo
 }
 
+type refreshClientMetadataKey struct{}
+
+type refreshClientMetadata struct {
+	UserAgent string
+	IPPrefix  string
+}
+
+func WithRefreshClientMetadata(ctx context.Context, userAgent, ipPrefix string) context.Context {
+	return context.WithValue(ctx, refreshClientMetadataKey{}, refreshClientMetadata{
+		UserAgent: strings.TrimSpace(userAgent),
+		IPPrefix:  strings.TrimSpace(ipPrefix),
+	})
+}
+
+func MaskIPPrefix(raw string) string {
+	ip := net.ParseIP(strings.TrimSpace(raw))
+	if ip == nil {
+		return ""
+	}
+	if v4 := ip.To4(); v4 != nil {
+		return fmt.Sprintf("%d.%d.%d.0/24", v4[0], v4[1], v4[2])
+	}
+	masked := ip.Mask(net.CIDRMask(48, 128))
+	return masked.String() + "/48"
+}
+
 func (s *AuthService) IssueRefreshToken(ctx context.Context, userID string) (string, error) {
 	if s.refreshRepo == nil {
 		return "", errors.New("refresh token store is not configured")
@@ -1646,10 +1673,17 @@ func (s *AuthService) IssueRefreshToken(ctx context.Context, userID string) (str
 	if err != nil {
 		return "", err
 	}
+	meta, _ := ctx.Value(refreshClientMetadataKey{}).(refreshClientMetadata)
+	ua := meta.UserAgent
+	if len(ua) > 220 {
+		ua = ua[:220]
+	}
 	token := &models.RefreshToken{
 		ID:        uuid.New().String(),
 		UserID:    userID,
 		TokenHash: hashState(raw),
+		UserAgent: ua,
+		IPPrefix:  meta.IPPrefix,
 		ExpiresAt: time.Now().UTC().Add(30 * 24 * time.Hour),
 		CreatedAt: time.Now().UTC(),
 	}
@@ -1657,6 +1691,47 @@ func (s *AuthService) IssueRefreshToken(ctx context.Context, userID string) (str
 		return "", err
 	}
 	return raw, nil
+}
+
+func (s *AuthService) ListActiveSessions(ctx context.Context, userID, rawRefreshToken string) ([]models.ActiveDeviceSession, error) {
+	if s.refreshRepo == nil {
+		return []models.ActiveDeviceSession{}, nil
+	}
+	tokens, err := s.refreshRepo.ListActiveForUser(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	currentHash := ""
+	if strings.TrimSpace(rawRefreshToken) != "" {
+		currentHash = hashState(strings.TrimSpace(rawRefreshToken))
+	}
+	res := make([]models.ActiveDeviceSession, 0, len(tokens))
+	for _, tok := range tokens {
+		res = append(res, models.ActiveDeviceSession{
+			ID:        tok.ID,
+			UserAgent: tok.UserAgent,
+			IPPrefix:  tok.IPPrefix,
+			CreatedAt: tok.CreatedAt,
+			ExpiresAt: tok.ExpiresAt,
+			IsCurrent: currentHash != "" && tok.TokenHash == currentHash,
+		})
+	}
+	return res, nil
+}
+
+func (s *AuthService) RevokeSessionByID(ctx context.Context, userID, tokenID string) error {
+	if s.refreshRepo == nil {
+		return errors.New("refresh token store is not configured")
+	}
+	return s.refreshRepo.RevokeByID(ctx, userID, tokenID)
+}
+
+func (s *AuthService) DeleteOwnAccount(ctx context.Context, userID string) error {
+	if userID == "" {
+		return errors.New("user id is required")
+	}
+	_ = s.RevokeUserTokens(ctx, userID)
+	return s.userRepo.Delete(ctx, userID)
 }
 
 // RevokeRefreshToken invalidates a refresh token even when the caller has no

@@ -2572,19 +2572,19 @@ func (r *RefreshTokenRepo) Create(ctx context.Context, token *models.RefreshToke
 		token.CreatedAt = time.Now().UTC()
 	}
 	_, err := execer(ctx, r.db).ExecContext(ctx, `
-		INSERT INTO refresh_tokens (id, user_id, token_hash, expires_at, created_at)
-		VALUES ($1, $2, $3, $4, $5)
-	`, token.ID, token.UserID, token.TokenHash, token.ExpiresAt, token.CreatedAt)
+		INSERT INTO refresh_tokens (id, user_id, token_hash, user_agent, ip_prefix, expires_at, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
+	`, token.ID, token.UserID, token.TokenHash, token.UserAgent, token.IPPrefix, token.ExpiresAt, token.CreatedAt)
 	return err
 }
 
 func (r *RefreshTokenRepo) GetActiveByHash(ctx context.Context, tokenHash string) (*models.RefreshToken, error) {
 	var token models.RefreshToken
 	err := execer(ctx, r.db).QueryRowContext(ctx, `
-		SELECT id, user_id, token_hash, expires_at, revoked_at, created_at
+		SELECT id, user_id, token_hash, COALESCE(user_agent, ''), COALESCE(ip_prefix, ''), expires_at, revoked_at, created_at
 		FROM refresh_tokens
 		WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > NOW()
-	`, tokenHash).Scan(&token.ID, &token.UserID, &token.TokenHash, &token.ExpiresAt, &token.RevokedAt, &token.CreatedAt)
+	`, tokenHash).Scan(&token.ID, &token.UserID, &token.TokenHash, &token.UserAgent, &token.IPPrefix, &token.ExpiresAt, &token.RevokedAt, &token.CreatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -2594,9 +2594,9 @@ func (r *RefreshTokenRepo) GetActiveByHash(ctx context.Context, tokenHash string
 func (r *RefreshTokenRepo) GetByHash(ctx context.Context, tokenHash string) (*models.RefreshToken, error) {
 	var token models.RefreshToken
 	err := execer(ctx, r.db).QueryRowContext(ctx, `
-		SELECT id, user_id, token_hash, expires_at, revoked_at, created_at
+		SELECT id, user_id, token_hash, COALESCE(user_agent, ''), COALESCE(ip_prefix, ''), expires_at, revoked_at, created_at
 		FROM refresh_tokens WHERE token_hash = $1
-	`, tokenHash).Scan(&token.ID, &token.UserID, &token.TokenHash, &token.ExpiresAt, &token.RevokedAt, &token.CreatedAt)
+	`, tokenHash).Scan(&token.ID, &token.UserID, &token.TokenHash, &token.UserAgent, &token.IPPrefix, &token.ExpiresAt, &token.RevokedAt, &token.CreatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -2609,8 +2609,8 @@ func (r *RefreshTokenRepo) Claim(ctx context.Context, tokenHash string) (*models
 		UPDATE refresh_tokens
 		SET revoked_at = NOW()
 		WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > NOW()
-		RETURNING id, user_id, token_hash, expires_at, revoked_at, created_at
-	`, tokenHash).Scan(&token.ID, &token.UserID, &token.TokenHash, &token.ExpiresAt, &token.RevokedAt, &token.CreatedAt)
+		RETURNING id, user_id, token_hash, COALESCE(user_agent, ''), COALESCE(ip_prefix, ''), expires_at, revoked_at, created_at
+	`, tokenHash).Scan(&token.ID, &token.UserID, &token.TokenHash, &token.UserAgent, &token.IPPrefix, &token.ExpiresAt, &token.RevokedAt, &token.CreatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -2625,6 +2625,44 @@ func (r *RefreshTokenRepo) Revoke(ctx context.Context, tokenHash string) error {
 func (r *RefreshTokenRepo) RevokeAllForUser(ctx context.Context, userID string) error {
 	_, err := execer(ctx, r.db).ExecContext(ctx, `UPDATE refresh_tokens SET revoked_at = NOW() WHERE user_id = $1 AND revoked_at IS NULL`, userID)
 	return err
+}
+
+func (r *RefreshTokenRepo) ListActiveForUser(ctx context.Context, userID string) ([]models.RefreshToken, error) {
+	rows, err := execer(ctx, r.db).QueryContext(ctx, `
+		SELECT id, user_id, token_hash, COALESCE(user_agent, ''), COALESCE(ip_prefix, ''), expires_at, created_at
+		FROM refresh_tokens
+		WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > NOW()
+		ORDER BY created_at DESC
+		LIMIT 50
+	`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var list []models.RefreshToken
+	for rows.Next() {
+		var tok models.RefreshToken
+		if err := rows.Scan(&tok.ID, &tok.UserID, &tok.TokenHash, &tok.UserAgent, &tok.IPPrefix, &tok.ExpiresAt, &tok.CreatedAt); err != nil {
+			return nil, err
+		}
+		list = append(list, tok)
+	}
+	return list, rows.Err()
+}
+
+func (r *RefreshTokenRepo) RevokeByID(ctx context.Context, userID, tokenID string) error {
+	res, err := execer(ctx, r.db).ExecContext(ctx, `
+		UPDATE refresh_tokens SET revoked_at = COALESCE(revoked_at, NOW())
+		WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL
+	`, tokenID, userID)
+	if err != nil {
+		return err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return errors.New("session not found or already revoked")
+	}
+	return nil
 }
 
 // --- Daily limit counters ---

@@ -30,6 +30,25 @@ func NewDisk(root string) *DiskStore {
 // production object-storage target; without credentials the same Store
 // interface still writes through a local or mounted directory.
 func NewFromEnv(fallback string) Store {
+	bucket := os.Getenv("MEDIA_S3_BUCKET")
+	accessKey := os.Getenv("MEDIA_S3_ACCESS_KEY")
+	if accessKey == "" {
+		accessKey = os.Getenv("AWS_ACCESS_KEY_ID")
+	}
+	secretKey := os.Getenv("MEDIA_S3_SECRET_KEY")
+	if secretKey == "" {
+		secretKey = os.Getenv("AWS_SECRET_ACCESS_KEY")
+	}
+	if bucket != "" && accessKey != "" && secretKey != "" {
+		return NewS3(S3Config{
+			Endpoint:  os.Getenv("MEDIA_S3_ENDPOINT"),
+			Bucket:    bucket,
+			Region:    os.Getenv("MEDIA_S3_REGION"),
+			AccessKey: accessKey,
+			SecretKey: secretKey,
+			Prefix:    os.Getenv("MEDIA_S3_PREFIX"),
+		})
+	}
 	if root := os.Getenv("MEDIA_OBJECT_ROOT"); root != "" {
 		fallback = root
 	}

@@ -30,6 +30,7 @@ import {
   Mail,
 } from 'lucide-react';
 import { EditProfileNameModal } from '@/components/profile/EditProfileNameModal';
+import { PrivacyCenterCard } from '@/components/profile/PrivacyCenterCard';
 import { UniversityMatchWidget } from '@/components/institutions/UniversityMatchWidget';
 import { SkillRadarChart } from '@/components/dashboard/SkillRadarChart';
 import { profileCopy } from '@/lib/profileCopy';
@@ -604,6 +605,8 @@ function ProfileContent() {
           </button>
         </div>
       </div>
+
+      <PrivacyCenterCard />
 
       {/* 3. Security & Connected Accounts Section */}
       <div className="space-y-6">

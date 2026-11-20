@@ -501,3 +501,53 @@ func (h *AuthHandler) ResetPassword(w http.ResponseWriter, r *http.Request) {
 	h.clearAuthCookies(w)
 	RespondJSON(w, http.StatusOK, map[string]string{"status": "reset"})
 }
+
+func (h *AuthHandler) ListActiveSessions(w http.ResponseWriter, r *http.Request) {
+	userID := GetUserIDFromContext(r.Context())
+	if userID == "" {
+		RespondError(w, http.StatusUnauthorized, "authorization required")
+		return
+	}
+	rawRefresh := ""
+	if cookie, err := r.Cookie("det_refresh"); err == nil {
+		rawRefresh = cookie.Value
+	}
+	sessions, err := h.authService.ListActiveSessions(r.Context(), userID, rawRefresh)
+	if err != nil {
+		RespondError(w, http.StatusInternalServerError, "failed to load active sessions")
+		return
+	}
+	RespondJSON(w, http.StatusOK, map[string]interface{}{"sessions": sessions})
+}
+
+func (h *AuthHandler) RevokeActiveSession(w http.ResponseWriter, r *http.Request) {
+	userID := GetUserIDFromContext(r.Context())
+	if userID == "" {
+		RespondError(w, http.StatusUnauthorized, "authorization required")
+		return
+	}
+	sessionID := chi.URLParam(r, "id")
+	if sessionID == "" {
+		RespondError(w, http.StatusBadRequest, "session id is required")
+		return
+	}
+	if err := h.authService.RevokeSessionByID(r.Context(), userID, sessionID); err != nil {
+		RespondError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	RespondJSON(w, http.StatusOK, map[string]string{"status": "revoked"})
+}
+
+func (h *AuthHandler) DeleteMyAccount(w http.ResponseWriter, r *http.Request) {
+	userID := GetUserIDFromContext(r.Context())
+	if userID == "" {
+		RespondError(w, http.StatusUnauthorized, "authorization required")
+		return
+	}
+	if err := h.authService.DeleteOwnAccount(r.Context(), userID); err != nil {
+		RespondError(w, http.StatusInternalServerError, "failed to delete account")
+		return
+	}
+	h.clearAuthCookies(w)
+	RespondJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+}

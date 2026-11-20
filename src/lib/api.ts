@@ -1629,6 +1629,40 @@ class ApiClient {
     return res.json();
   }
 
+  async getActiveSessions(): Promise<{ sessions: ActiveDeviceSession[] }> {
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/user/sessions`);
+    if (!res.ok) {
+      throw new ApiError('Failed to load active sessions', res.status);
+    }
+    return res.json();
+  }
+
+  async revokeActiveSession(id: string): Promise<void> {
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/user/sessions/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+    if (!res.ok) {
+      throw new ApiError('Failed to revoke session', res.status);
+    }
+  }
+
+  async exportMyData(): Promise<Record<string, unknown>> {
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/user/export`);
+    if (!res.ok) {
+      throw new ApiError('Failed to export user data', res.status);
+    }
+    return res.json();
+  }
+
+  async deleteMyAccount(): Promise<void> {
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/user/account`, {
+      method: 'DELETE',
+    });
+    if (!res.ok) {
+      throw new ApiError('Failed to delete account', res.status);
+    }
+  }
+
   // --- Stage D: Study Plan, SRS, Error Notebook & Skills ---
 
   async getUserGoals(): Promise<UserGoalsResponse> {
@@ -2055,6 +2089,15 @@ export interface CalibrationReportResponse {
   speaking: CalibrationSkillMetrics;
   writing: CalibrationSkillMetrics;
   consentPolicyNote: string;
+}
+
+export interface ActiveDeviceSession {
+  id: string;
+  userAgent: string;
+  ipPrefix: string;
+  createdAt: string;
+  expiresAt: string;
+  isCurrent: boolean;
 }
 
 export const api = new ApiClient();
