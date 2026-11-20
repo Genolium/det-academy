@@ -106,28 +106,31 @@ func projectTrajectory(sessions []models.TestSession, targetScore, daysRemaining
 	}
 	for index := limit - 1; index >= 0; index-- {
 		session := sessions[index]
-		if session.CompletedAt == nil {
+		score := intVal(session.OverallScore)
+		if session.CompletedAt == nil || score <= 0 {
 			continue
 		}
 		points = append(points, point{
 			day:   float64(session.CompletedAt.Unix()) / 86400,
-			score: float64(intVal(session.OverallScore)),
+			score: float64(score),
 		})
 	}
 	if len(points) < 2 {
 		return nil
 	}
-	// points are oldest -> newest after the reverse walk above.
+	// Center x on the first point to avoid catastrophic cancellation from Unix epoch (~20k days).
+	origin := points[0].day
 	var sumX, sumY, sumXY, sumXX float64
 	for _, p := range points {
-		sumX += p.day
+		x := p.day - origin
+		sumX += x
 		sumY += p.score
-		sumXY += p.day * p.score
-		sumXX += p.day * p.day
+		sumXY += x * p.score
+		sumXX += x * x
 	}
 	n := float64(len(points))
 	denominator := n*sumXX - sumX*sumX
-	if denominator == 0 {
+	if denominator < 1e-9 {
 		return nil
 	}
 	slope := (n*sumXY - sumX*sumY) / denominator

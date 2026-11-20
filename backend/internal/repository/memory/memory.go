@@ -2732,7 +2732,7 @@ func (r *studyMemoryRepo) GetPracticeAssignment(ctx context.Context, userID, ass
 	r.s.mu.RLock()
 	defer r.s.mu.RUnlock()
 	asgn, ok := r.s.practiceAssignments[assignmentID]
-	if !ok || asgn.UserID != userID || asgn.ConsumedAt != nil {
+	if !ok || asgn.UserID != userID || asgn.ConsumedAt != nil || (!asgn.CreatedAt.IsZero() && time.Since(asgn.CreatedAt) > 24*time.Hour) {
 		return nil, repository.ErrPracticeAssignmentUnavailable
 	}
 	cp := *asgn
@@ -2743,7 +2743,7 @@ func (r *studyMemoryRepo) SubmitPracticeAssignment(ctx context.Context, userID, 
 	r.s.mu.Lock()
 	defer r.s.mu.Unlock()
 	asgn, ok := r.s.practiceAssignments[assignmentID]
-	if !ok || asgn.UserID != userID || asgn.ConsumedAt != nil {
+	if !ok || asgn.UserID != userID || asgn.ConsumedAt != nil || (!asgn.CreatedAt.IsZero() && time.Since(asgn.CreatedAt) > 24*time.Hour) {
 		return repository.ErrPracticeAssignmentUnavailable
 	}
 	attempt.AssignmentID = assignmentID

@@ -461,7 +461,7 @@ func (e *Evaluator) EvaluateSpeaking(sessionID, questionID, qType string, transc
 	}
 
 	// 1. Check for silence / empty audio
-	if durationSec < 3.0 || (wordCount == 0 && transcript == "") {
+	if durationSec < 3.0 || wordCount == 0 {
 		result.Status = "EMPTY"
 		result.Score = 0.0
 		result.CEFRLevel = "Pre-A1"

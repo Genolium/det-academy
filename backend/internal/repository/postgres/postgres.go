@@ -2084,7 +2084,7 @@ func (r *StudyRepo) GetPracticeAssignment(ctx context.Context, userID, assignmen
 	row := execer(ctx, r.db).QueryRowContext(ctx, `
 		SELECT id, user_id, question_id, question_type, difficulty_band, content_payload, correct_answers, time_limit_sec, created_at, consumed_at, COALESCE(attempt_id::text, '')
 		FROM practice_assignments
-		WHERE id = $1 AND user_id = $2 AND consumed_at IS NULL
+		WHERE id = $1 AND user_id = $2 AND consumed_at IS NULL AND created_at >= NOW() - INTERVAL '24 hours'
 	`, assignmentID, userID)
 
 	var a models.PracticeAssignment
@@ -2104,7 +2104,7 @@ func (r *StudyRepo) SubmitPracticeAssignment(ctx context.Context, userID, assign
 		var consumedAt *time.Time
 		err := db.QueryRowContext(txCtx, `
 			SELECT consumed_at FROM practice_assignments
-			WHERE id = $1 AND user_id = $2
+			WHERE id = $1 AND user_id = $2 AND created_at >= NOW() - INTERVAL '24 hours'
 			FOR UPDATE
 		`, assignmentID, userID).Scan(&consumedAt)
 		if errors.Is(err, sql.ErrNoRows) || consumedAt != nil {

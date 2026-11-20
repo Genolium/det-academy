@@ -283,11 +283,26 @@ func (s *StudyService) GetStudyPlan(ctx context.Context, userID string) (*models
 		}
 		completenessRatio := float64(measuredCount) / 4.0
 
-		// 2. Stability score: measure standard deviation of overall scores across recent tests
+		// 2. Stability score: measure spread across up to 3 recent completed sessions
 		stabilityFactor := 1.0
 		if len(recentSessions) >= 2 {
-			diff := math.Abs(float64(intVal(recentSessions[0].OverallScore) - intVal(recentSessions[1].OverallScore)))
-			// If variance between attempts is very large (> 25 pts), reduce readiness confidence
+			limit := len(recentSessions)
+			if limit > 3 {
+				limit = 3
+			}
+			minScore := intVal(recentSessions[0].OverallScore)
+			maxScore := minScore
+			for i := 1; i < limit; i++ {
+				sc := intVal(recentSessions[i].OverallScore)
+				if sc < minScore {
+					minScore = sc
+				}
+				if sc > maxScore {
+					maxScore = sc
+				}
+			}
+			diff := float64(maxScore - minScore)
+			// If variance across recent attempts is very large (> 25 pts), reduce readiness confidence
 			if diff > 25 {
 				stabilityFactor = 0.85
 			} else if diff <= 10 {
@@ -408,6 +423,18 @@ func (s *StudyService) GetStudyPlan(ctx context.Context, userID string) (*models
 			Reason:           "Reading — самый слабый навык по последнему mock-тесту.",
 			Completed:        false,
 		})
+	} else if strings.Contains(weakestSkill, "Listening") {
+		tasks = append(tasks, models.DailyTask{
+			ID:               "task-drill",
+			Type:             "practice_drill",
+			Title:            "Интенсив: Аудирование (Listening)",
+			Description:      "Отработайте Listen and Type и Interactive Listening для точности восприятия речи и академических деталей",
+			ActionURL:        "/practice",
+			Priority:         "HIGH",
+			EstimatedMinutes: 15,
+			Reason:           "Listening — самый слабый навык по последнему mock-тесту.",
+			Completed:        false,
+		})
 	} else {
 		tasks = append(tasks, models.DailyTask{
 			ID:               "task-drill",
@@ -459,11 +486,6 @@ func (s *StudyService) GetStudyPlan(ctx context.Context, userID string) (*models
 			currentEstimate, goal.TargetScore, goal.TargetScore-currentEstimate)
 	}
 
-	tasks = fitTasksToBudget(tasks, goal.DailyMinutes)
-	estimatedRange := estimateScoreRange(completedSessions)
-	projectedRange := projectTrajectory(completedSessions, goal.TargetScore, daysRemaining)
-	nextBestAction := buildNextBestAction(errorsList, weakestSkill)
-
 	today := time.Now().UTC().Format("2006-01-02")
 	completions, _ := s.storage.Study().GetPlanTaskCompletions(ctx, userID, today)
 	for index := range tasks {
@@ -472,6 +494,11 @@ func (s *StudyService) GetStudyPlan(ctx context.Context, userID string) (*models
 			tasks[index].CompletedAt = completedAt.Format(time.RFC3339)
 		}
 	}
+
+	tasks = fitTasksToBudget(tasks, goal.DailyMinutes)
+	estimatedRange := estimateScoreRange(completedSessions)
+	projectedRange := projectTrajectory(completedSessions, goal.TargetScore, daysRemaining)
+	nextBestAction := buildNextBestAction(errorsList, weakestSkill)
 
 	return &models.StudyPlanResponse{
 		Configured:         true,
@@ -813,6 +840,9 @@ func (s *StudyService) GetStreak(ctx context.Context, userID string, utcOffsetMi
 		active[date] = true
 	}
 
+	if utcOffsetMinutes < -14*60 || utcOffsetMinutes > 14*60 {
+		utcOffsetMinutes = 0
+	}
 	today := time.Now().UTC().Add(time.Duration(utcOffsetMinutes) * time.Minute)
 	start := today
 	if !active[today.Format("2006-01-02")] {
@@ -837,6 +867,9 @@ func (s *StudyService) RecordActivity(ctx context.Context, userID, source string
 	if utcOffsetMinutes < -14*60 || utcOffsetMinutes > 14*60 {
 		utcOffsetMinutes = 0
 	}
+	if utcOffsetMinutes < -14*60 || utcOffsetMinutes > 14*60 {
+		utcOffsetMinutes = 0
+	}
 	today := time.Now().UTC().Add(time.Duration(utcOffsetMinutes) * time.Minute).Format("2006-01-02")
 	if err := s.storage.Study().RecordActivity(ctx, userID, today, source); err != nil {
 		return nil, fmt.Errorf("failed to record activity: %w", err)
@@ -857,7 +890,7 @@ func (s *StudyService) GetSRSState(ctx context.Context, userID string) (*models.
 		cards = make(map[string]models.SRSCardProgress)
 	}
 
-	todayStr := time.Now().Format("2006-01-02")
+	todayStr := time.Now().UTC().Format("2006-01-02")
 	overdueCount := 0
 	dueTodayCount := 0
 	totalLearned := 0
@@ -1021,6 +1054,21 @@ func (s *StudyService) srsXPAwardAllowed(ctx context.Context, userID string) boo
 	return awards < maxDailyAwards
 }
 
+func (s *StudyService) dailyXPAllowed(ctx context.Context, userID, eventType string, maxDailyXP int) bool {
+	history, err := s.storage.Study().XPHistory(ctx, userID, 300)
+	if err != nil {
+		return false
+	}
+	dayStart := time.Now().UTC().Truncate(24 * time.Hour)
+	earned := 0
+	for _, event := range history {
+		if event.EventType == eventType && !event.CreatedAt.Before(dayStart) {
+			earned += event.XP
+		}
+	}
+	return earned < maxDailyXP
+}
+
 // --- Skill Analytics & 4 Modalities Breakdown ---
 
 func (s *StudyService) GetSkillAnalytics(ctx context.Context, userID string) (*models.SkillAnalyticsResponse, error) {
@@ -1049,9 +1097,9 @@ func (s *StudyService) GetSkillAnalytics(ctx context.Context, userID string) (*m
 		}, nil
 	}
 
-	// Sort chronologically ascending for history
+	// Sort chronologically ascending by completion time for history
 	sort.Slice(completed, func(i, j int) bool {
-		return completed[i].CreatedAt.Before(completed[j].CreatedAt)
+		return timeVal(completed[i].CompletedAt).Before(timeVal(completed[j].CompletedAt))
 	})
 
 	var history []models.SkillAttemptHistory
@@ -1096,47 +1144,51 @@ func (s *StudyService) GetSkillAnalytics(ctx context.Context, userID string) (*m
 		return "A1"
 	}
 
+	modalityStatus := func(score int) string {
+		if score <= 0 {
+			return "NOT_MEASURED"
+		}
+		return "VERIFIED"
+	}
 	modalities := map[string]models.ModalityScore{
 		"reading": {
 			Score:          intVal(latest.ReadingScore),
 			CEFR:           calcCEFR(intVal(latest.ReadingScore)),
 			QuestionsCount: 4,
-			Status:         "VERIFIED",
+			Status:         modalityStatus(intVal(latest.ReadingScore)),
 		},
 		"listening": {
 			Score:          intVal(latest.ListeningScore),
 			CEFR:           calcCEFR(intVal(latest.ListeningScore)),
 			QuestionsCount: 3,
-			Status:         "VERIFIED",
+			Status:         modalityStatus(intVal(latest.ListeningScore)),
 		},
 		"writing": {
 			Score:          intVal(latest.WritingScore),
 			CEFR:           calcCEFR(intVal(latest.WritingScore)),
 			QuestionsCount: 3,
-			Status:         "VERIFIED",
+			Status:         modalityStatus(intVal(latest.WritingScore)),
 		},
 		"speaking": {
 			Score:          intVal(latest.SpeakingScore),
 			CEFR:           calcCEFR(intVal(latest.SpeakingScore)),
 			QuestionsCount: 4,
-			Status:         "VERIFIED",
+			Status:         modalityStatus(intVal(latest.SpeakingScore)),
 		},
 	}
 
-	// Identify weakest modality
+	// Identify weakest measured modality (skip unmeasured 0s when any modality has > 0)
 	weakest := "speaking"
-	lowestScore := intVal(latest.SpeakingScore)
-	if intVal(latest.WritingScore) < lowestScore {
-		lowestScore = intVal(latest.WritingScore)
-		weakest = "writing"
+	lowestScore := math.MaxInt32
+	for _, key := range []string{"speaking", "writing", "reading", "listening"} {
+		sc := modalities[key].Score
+		if sc > 0 && sc < lowestScore {
+			lowestScore = sc
+			weakest = key
+		}
 	}
-	if intVal(latest.ReadingScore) < lowestScore {
-		lowestScore = intVal(latest.ReadingScore)
-		weakest = "reading"
-	}
-	if intVal(latest.ListeningScore) < lowestScore {
-		lowestScore = intVal(latest.ListeningScore)
-		weakest = "listening"
+	if lowestScore == math.MaxInt32 {
+		weakest = "speaking"
 	}
 
 	var recs []string
@@ -1206,7 +1258,7 @@ func (s *StudyService) CompletePlanTaskWithSource(ctx context.Context, userID, t
 
 func (s *StudyService) GetWeeklyReport(ctx context.Context, userID string) (*models.WeeklyReport, error) {
 	now := time.Now().UTC()
-	weekStart := now.AddDate(0, 0, -6)
+	weekStart := now.Truncate(24 * time.Hour).AddDate(0, 0, -6)
 	report := &models.WeeklyReport{
 		WeekStart:       weekStart.Format("2006-01-02"),
 		WeekEnd:         now.Format("2006-01-02"),
@@ -1222,6 +1274,8 @@ func (s *StudyService) GetWeeklyReport(ctx context.Context, userID string) (*mod
 	}
 
 	sessions, _ := s.catService.GetUserSessions(ctx, userID)
+	var latestEstimateAt time.Time
+	var latestEstimateSession *models.TestSession
 	for _, session := range sessions {
 		if session.CompletedAt == nil || session.CompletedAt.Before(weekStart) {
 			continue
@@ -1229,7 +1283,12 @@ func (s *StudyService) GetWeeklyReport(ctx context.Context, userID string) (*mod
 		report.Sessions++
 		if session.OverallScore != nil && *session.OverallScore > 0 {
 			report.MockTests++
-			report.CurrentEstimate = *session.OverallScore
+			if latestEstimateAt.IsZero() || session.CompletedAt.After(latestEstimateAt) {
+				latestEstimateAt = *session.CompletedAt
+				report.CurrentEstimate = *session.OverallScore
+				sessionCopy := session
+				latestEstimateSession = &sessionCopy
+			}
 		}
 	}
 	if report.CurrentEstimate > 0 {
@@ -1254,30 +1313,24 @@ func (s *StudyService) GetWeeklyReport(ctx context.Context, userID string) (*mod
 		}
 	}
 
-	if report.CurrentEstimate > 0 {
-		// Weakest skill from the most recent completed session.
-		for _, session := range sessions {
-			if session.CompletedAt == nil || session.CompletedAt.Before(weekStart) || session.OverallScore == nil {
-				continue
+	if latestEstimateSession != nil {
+		// Weakest skill from the most recent completed mock session.
+		type skill struct {
+			name  string
+			value int
+		}
+		skills := []skill{
+			{"Speaking", intVal(latestEstimateSession.SpeakingScore)},
+			{"Writing", intVal(latestEstimateSession.WritingScore)},
+			{"Reading", intVal(latestEstimateSession.ReadingScore)},
+			{"Listening", intVal(latestEstimateSession.ListeningScore)},
+		}
+		lowest := 161
+		for _, item := range skills {
+			if item.value > 0 && item.value < lowest {
+				lowest = item.value
+				report.WeakestSkill = item.name
 			}
-			type skill struct {
-				name  string
-				value int
-			}
-			skills := []skill{
-				{"Speaking", intVal(session.SpeakingScore)},
-				{"Writing", intVal(session.WritingScore)},
-				{"Reading", intVal(session.ReadingScore)},
-				{"Listening", intVal(session.ListeningScore)},
-			}
-			lowest := 161
-			for _, item := range skills {
-				if item.value > 0 && item.value < lowest {
-					lowest = item.value
-					report.WeakestSkill = item.name
-				}
-			}
-			break
 		}
 	}
 
@@ -1329,28 +1382,45 @@ func (s *StudyService) BuildCoachReport(ctx context.Context, sessionID, userID s
 		return nil, err
 	}
 
-	// Previous evaluations of the same task type from the student's other
-	// sessions, newest first.
+	// Previous evaluations of the same task type from the student's prior
+	// completed sessions, newest first.
+	neededTypes := make(map[string]bool)
+	for _, ev := range evaluations {
+		if coachTypes[ev.QuestionType] {
+			neededTypes[ev.QuestionType] = true
+		}
+	}
 	previous := make(map[string]*models.EvaluationResult)
-	if sessions, err := s.catService.GetUserSessions(ctx, userID); err == nil {
-		for _, other := range sessions {
-			if other.ID == sessionID {
-				continue
-			}
-			if other.CompletedAt == nil {
-				continue
-			}
-			items, evalErr := s.catService.GetSessionEvaluations(ctx, other.ID, userID)
-			if evalErr != nil {
-				continue
-			}
-			for index := range items {
-				item := items[index]
-				if !coachTypes[item.QuestionType] || item.Status != "COMPLETED" {
+	if len(neededTypes) > 0 {
+		if sessions, err := s.catService.GetUserSessions(ctx, userID); err == nil {
+			sort.Slice(sessions, func(i, j int) bool {
+				return timeVal(sessions[i].CompletedAt).After(timeVal(sessions[j].CompletedAt))
+			})
+			for _, other := range sessions {
+				if other.ID == sessionID || other.CompletedAt == nil {
 					continue
 				}
-				if _, exists := previous[item.QuestionType]; !exists {
-					previous[item.QuestionType] = &item
+				if session.CompletedAt != nil && !other.CompletedAt.Before(*session.CompletedAt) {
+					continue
+				}
+				if session.CompletedAt == nil && other.CompletedAt.After(session.CreatedAt) {
+					continue
+				}
+				items, evalErr := s.catService.GetSessionEvaluations(ctx, other.ID, userID)
+				if evalErr != nil {
+					continue
+				}
+				for index := range items {
+					item := items[index]
+					if !neededTypes[item.QuestionType] || item.Status != "COMPLETED" {
+						continue
+					}
+					if _, exists := previous[item.QuestionType]; !exists {
+						previous[item.QuestionType] = &item
+					}
+				}
+				if len(previous) >= len(neededTypes) {
+					break
 				}
 			}
 		}
@@ -1452,6 +1522,13 @@ func (s *StudyService) SaveCoachErrors(ctx context.Context, sessionID, userID st
 		return 0, err
 	}
 
+	existingIDs := make(map[string]bool)
+	if existing, listErr := s.storage.Study().GetErrors(ctx, userID); listErr == nil {
+		for _, item := range existing {
+			existingIDs[item.ID] = true
+		}
+	}
+
 	created := 0
 	for _, item := range report.Items {
 		if item.Status != "COMPLETED" {
@@ -1478,7 +1555,7 @@ func (s *StudyService) SaveCoachErrors(ctx context.Context, sessionID, userID st
 			continue
 		}
 
-		_, saveErr := s.SaveError(ctx, userID, models.SaveErrorRequest{
+		saved, saveErr := s.SaveError(ctx, userID, models.SaveErrorRequest{
 			QuestionType:  item.QuestionType,
 			Prompt:        prompt,
 			UserAnswer:    item.Feedback,
@@ -1488,7 +1565,10 @@ func (s *StudyService) SaveCoachErrors(ctx context.Context, sessionID, userID st
 		if saveErr != nil {
 			continue
 		}
-		created++
+		if saved != nil && !existingIDs[saved.ID] {
+			existingIDs[saved.ID] = true
+			created++
+		}
 	}
 
 	return created, nil
@@ -1537,16 +1617,29 @@ func minInt(a, b int) int {
 // fitTasksToBudget keeps only the tasks that fit into the time the student has
 // available today. The highest-priority tasks win; if even the shortest task
 // does not fit, the plan stays empty instead of pretending the time is enough.
+func taskPriorityRank(priority string) int {
+	switch strings.ToUpper(strings.TrimSpace(priority)) {
+	case "HIGH":
+		return 0
+	case "MEDIUM":
+		return 1
+	default:
+		return 2
+	}
+}
+
 func fitTasksToBudget(tasks []models.DailyTask, budgetMinutes int) []models.DailyTask {
-	if len(tasks) == 0 {
+	if len(tasks) == 0 || budgetMinutes <= 0 {
 		return tasks
 	}
-	if budgetMinutes <= 0 {
-		return tasks
-	}
-	kept := make([]models.DailyTask, 0, len(tasks))
+	ordered := make([]models.DailyTask, len(tasks))
+	copy(ordered, tasks)
+	sort.SliceStable(ordered, func(i, j int) bool {
+		return taskPriorityRank(ordered[i].Priority) < taskPriorityRank(ordered[j].Priority)
+	})
+	kept := make([]models.DailyTask, 0, len(ordered))
 	used := 0
-	for _, task := range tasks {
+	for _, task := range ordered {
 		minutes := task.EstimatedMinutes
 		if minutes <= 0 {
 			minutes = 10
@@ -1713,10 +1806,18 @@ func (s *StudyService) RecordPracticeAttempt(ctx context.Context, userID, assign
 		} else if isOpenEndedQuestionType(snapshot.Type) {
 			userText, transcript, _, durationSec := extractUserText(userResponse)
 			var evaluation models.EvaluationResult
-			if transcript != "" || durationSec > 0 {
-				evaluation = NewEvaluator().EvaluateSpeaking("", asgn.QuestionID, snapshot.Type, transcript, durationSec, extractContextKeywords(snapshot.ContentPayload))
+			if isSpeakingType(snapshot.Type) {
+				spokenText := transcript
+				if spokenText == "" {
+					spokenText = userText
+				}
+				evaluation = NewEvaluator().EvaluateSpeaking("", asgn.QuestionID, snapshot.Type, spokenText, durationSec, extractContextKeywords(snapshot.ContentPayload))
 			} else {
-				evaluation = NewEvaluator().EvaluateWriting("", asgn.QuestionID, snapshot.Type, userText, extractContextKeywords(snapshot.ContentPayload))
+				writtenText := userText
+				if writtenText == "" {
+					writtenText = transcript
+				}
+				evaluation = NewEvaluator().EvaluateWriting("", asgn.QuestionID, snapshot.Type, writtenText, extractContextKeywords(snapshot.ContentPayload))
 			}
 			score = evaluation.Score
 			isCorrect = evaluation.Score >= 0.6
@@ -1750,9 +1851,10 @@ func (s *StudyService) RecordPracticeAttempt(ctx context.Context, userID, assign
 			skill := MapQuestionTypeToSkill(asgn.QuestionType)
 			_ = s.storage.Study().UpdateSkillMastery(ctx, userID, skill, score)
 			if isCorrect {
-				_, _ = s.AwardXP(ctx, userID, "practice", "practice:"+attempt.ID, 15)
+				if s.dailyXPAllowed(ctx, userID, "practice", 150) {
+					_, _ = s.AwardXP(ctx, userID, "practice", "practice:"+attempt.ID, 15)
+				}
 			} else {
-				_, _ = s.AwardXP(ctx, userID, "practice", "practice:"+attempt.ID, 5)
 				correctText := humanizeAnswer(asgn.QuestionType, asgn.CorrectAnswers)
 				if correctText == "" {
 					correctText = "Check correct solution"
@@ -1798,21 +1900,34 @@ func humanizeAnswer(questionType string, raw json.RawMessage) string {
 				}
 				return "no"
 			}
+			if value, ok := generic["selected"].(bool); ok {
+				if value {
+					return "yes"
+				}
+				return "no"
+			}
 		}
-		for _, key := range []string{"fullWord", "sentence", "expectedSentence", "text", "word", "answer", "missingLetters"} {
+		for _, key := range []string{"fullWord", "sentence", "expectedSentence", "text", "word", "answer", "missingLetters", "gapCorrect"} {
 			if value, ok := generic[key].(string); ok && strings.TrimSpace(value) != "" {
 				return strings.TrimSpace(value)
 			}
 		}
-		if answers, ok := generic["answers"].([]interface{}); ok && len(answers) > 0 {
-			parts := make([]string, 0, len(answers))
-			for _, item := range answers {
-				if text, ok := item.(string); ok && strings.TrimSpace(text) != "" {
-					parts = append(parts, strings.TrimSpace(text))
+		for _, key := range []string{"answers", "turnsAnswers"} {
+			if answers, ok := generic[key].([]interface{}); ok && len(answers) > 0 {
+				parts := make([]string, 0, len(answers))
+				for _, item := range answers {
+					switch typed := item.(type) {
+					case string:
+						if strings.TrimSpace(typed) != "" {
+							parts = append(parts, strings.TrimSpace(typed))
+						}
+					case float64:
+						parts = append(parts, fmt.Sprintf("%g", typed))
+					}
 				}
-			}
-			if len(parts) > 0 {
-				return strings.Join(parts, ", ")
+				if len(parts) > 0 {
+					return strings.Join(parts, ", ")
+				}
 			}
 		}
 	}
@@ -1862,8 +1977,8 @@ func (s *StudyService) RecordTypingAttempt(ctx context.Context, userID string, w
 	today := time.Now().UTC().Format("2006-01-02")
 	_ = s.storage.Study().RecordActivity(ctx, userID, today, "typing")
 
-	// Award XP for typing: 10 XP if accuracy >= 70% and WPM >= 20
-	if accuracy >= 70.0 && wpm >= 20 {
+	// Award XP for typing: 10 XP if duration >= 15s, accuracy >= 70%, WPM >= 20, within 50 XP/day cap
+	if durationSec >= 15 && accuracy >= 70.0 && wpm >= 20 && s.dailyXPAllowed(ctx, userID, "typing", 50) {
 		_, _ = s.AwardXP(ctx, userID, "typing", "typing:"+attemptID, 10)
 	}
 	emitLearningEvent(ctx, s.storage.Study(), userID, "typing_submitted", "typing:"+attemptID, map[string]any{

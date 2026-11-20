@@ -57,40 +57,43 @@ func BuildSpeakingRubric(result *models.EvaluationResult, transcript string) {
 	if wpm == 0 {
 		wpm = result.WPM
 	}
-	fluency := 1.0
-	switch {
-	case wpm == 0:
-		fluency = 0.55
-	case wpm < 80:
-		fluency = 0.45
-	case wpm < 110:
-		fluency = 0.7
-	case wpm > 190:
-		fluency = 0.6
-	}
-	fluency -= math.Min(0.2, result.PauseRatio*0.4)
-	fluency -= math.Min(0.15, float64(result.FillerCount)*0.02)
+	var fluencyScore, lexicalScore, relevanceScore, accuracyScore float64
+	if result.Status != "EMPTY" && !(result.Score == 0 && strings.TrimSpace(transcript) == "") {
+		fluency := 1.0
+		switch {
+		case wpm == 0:
+			fluency = 0.55
+		case wpm < 80:
+			fluency = 0.45
+		case wpm < 110:
+			fluency = 0.7
+		case wpm > 190:
+			fluency = 0.6
+		}
+		fluency -= math.Min(0.2, result.PauseRatio*0.4)
+		fluency -= math.Min(0.15, float64(result.FillerCount)*0.02)
 
-	lexical := result.LexicalDiversity
-	if lexical == 0 {
-		lexical = 0.5
-	}
-	lexical += math.Min(0.15, float64(len(result.AcademicWords))*0.03)
+		lexical := result.LexicalDiversity
+		if lexical == 0 {
+			lexical = 0.5
+		}
+		lexical += math.Min(0.15, float64(len(result.AcademicWords))*0.03)
 
-	relevance := result.RelevanceScore
-	if relevance == 0 {
-		relevance = result.Score
-	}
+		relevance := result.RelevanceScore
+		if relevance == 0 {
+			relevance = result.Score
+		}
 
-	accuracy := result.Score
-	if accuracy == 0 {
-		accuracy = 0.5
-	}
+		accuracy := result.Score
+		if accuracy == 0 {
+			accuracy = 0.5
+		}
 
-	fluencyScore := roundRubric(fluency)
-	lexicalScore := roundRubric(lexical)
-	relevanceScore := roundRubric(relevance)
-	accuracyScore := roundRubric(accuracy)
+		fluencyScore = roundRubric(fluency)
+		lexicalScore = roundRubric(lexical)
+		relevanceScore = roundRubric(relevance)
+		accuracyScore = roundRubric(accuracy)
+	}
 
 	criteria := []models.RubricCriterion{
 		{

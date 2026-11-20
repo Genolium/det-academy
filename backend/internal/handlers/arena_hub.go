@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -94,9 +95,18 @@ type ProgressPayload struct {
 }
 
 type FinishPayload struct {
-	TimeTakenSec float64 `json:"timeTakenSec"`
-	Accuracy     float64 `json:"accuracy"`
-	WordsCorrect int     `json:"wordsCorrect"`
+	Answers      []string `json:"answers,omitempty"`
+	TimeTakenSec float64  `json:"timeTakenSec"`
+	Accuracy     float64  `json:"accuracy"`
+	WordsCorrect int      `json:"wordsCorrect"`
+}
+
+type DuelChallengePublic struct {
+	Title        string `json:"title"`
+	Passage      string `json:"passage"`
+	BlanksCount  int    `json:"blanksCount"`
+	BlankLengths []int  `json:"blankLengths"`
+	DurationSec  int    `json:"durationSec"`
 }
 
 type DuelChallenge struct {
@@ -104,6 +114,20 @@ type DuelChallenge struct {
 	Passage     string   `json:"passage"`
 	Blanks      []string `json:"blanks"`
 	DurationSec int      `json:"durationSec"`
+}
+
+func (c DuelChallenge) Public() DuelChallengePublic {
+	lengths := make([]int, len(c.Blanks))
+	for i, blank := range c.Blanks {
+		lengths[i] = len([]rune(blank))
+	}
+	return DuelChallengePublic{
+		Title:        c.Title,
+		Passage:      c.Passage,
+		BlanksCount:  len(c.Blanks),
+		BlankLengths: lengths,
+		DurationSec:  c.DurationSec,
+	}
 }
 
 var ArenaChallenges = []DuelChallenge{
@@ -136,8 +160,33 @@ type ArenaClient struct {
 	Send       chan []byte
 	Done       chan struct{}
 	closeOnce  sync.Once
+	mu         sync.RWMutex
 	IsFinished bool
 	Result     *FinishPayload
+}
+
+func (c *ArenaClient) getRoom() *ArenaRoom {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.Room
+}
+
+func (c *ArenaClient) setRoom(room *ArenaRoom) {
+	c.mu.Lock()
+	c.Room = room
+	c.mu.Unlock()
+}
+
+func (c *ArenaClient) getELO() int {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.ELO
+}
+
+func (c *ArenaClient) setELO(elo int) {
+	c.mu.Lock()
+	c.ELO = elo
+	c.mu.Unlock()
 }
 
 func (c *ArenaClient) close() {
@@ -179,8 +228,19 @@ type ArenaRoom struct {
 	Player2   *ArenaClient
 	IsBot     bool
 	Challenge DuelChallenge
+	StartedAt time.Time
 	mu        sync.Mutex
 	Closed    bool
+	stopCh    chan struct{}
+	stopOnce  sync.Once
+}
+
+func (r *ArenaRoom) signalStop() {
+	r.stopOnce.Do(func() {
+		if r.stopCh != nil {
+			close(r.stopCh)
+		}
+	})
 }
 
 type ArenaHub struct {
@@ -217,7 +277,18 @@ func (h *ArenaHub) Run() {
 		case client := <-h.register:
 			h.mu.Lock()
 			h.clients[client] = true
-			h.waiting = append(h.waiting, client)
+			if client.getRoom() == nil {
+				alreadyWaiting := false
+				for _, c := range h.waiting {
+					if c == client {
+						alreadyWaiting = true
+						break
+					}
+				}
+				if !alreadyWaiting {
+					h.waiting = append(h.waiting, client)
+				}
+			}
 			h.mu.Unlock()
 			h.tryMatch()
 
@@ -231,7 +302,14 @@ func (h *ArenaHub) Run() {
 					break
 				}
 			}
+			room := client.getRoom()
+			if room != nil {
+				delete(h.rooms, room.ID)
+			}
 			h.mu.Unlock()
+			if room != nil {
+				h.closeRoomOnDisconnect(room, client)
+			}
 			client.close()
 		}
 	}
@@ -261,7 +339,7 @@ func (h *ArenaHub) checkWaitingBots() {
 		// Create simulated competitive rival
 		botNames := []string{"Alex (Oxford)", "Sophie (Toronto)", "Marcus (Stanford)", "Elena (Melbourne)", "Liam (MIT)"}
 		botName := botNames[rand.Intn(len(botNames))]
-		botElo := p1.ELO + rand.Intn(60) - 30
+		botElo := p1.getELO() + rand.Intn(60) - 30
 		if botElo < 1000 {
 			botElo = 1050
 		}
@@ -281,6 +359,7 @@ func (h *ArenaHub) checkWaitingBots() {
 func (h *ArenaHub) createMatch(p1, p2 *ArenaClient, isBot bool) {
 	roomID := "room-" + uuid.New().String()[:8]
 	challenge := ArenaChallenges[rand.Intn(len(ArenaChallenges))]
+	publicChallenge := challenge.Public()
 
 	room := &ArenaRoom{
 		ID:        roomID,
@@ -288,21 +367,23 @@ func (h *ArenaHub) createMatch(p1, p2 *ArenaClient, isBot bool) {
 		Player2:   p2,
 		IsBot:     isBot,
 		Challenge: challenge,
+		StartedAt: time.Now(),
+		stopCh:    make(chan struct{}),
 	}
 
-	p1.Room = room
-	p2.Room = room
+	p1.setRoom(room)
+	p2.setRoom(room)
 	h.rooms[roomID] = room
 
-	// Send match_found to player 1
+	// Send match_found to player 1 (answers stripped from wire payload)
 	p1MatchMsg, _ := json.Marshal(map[string]interface{}{
 		"type": "match_found",
 		"payload": map[string]interface{}{
 			"roomId":       roomID,
 			"opponentName": p2.Name,
-			"opponentElo":  p2.ELO,
+			"opponentElo":  p2.getELO(),
 			"isBot":        isBot,
-			"challenge":    challenge,
+			"challenge":    publicChallenge,
 		},
 	})
 	p1.send(p1MatchMsg)
@@ -313,9 +394,9 @@ func (h *ArenaHub) createMatch(p1, p2 *ArenaClient, isBot bool) {
 			"payload": map[string]interface{}{
 				"roomId":       roomID,
 				"opponentName": p1.Name,
-				"opponentElo":  p1.ELO,
+				"opponentElo":  p1.getELO(),
 				"isBot":        false,
-				"challenge":    challenge,
+				"challenge":    publicChallenge,
 			},
 		})
 		p2.send(p2MatchMsg)
@@ -327,19 +408,66 @@ func (h *ArenaHub) createMatch(p1, p2 *ArenaClient, isBot bool) {
 	}
 }
 
+func (h *ArenaHub) closeRoomOnDisconnect(room *ArenaRoom, disconnected *ArenaClient) {
+	room.mu.Lock()
+	if room.Closed {
+		room.mu.Unlock()
+		return
+	}
+	room.Closed = true
+	room.signalStop()
+	opp := room.Player1
+	if opp == disconnected {
+		opp = room.Player2
+	}
+	isBot := room.IsBot
+	disconnectedElo := disconnected.getELO()
+	room.mu.Unlock()
+
+	disconnected.setRoom(nil)
+	if opp != nil {
+		opp.setRoom(nil)
+		if !isBot && opp.Conn != nil {
+			res, _ := json.Marshal(map[string]interface{}{
+				"type": "match_result",
+				"payload": map[string]interface{}{
+					"won":         true,
+					"ranked":      false,
+					"yourElo":     opp.getELO(),
+					"deltaElo":    0,
+					"opponentElo": disconnectedElo,
+					"yourTime":    time.Since(room.StartedAt).Seconds(),
+					"oppTime":     0.0,
+					"forfeit":     true,
+				},
+			})
+			opp.send(res)
+		}
+	}
+}
+
 func (h *ArenaHub) runBotSimulator(room *ArenaRoom, human, bot *ArenaClient) {
 	totalSteps := 12
 	baseWpm := 45 + rand.Intn(15)
 
 	for step := 1; step <= totalSteps; step++ {
-		time.Sleep(time.Duration(3500+rand.Intn(1800)) * time.Millisecond)
-
-		room.mu.Lock()
-		if room.Closed {
-			room.mu.Unlock()
+		timer := time.NewTimer(time.Duration(3500+rand.Intn(1800)) * time.Millisecond)
+		select {
+		case <-timer.C:
+		case <-room.stopCh:
+			timer.Stop()
+			return
+		case <-human.Done:
+			timer.Stop()
 			return
 		}
+
+		room.mu.Lock()
+		closed := room.Closed
 		room.mu.Unlock()
+		if closed {
+			return
+		}
 
 		progressPct := int(float64(step) / float64(totalSteps) * 100)
 		jitterWpm := baseWpm + rand.Intn(8) - 4
@@ -356,43 +484,63 @@ func (h *ArenaHub) runBotSimulator(room *ArenaRoom, human, bot *ArenaClient) {
 		human.send(msg)
 	}
 
-	// Bot finishes
+	room.mu.Lock()
+	if room.Closed {
+		room.mu.Unlock()
+		return
+	}
 	botResult := &FinishPayload{
 		TimeTakenSec: 48.0 + float64(rand.Intn(8)),
 		Accuracy:     0.90,
 		WordsCorrect: len(room.Challenge.Blanks),
 	}
+	bot.mu.Lock()
 	bot.Result = botResult
 	bot.IsFinished = true
+	bot.mu.Unlock()
+	room.mu.Unlock()
 
 	h.evaluateMatch(room)
 }
 
 func (h *ArenaHub) evaluateMatch(room *ArenaRoom) {
 	room.mu.Lock()
-	defer room.mu.Unlock()
-
-	if room.Closed || room.Player1.Result == nil || room.Player2.Result == nil {
-		return
-	}
-	room.Closed = true
 
 	p1 := room.Player1
 	p2 := room.Player2
+	p1.mu.RLock()
+	p1Res := p1.Result
+	p1.mu.RUnlock()
+	p2.mu.RLock()
+	p2Res := p2.Result
+	p2.mu.RUnlock()
+
+	if room.Closed || p1Res == nil || p2Res == nil {
+		room.mu.Unlock()
+		return
+	}
+	room.Closed = true
+	room.signalStop()
+	room.mu.Unlock()
+
+	h.mu.Lock()
+	delete(h.rooms, room.ID)
+	h.mu.Unlock()
+
+	p1.setRoom(nil)
+	p2.setRoom(nil)
 
 	// Calculate winner: based on accuracy & time
-	p1Score := p1.Result.Accuracy*100.0 - p1.Result.TimeTakenSec*0.5
-	p2Score := p2.Result.Accuracy*100.0 - p2.Result.TimeTakenSec*0.5
+	p1Score := p1Res.Accuracy*100.0 - p1Res.TimeTakenSec*0.5
+	p2Score := p2Res.Accuracy*100.0 - p2Res.TimeTakenSec*0.5
 
-	var p1Won bool
-	if p1Score >= p2Score {
-		p1Won = true
-	} else {
-		p1Won = false
-	}
+	p1Won := p1Score >= p2Score
+
+	p1Elo := p1.getELO()
+	p2Elo := p2.getELO()
 
 	// ELO calculation: standard logistic curve
-	expectedP1 := 1.0 / (1.0 + math.Pow(10, float64(p2.ELO-p1.ELO)/400.0))
+	expectedP1 := 1.0 / (1.0 + math.Pow(10, float64(p2Elo-p1Elo)/400.0))
 	kFactor := 32.0
 
 	var actualScoreP1 float64
@@ -409,16 +557,16 @@ func (h *ArenaHub) evaluateMatch(room *ArenaRoom) {
 		deltaEloP1 = -8
 	}
 
-	p1NewElo := p1.ELO + deltaEloP1
-	p2NewElo := p2.ELO - deltaEloP1
+	p1NewElo := p1Elo + deltaEloP1
+	p2NewElo := p2Elo - deltaEloP1
 
 	// A duel against the matchmaking bot is a practice round: it never changes
 	// the rating and it is reported as unranked.
 	ranked := !room.IsBot
 	if !ranked {
 		deltaEloP1 = 0
-		p1NewElo = p1.ELO
-		p2NewElo = p2.ELO
+		p1NewElo = p1Elo
+		p2NewElo = p2Elo
 	}
 
 	// Send result to P1
@@ -430,8 +578,8 @@ func (h *ArenaHub) evaluateMatch(room *ArenaRoom) {
 			"yourElo":     p1NewElo,
 			"deltaElo":    deltaEloP1,
 			"opponentElo": p2NewElo,
-			"yourTime":    p1.Result.TimeTakenSec,
-			"oppTime":     p2.Result.TimeTakenSec,
+			"yourTime":    p1Res.TimeTakenSec,
+			"oppTime":     p2Res.TimeTakenSec,
 		},
 	})
 	p1.send(res1)
@@ -446,8 +594,8 @@ func (h *ArenaHub) evaluateMatch(room *ArenaRoom) {
 				"yourElo":     p2NewElo,
 				"deltaElo":    -deltaEloP1,
 				"opponentElo": p1NewElo,
-				"yourTime":    p2.Result.TimeTakenSec,
-				"oppTime":     p1.Result.TimeTakenSec,
+				"yourTime":    p2Res.TimeTakenSec,
+				"oppTime":     p1Res.TimeTakenSec,
 			},
 		})
 		p2.send(res2)
@@ -471,9 +619,12 @@ type LeaderboardEntry struct {
 }
 
 type ArenaHandler struct {
-	hub         *ArenaHub
-	userRepo    repository.UserRepository
-	sessionRepo repository.TestSessionRepository
+	hub            *ArenaHub
+	userRepo       repository.UserRepository
+	sessionRepo    repository.TestSessionRepository
+	lbMu           sync.RWMutex
+	lbCache        []LeaderboardEntry
+	lbCacheExpires time.Time
 }
 
 func NewArenaHandler(hub *ArenaHub, userRepo repository.UserRepository, sessionRepo repository.TestSessionRepository) *ArenaHandler {
@@ -485,7 +636,20 @@ func NewArenaHandler(hub *ArenaHub, userRepo repository.UserRepository, sessionR
 }
 
 func (h *ArenaHandler) GetLeaderboard(w http.ResponseWriter, r *http.Request) {
-	var entries []LeaderboardEntry
+	now := time.Now()
+	h.lbMu.RLock()
+	if h.lbCache != nil && now.Before(h.lbCacheExpires) {
+		cached := h.lbCache
+		h.lbMu.RUnlock()
+		RespondJSON(w, http.StatusOK, map[string]interface{}{
+			"leaderboard": cached,
+			"total":       len(cached),
+		})
+		return
+	}
+	h.lbMu.RUnlock()
+
+	entries := []LeaderboardEntry{}
 
 	if h.userRepo != nil {
 		users, _, err := h.userRepo.ListAll(r.Context(), 1, 50, "", "")
@@ -544,6 +708,11 @@ func (h *ArenaHandler) GetLeaderboard(w http.ResponseWriter, r *http.Request) {
 	for i := range entries {
 		entries[i].Rank = i + 1
 	}
+
+	h.lbMu.Lock()
+	h.lbCache = entries
+	h.lbCacheExpires = time.Now().Add(30 * time.Second)
+	h.lbMu.Unlock()
 
 	RespondJSON(w, http.StatusOK, map[string]interface{}{
 		"leaderboard": entries,
@@ -631,12 +800,15 @@ func (h *ArenaHandler) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 			_ = json.Unmarshal(msg.Payload, &p)
 			// Name comes from the authenticated user, not the client payload.
 			if p.PlayerELO >= 1000 && p.PlayerELO <= 3000 {
-				client.ELO = p.PlayerELO
+				client.setELO(p.PlayerELO)
 			}
-			h.hub.register <- client
+			if client.getRoom() == nil {
+				h.hub.register <- client
+			}
 
 		case "player_progress":
-			if client.Room != nil {
+			room := client.getRoom()
+			if room != nil {
 				var p ProgressPayload
 				_ = json.Unmarshal(msg.Payload, &p)
 
@@ -645,24 +817,65 @@ func (h *ArenaHandler) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 					"payload": p,
 				})
 
-				opp := client.Room.Player1
+				room.mu.Lock()
+				opp := room.Player1
 				if opp == client {
-					opp = client.Room.Player2
+					opp = room.Player2
 				}
-				if opp != nil && !client.Room.IsBot {
+				closed := room.Closed
+				isBot := room.IsBot
+				room.mu.Unlock()
+
+				if !closed && opp != nil && !isBot {
 					opp.send(oppMsg)
 				}
 			}
 
 		case "player_finished":
-			if client.Room != nil {
+			room := client.getRoom()
+			if room != nil {
 				var f FinishPayload
 				_ = json.Unmarshal(msg.Payload, &f)
-				client.Result = &f
-				client.IsFinished = true
 
-				h.hub.evaluateMatch(client.Room)
+				room.mu.Lock()
+				if !room.Closed {
+					correct, accuracy := gradeArenaAnswers(room.Challenge.Blanks, f.Answers)
+					elapsed := time.Since(room.StartedAt).Seconds()
+					maxTime := float64(room.Challenge.DurationSec) + 5.0
+					if elapsed < 0.5 {
+						elapsed = 0.5
+					} else if maxTime > 0 && elapsed > maxTime {
+						elapsed = maxTime
+					}
+
+					client.mu.Lock()
+					if !client.IsFinished {
+						client.Result = &FinishPayload{
+							TimeTakenSec: math.Round(elapsed*100) / 100,
+							Accuracy:     accuracy,
+							WordsCorrect: correct,
+						}
+						client.IsFinished = true
+					}
+					client.mu.Unlock()
+				}
+				room.mu.Unlock()
+
+				h.hub.evaluateMatch(room)
 			}
 		}
 	}
+}
+
+func gradeArenaAnswers(blanks, answers []string) (int, float64) {
+	if len(blanks) == 0 {
+		return 0, 0
+	}
+	correct := 0
+	for i, expected := range blanks {
+		if i < len(answers) && strings.EqualFold(strings.TrimSpace(answers[i]), strings.TrimSpace(expected)) {
+			correct++
+		}
+	}
+	return correct, float64(correct) / float64(len(blanks))
 }

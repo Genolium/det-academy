@@ -41,7 +41,8 @@ interface OpponentData {
 interface Challenge {
   title: string;
   passage: string;
-  blanks: string[];
+  blanksCount: number;
+  blankLengths: number[];
   durationSec: number;
 }
 
@@ -102,7 +103,8 @@ export default function MultiplayerArenaPage() {
     title: 'Academic Research & Marine Ecosystems (C-Test)',
     passage:
       'Marine biolog___ have discov___ that coral re___ are adapt___ to ris___ ocean temperat___ faster than previou___ estimated by laborat___ models.',
-    blanks: ['ists', 'ered', 'efs', 'ing', 'ing', 'ures', 'sly', 'ory'],
+    blanksCount: 8,
+    blankLengths: [4, 4, 3, 3, 3, 4, 3, 3],
     durationSec: 60,
   });
 
@@ -118,7 +120,6 @@ export default function MultiplayerArenaPage() {
   const [inputs, setInputs] = useState<string[]>([]);
   const [startTime, setStartTime] = useState<number>(0);
   const [userWpm, setUserWpm] = useState<number>(0);
-  const [userAccuracy, setUserAccuracy] = useState<number>(100);
 
   // Result
   const [won, setWon] = useState<boolean>(false);
@@ -191,8 +192,16 @@ export default function MultiplayerArenaPage() {
               isBot: msg.payload.isBot,
             });
             if (msg.payload.challenge) {
-              setChallenge(msg.payload.challenge);
-              setInputs(new Array(msg.payload.challenge.blanks.length).fill(''));
+              const incoming = msg.payload.challenge as Challenge;
+              const count = incoming.blanksCount || incoming.blankLengths?.length || Math.max(0, incoming.passage.split(/_{3,}/).length - 1);
+              setChallenge({
+                ...incoming,
+                blanksCount: count,
+                blankLengths: incoming.blankLengths || new Array(count).fill(4),
+              });
+              const emptyInputs = new Array(count).fill('');
+              inputsRef.current = emptyInputs;
+              setInputs(emptyInputs);
             }
             startCountdown();
           } else if (msg.type === 'opponent_progress') {
@@ -252,7 +261,7 @@ export default function MultiplayerArenaPage() {
 
   const startDuel = () => {
     setState('DUELING');
-    setTimeLeft(60);
+    setTimeLeft(challenge.durationSec || 60);
     setStartTime(Date.now());
 
     // Timer countdown
@@ -274,29 +283,17 @@ export default function MultiplayerArenaPage() {
     inputsRef.current = updated;
     setInputs(updated);
 
-    // Calculate progress
-    let correctCount = 0;
-    let filledCount = 0;
-    updated.forEach((ans, i) => {
-      if (ans.trim() !== '') {
-        filledCount++;
-        if (ans.trim().toLowerCase() === challenge.blanks[i].toLowerCase()) {
-          correctCount++;
-        }
-      }
-    });
-
-    const progressPct = Math.round((filledCount / challenge.blanks.length) * 100);
-    const accuracy = filledCount > 0 ? (correctCount / filledCount) * 100 : 100;
+    const totalBlanks = Math.max(1, challenge.blanksCount);
+    const filledCount = updated.filter((ans) => ans.trim() !== '').length;
+    const progressPct = Math.round((filledCount / totalBlanks) * 100);
 
     const elapsedMin = Math.max(0.1, (Date.now() - startTime) / 60000);
     const totalChars = updated.join('').length;
     const wpm = Math.round(totalChars / 5 / elapsedMin);
 
     setUserWpm(wpm);
-    setUserAccuracy(Math.round(accuracy));
 
-    // Send to WebSocket
+    // Send progress to WebSocket
     if (socketRef.current && socketRef.current.readyState === WebSocket.OPEN) {
       socketRef.current.send(
         JSON.stringify({
@@ -304,38 +301,22 @@ export default function MultiplayerArenaPage() {
           payload: {
             progressPct,
             currentWpm: wpm,
-            accuracy: accuracy / 100,
+            accuracy: 1,
           },
         })
       );
-    }
-
-    // If all filled correctly, finish early!
-    if (correctCount === challenge.blanks.length) {
-      finishDuel();
     }
   };
 
   const finishDuel = () => {
     if (timerRef.current) clearInterval(timerRef.current);
 
-    const elapsedSec = (Date.now() - startTime) / 1000;
-    let correctCount = 0;
-    inputsRef.current.forEach((ans, i) => {
-      if (ans.trim().toLowerCase() === challenge.blanks[i].toLowerCase()) {
-        correctCount++;
-      }
-    });
-    const accuracy = correctCount / challenge.blanks.length;
-
     if (socketRef.current && socketRef.current.readyState === WebSocket.OPEN) {
       socketRef.current.send(
         JSON.stringify({
           type: 'player_finished',
           payload: {
-            timeTakenSec: elapsedSec,
-            accuracy: accuracy,
-            wordsCorrect: correctCount,
+            answers: inputsRef.current,
           },
         })
       );
@@ -360,8 +341,9 @@ export default function MultiplayerArenaPage() {
     setOpponent((prev) => ({ ...prev, progressPct: 0, currentWpm: 0 }));
   };
 
+  const passageSegments = useMemo(() => challenge.passage.split(/_{3,}/), [challenge.passage]);
   const userProgressPct = Math.round(
-    (inputs.filter((x) => x.trim().length > 0).length / challenge.blanks.length) * 100
+    (inputs.filter((x) => x.trim().length > 0).length / Math.max(1, challenge.blanksCount)) * 100
   );
 
   if (!isAuthenticated || !user) {
@@ -681,7 +663,7 @@ export default function MultiplayerArenaPage() {
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-extrabold text-[#D2F544]">
-                    {t('Вы', 'You')}: {userProgressPct}% ({userWpm} WPM • {userAccuracy}% {t('точность', 'accuracy')})
+                    {t('Вы', 'You')}: {userProgressPct}% ({userWpm} WPM)
                   </span>
                   <span className="text-neutral-500 text-[11px]">{t('Финиш', 'Finish')}</span>
                 </div>
@@ -728,84 +710,29 @@ export default function MultiplayerArenaPage() {
 
               {/* Passage with inputs */}
               <div className="p-6 rounded-2xl bg-neutral-950/80 border border-neutral-800/80 text-base sm:text-lg leading-loose font-medium text-neutral-200">
-                Marine biolog
-                <input
-                  type="text"
-                  maxLength={4}
-                  value={inputs[0] || ''}
-                  onChange={(e) => handleInputChange(0, e.target.value)}
-                  placeholder="____"
-                  className="mx-1 px-2 py-0.5 bg-neutral-900 border border-neutral-700 rounded-lg text-[#D2F544] font-mono font-bold w-16 text-center focus:outline-none focus:ring-2 focus:ring-[#D2F544]"
-                />
-                have discov
-                <input
-                  type="text"
-                  maxLength={4}
-                  value={inputs[1] || ''}
-                  onChange={(e) => handleInputChange(1, e.target.value)}
-                  placeholder="____"
-                  className="mx-1 px-2 py-0.5 bg-neutral-900 border border-neutral-700 rounded-lg text-[#D2F544] font-mono font-bold w-16 text-center focus:outline-none focus:ring-2 focus:ring-[#D2F544]"
-                />
-                that coral re
-                <input
-                  type="text"
-                  maxLength={3}
-                  value={inputs[2] || ''}
-                  onChange={(e) => handleInputChange(2, e.target.value)}
-                  placeholder="___"
-                  className="mx-1 px-2 py-0.5 bg-neutral-900 border border-neutral-700 rounded-lg text-[#D2F544] font-mono font-bold w-14 text-center focus:outline-none focus:ring-2 focus:ring-[#D2F544]"
-                />
-                are adapt
-                <input
-                  type="text"
-                  maxLength={3}
-                  value={inputs[3] || ''}
-                  onChange={(e) => handleInputChange(3, e.target.value)}
-                  placeholder="___"
-                  className="mx-1 px-2 py-0.5 bg-neutral-900 border border-neutral-700 rounded-lg text-[#D2F544] font-mono font-bold w-14 text-center focus:outline-none focus:ring-2 focus:ring-[#D2F544]"
-                />
-                to ris
-                <input
-                  type="text"
-                  maxLength={3}
-                  value={inputs[4] || ''}
-                  onChange={(e) => handleInputChange(4, e.target.value)}
-                  placeholder="___"
-                  className="mx-1 px-2 py-0.5 bg-neutral-900 border border-neutral-700 rounded-lg text-[#D2F544] font-mono font-bold w-14 text-center focus:outline-none focus:ring-2 focus:ring-[#D2F544]"
-                />
-                ocean temperat
-                <input
-                  type="text"
-                  maxLength={4}
-                  value={inputs[5] || ''}
-                  onChange={(e) => handleInputChange(5, e.target.value)}
-                  placeholder="____"
-                  className="mx-1 px-2 py-0.5 bg-neutral-900 border border-neutral-700 rounded-lg text-[#D2F544] font-mono font-bold w-16 text-center focus:outline-none focus:ring-2 focus:ring-[#D2F544]"
-                />
-                faster than previou
-                <input
-                  type="text"
-                  maxLength={3}
-                  value={inputs[6] || ''}
-                  onChange={(e) => handleInputChange(6, e.target.value)}
-                  placeholder="___"
-                  className="mx-1 px-2 py-0.5 bg-neutral-900 border border-neutral-700 rounded-lg text-[#D2F544] font-mono font-bold w-14 text-center focus:outline-none focus:ring-2 focus:ring-[#D2F544]"
-                />
-                estimated by laborat
-                <input
-                  type="text"
-                  maxLength={3}
-                  value={inputs[7] || ''}
-                  onChange={(e) => handleInputChange(7, e.target.value)}
-                  placeholder="___"
-                  className="mx-1 px-2 py-0.5 bg-neutral-900 border border-neutral-700 rounded-lg text-[#D2F544] font-mono font-bold w-14 text-center focus:outline-none focus:ring-2 focus:ring-[#D2F544]"
-                />
-                models.
+                {passageSegments.map((segment, idx) => {
+                  const blankLen = challenge.blankLengths[idx] ?? 4;
+                  return (
+                    <React.Fragment key={idx}>
+                      {segment}
+                      {idx < passageSegments.length - 1 && (
+                        <input
+                          type="text"
+                          maxLength={Math.max(blankLen, 12)}
+                          value={inputs[idx] || ''}
+                          onChange={(e) => handleInputChange(idx, e.target.value)}
+                          placeholder={'_'.repeat(Math.max(2, blankLen))}
+                          className={`mx-1 px-2 py-0.5 bg-neutral-900 border border-neutral-700 rounded-lg text-[#D2F544] font-mono font-bold ${blankLen >= 4 ? 'w-16' : 'w-14'} text-center focus:outline-none focus:ring-2 focus:ring-[#D2F544]`}
+                        />
+                      )}
+                    </React.Fragment>
+                  );
+                })}
               </div>
 
               <div className="flex items-center justify-between pt-2">
                 <span className="text-xs text-neutral-400">
-                  {t('Заполнено:', 'Completed:')} {inputs.filter((x) => x.trim().length > 0).length} {t('из', 'of')} {challenge.blanks.length}
+                  {t('Заполнено:', 'Completed:')} {inputs.filter((x) => x.trim().length > 0).length} {t('из', 'of')} {challenge.blanksCount}
                 </span>
 
                 <button
