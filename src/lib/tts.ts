@@ -9,7 +9,10 @@ const SERVER_TTS = process.env.NEXT_PUBLIC_TTS_PROVIDER === 'server';
 
 let currentAudio: HTMLAudioElement | null = null;
 let currentUrl: string | null = null;
+let abortCurrentPlayback: (() => void) | null = null;
 let playbackGeneration = 0;
+
+export type ServerTTSOutcome = 'played' | 'aborted' | 'failed';
 
 export function isServerTTSEnabled(): boolean {
   if (typeof window === 'undefined') return false;
@@ -17,6 +20,9 @@ export function isServerTTSEnabled(): boolean {
 }
 
 function releaseCurrent(): void {
+  const abortFn = abortCurrentPlayback;
+  abortCurrentPlayback = null;
+  if (abortFn) abortFn();
   if (currentAudio) {
     currentAudio.pause();
     currentAudio.src = '';
@@ -36,58 +42,67 @@ export function stopServerTTS(): void {
 
 /**
  * Plays synthesised speech and resolves when playback finishes.
- *
- * `rate` mirrors the Web Speech API: 0.9 is a slightly deliberate dictation
- * pace. The audio is time-stretched without changing pitch on modern browsers.
+ * Distinguishes cancellation ('aborted') from playback errors ('failed') so callers
+ * do not spawn overlapping browser speech synthesis after being cancelled.
  */
-export async function playServerTTS(text: string, rate: number = 0.92): Promise<boolean> {
-  if (typeof window === 'undefined' || !SERVER_TTS || !text.trim()) return false;
+export async function playServerTTS(text: string, rate: number = 0.92): Promise<ServerTTSOutcome> {
+  if (typeof window === 'undefined' || !SERVER_TTS || !text.trim()) return 'failed';
 
   const generation = ++playbackGeneration;
   releaseCurrent();
 
   try {
     const response = await fetch(`/api/v1/tts?text=${encodeURIComponent(text)}`, {
-      // The audio is content-addressed and immutable: the browser may keep it.
       cache: 'force-cache',
     });
-    if (!response.ok) return false;
+    if (generation !== playbackGeneration) return 'aborted';
+    if (!response.ok) return 'failed';
     const blob = await response.blob();
-    if (blob.size === 0) return false;
-    if (generation !== playbackGeneration) return true;
+    if (generation !== playbackGeneration) return 'aborted';
+    if (blob.size === 0) return 'failed';
 
     const url = URL.createObjectURL(blob);
     const audio = new Audio(url);
     const tempo = Math.min(1.2, Math.max(0.6, rate));
     audio.playbackRate = tempo;
     audio.defaultPlaybackRate = tempo;
-    // Keep the voice natural when slowing down for dictation.
     audio.preservesPitch = true;
 
     currentAudio = audio;
     currentUrl = url;
 
-    return await new Promise<boolean>((resolve) => {
+    return await new Promise<ServerTTSOutcome>((resolve) => {
       let settled = false;
-      const finish = (played: boolean) => {
+      const finish = (outcome: ServerTTSOutcome) => {
         if (settled) return;
         settled = true;
+        abortCurrentPlayback = null;
         audio.removeEventListener('ended', onEnded);
         audio.removeEventListener('error', onError);
-        if (currentAudio === audio) releaseCurrent();
-        resolve(played);
+        if (currentAudio === audio) {
+          currentAudio.pause();
+          currentAudio.src = '';
+          currentAudio = null;
+          if (currentUrl) {
+            URL.revokeObjectURL(currentUrl);
+            currentUrl = null;
+          }
+        }
+        resolve(outcome);
       };
-      const onEnded = () => finish(true);
-      const onError = () => finish(false);
+      const onEnded = () => finish('played');
+      const onError = () => finish(generation !== playbackGeneration ? 'aborted' : 'failed');
+      abortCurrentPlayback = () => finish('aborted');
       audio.addEventListener('ended', onEnded);
       audio.addEventListener('error', onError);
 
-      void audio.play().catch(() => finish(false));
-      // A newer utterance replaced this one: treat it as handled so the caller
-      // does not start a browser fallback on top of the new playback.
-      if (generation !== playbackGeneration) finish(true);
+      if (generation !== playbackGeneration) {
+        finish('aborted');
+        return;
+      }
+      void audio.play().catch(() => finish(generation !== playbackGeneration ? 'aborted' : 'failed'));
     });
   } catch {
-    return false;
+    return generation !== playbackGeneration ? 'aborted' : 'failed';
   }
 }

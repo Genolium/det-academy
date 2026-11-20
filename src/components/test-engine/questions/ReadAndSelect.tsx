@@ -80,6 +80,11 @@ export const ReadAndSelect: React.FC<ReadAndSelectProps> = ({ onComplete }) => {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [handleChoice]);
 
+  const handleChoiceRef = useRef(handleChoice);
+  useEffect(() => {
+    handleChoiceRef.current = handleChoice;
+  }, [handleChoice]);
+
   useEffect(() => {
     if (!currentItem) return;
     const limit = currentItem.timeLimitSec || 5;
@@ -92,12 +97,12 @@ export const ReadAndSelect: React.FC<ReadAndSelectProps> = ({ onComplete }) => {
       setTimeLeft(remaining);
       if (remaining <= 0) {
         clearInterval(interval);
-        handleChoice(false); // timeout is a skipped answer, not a free pass
+        handleChoiceRef.current(false); // timeout is a skipped answer, not a free pass
       }
     }, 250);
 
     return () => clearInterval(interval);
-  }, [currentItem?.id, currentItem?.timeLimitSec, handleChoice]);
+  }, [currentItem?.id, currentItem?.timeLimitSec]);
 
   if (pool.length === 0) {
     return (

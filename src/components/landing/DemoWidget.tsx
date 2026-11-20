@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useSettingsStore } from '@/store/useSettingsStore';
 import { translations } from '@/lib/translations';
 import { PillBadge } from '@/components/ui/PillBadge';
@@ -47,32 +47,6 @@ export const DemoWidget: React.FC = () => {
   const [completed, setCompleted] = useState(false);
   const [lastFeedback, setLastFeedback] = useState<{ isCorrect: boolean; text: string } | null>(null);
 
-  // 5.0 seconds timer for current word - ONLY runs when started and not completed
-  useEffect(() => {
-    if (!isStarted || completed) return;
-
-    const interval = setInterval(() => {
-      setTimeLeft((prev) => {
-        if (prev <= 0.1) {
-          handleAnswer(false, true); // Auto-timeout counts as skipped/no
-          return 5.0;
-        }
-        return Math.max(0, parseFloat((prev - 0.1).toFixed(1)));
-      });
-    }, 100);
-
-    return () => clearInterval(interval);
-  }, [isStarted, currentIndex, completed]);
-
-  const handleStart = () => {
-    setIsStarted(true);
-    setCurrentIndex(0);
-    setTimeLeft(5.0);
-    setScore(0);
-    setCompleted(false);
-    setLastFeedback(null);
-  };
-
   const handleAnswer = (userChoseYes: boolean, isTimeout = false) => {
     if (!isStarted || completed) return;
 
@@ -98,6 +72,38 @@ export const DemoWidget: React.FC = () => {
     } else {
       setCompleted(true);
     }
+  };
+
+  const handleAnswerRef = useRef(handleAnswer);
+  useEffect(() => {
+    handleAnswerRef.current = handleAnswer;
+  });
+
+  // 5.0 seconds deadline-based timer for current word (no side effects in state updater)
+  useEffect(() => {
+    if (!isStarted || completed) return;
+    const deadline = Date.now() + 5000;
+    setTimeLeft(5.0);
+
+    const interval = setInterval(() => {
+      const remaining = Math.max(0, Math.round((deadline - Date.now()) / 100) / 10);
+      setTimeLeft(remaining);
+      if (remaining <= 0) {
+        clearInterval(interval);
+        handleAnswerRef.current(false, true);
+      }
+    }, 100);
+
+    return () => clearInterval(interval);
+  }, [isStarted, currentIndex, completed]);
+
+  const handleStart = () => {
+    setIsStarted(true);
+    setCurrentIndex(0);
+    setTimeLeft(5.0);
+    setScore(0);
+    setCompleted(false);
+    setLastFeedback(null);
   };
 
   const restart = () => {

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useErrorNotebookStore, ErrorItem } from '@/store/useErrorNotebookStore';
 import { useSettingsStore } from '@/store/useSettingsStore';
 import {
@@ -30,6 +30,14 @@ export const ErrorNotebookWidget: React.FC = () => {
     message: string;
   } | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [confirmClearAll, setConfirmClearAll] = useState(false);
+  const drillCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (drillCloseTimerRef.current) clearTimeout(drillCloseTimerRef.current);
+    };
+  }, []);
 
   const filteredErrors = errors.filter((item) => {
     if (filter === 'unmastered') return !item.mastered;
@@ -41,12 +49,20 @@ export const ErrorNotebookWidget: React.FC = () => {
   const masteredCount = errors.filter((e) => e.mastered).length;
 
   const handleStartDrill = (err: ErrorItem) => {
+    if (drillCloseTimerRef.current) {
+      clearTimeout(drillCloseTimerRef.current);
+      drillCloseTimerRef.current = null;
+    }
     setActiveDrillId(err.id);
     setDrillAnswer('');
     setDrillFeedback(null);
   };
 
   const handleCancelDrill = () => {
+    if (drillCloseTimerRef.current) {
+      clearTimeout(drillCloseTimerRef.current);
+      drillCloseTimerRef.current = null;
+    }
     setActiveDrillId(null);
     setDrillAnswer('');
     setDrillFeedback(null);
@@ -65,10 +81,14 @@ export const ErrorNotebookWidget: React.FC = () => {
       });
 
       if (res.success && res.mastered) {
-        setTimeout(() => {
-          setActiveDrillId(null);
-          setDrillFeedback(null);
-          setDrillAnswer('');
+        if (drillCloseTimerRef.current) clearTimeout(drillCloseTimerRef.current);
+        drillCloseTimerRef.current = setTimeout(() => {
+          setActiveDrillId((current) => {
+            if (current !== err.id) return current;
+            setDrillFeedback(null);
+            setDrillAnswer('');
+            return null;
+          });
         }, 2200);
       }
     } finally {
@@ -137,13 +157,33 @@ export const ErrorNotebookWidget: React.FC = () => {
             </button>
           </div>
           {errors.length > 0 && (
-            <button
-              onClick={clearAll}
-              className="p-2 text-neutral-500 hover:text-red-400 transition-colors rounded-lg hover:bg-neutral-900 cursor-pointer"
-              title={ru ? 'Очистить тетрадь' : 'Clear the notebook'}
-            >
-              <Trash2 className="w-4 h-4" />
-            </button>
+            confirmClearAll ? (
+              <div className="inline-flex items-center gap-1.5">
+                <button
+                  onClick={() => {
+                    setConfirmClearAll(false);
+                    void clearAll();
+                  }}
+                  className="px-2 py-1 text-[11px] font-bold rounded-lg bg-red-600 text-white hover:bg-red-500 cursor-pointer"
+                >
+                  {ru ? 'Подтвердить' : 'Confirm'}
+                </button>
+                <button
+                  onClick={() => setConfirmClearAll(false)}
+                  className="px-2 py-1 text-[11px] font-bold rounded-lg bg-neutral-800 text-neutral-300 hover:text-white cursor-pointer"
+                >
+                  {ru ? 'Отмена' : 'Cancel'}
+                </button>
+              </div>
+            ) : (
+              <button
+                onClick={() => setConfirmClearAll(true)}
+                className="p-2 text-neutral-500 hover:text-red-400 transition-colors rounded-lg hover:bg-neutral-900 cursor-pointer"
+                title={ru ? 'Очистить тетрадь' : 'Clear the notebook'}
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+            )
           )}
         </div>
       </div>

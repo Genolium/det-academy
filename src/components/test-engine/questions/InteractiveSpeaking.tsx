@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useTestStore } from '@/store/useTestStore';
 import { useAudioRecorder } from '@/lib/useAudioRecorder';
+import { sound } from '@/lib/sound';
 import { api } from '@/lib/api';
 import { SpeechTimeline } from '@/lib/speechTimeline';
 import { appendPronunciationReportFromWords, toAsrSegments } from '@/lib/speechPronunciation';
@@ -53,23 +54,31 @@ export const InteractiveSpeaking: React.FC<InteractiveSpeakingProps> = ({ onComp
   const payload = (serverQ?.contentPayload || {}) as {
     scenario?: string;
     prompt?: string;
+    turns?: string[];
   };
 
   const scenarioText =
     payload.scenario ||
+    payload.prompt ||
     'You are speaking with your university academic advisor regarding your course schedule and preparing for graduation requirements.';
 
-  const turns = useMemo(
-    () => [
+  const turns = useMemo(() => {
+    if (Array.isArray(payload.turns) && payload.turns.length > 0) {
+      return payload.turns.filter((turn): turn is string => typeof turn === 'string' && turn.trim().length > 0);
+    }
+    const defaults = [
       'Explain why you are considering taking an intensive seminar course instead of a standard lecture series.',
       'Your advisor asks how this specific course aligns with your intended career path or graduate research.',
       'Address your advisor’s concern about the heavy weekly reading workload (over 150 pages per week).',
       'Explain how you plan to balance this seminar with your remaining laboratory requirements.',
       'Summarize the key study strategies you will employ to maintain a high grade point average.',
       'Conclude the conversation by thanking your advisor and confirming the final registration deadline.',
-    ],
-    []
-  );
+    ];
+    if (payload.prompt && payload.prompt.trim().length > 0) {
+      return [payload.prompt.trim(), ...defaults.slice(1)];
+    }
+    return defaults;
+  }, [payload.turns, payload.prompt]);
 
   const [currentTurn, setCurrentTurn] = useState(0);
   const [timeLeft, setTimeLeft] = useState(35); // 35s per turn
@@ -121,12 +130,14 @@ export const InteractiveSpeaking: React.FC<InteractiveSpeakingProps> = ({ onComp
     recorderRef.current = audioRecorder;
   });
 
+  const { restoreAudio } = audioRecorder;
+
   useEffect(() => {
     if (!backendSessionId || !serverQ) return;
     let active = true;
     void loadAudioDraftRecord(backendSessionId, serverQ.id).then((draft) => {
       if (!active || !draft) return;
-      audioRecorder.restoreAudio(draft.blob);
+      restoreAudio(draft.blob);
       setDraftTranscript(draft.transcript);
       setDraftDuration(draft.durationSec);
       setHasDraft(true);
@@ -134,7 +145,7 @@ export const InteractiveSpeaking: React.FC<InteractiveSpeakingProps> = ({ onComp
     return () => {
       active = false;
     };
-  }, [audioRecorder, backendSessionId, serverQ?.id]);
+  }, [restoreAudio, backendSessionId, serverQ?.id]);
 
   // One MediaRecorder for the whole conversation. Restarting it for every turn
   // discarded all previous turns and left orphaned recorders behind.
@@ -146,29 +157,28 @@ export const InteractiveSpeaking: React.FC<InteractiveSpeakingProps> = ({ onComp
         recordingStartedAtRef.current = Date.now();
         recordingStartedPerfRef.current = performance.now();
       } else {
-        setMicError(recorderRef.current.error || 'Не удалось начать запись. Проверьте микрофон.');
+        setMicError('Не удалось начать запись. Проверьте микрофон.');
       }
     });
     return () => {
       active = false;
+      sound.stopSpeaking();
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.stop();
+        } catch {}
+        recognitionRef.current = null;
+      }
       if (!isAdvancingRef.current) {
-        void recorderRef.current.stopRecording();
+        recorderRef.current.cancelRecording();
       }
     };
   }, []);
 
   // Text-To-Speech for Conversational Turn
   const playPromptAudio = (text: string) => {
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-      const utterance = new SpeechSynthesisUtterance(text);
-      utterance.lang = 'en-US';
-      utterance.rate = 1.0;
-      utterance.onstart = () => setIsPlayingPromptAudio(true);
-      utterance.onend = () => setIsPlayingPromptAudio(false);
-      utterance.onerror = () => setIsPlayingPromptAudio(false);
-      window.speechSynthesis.speak(utterance);
-    }
+    setIsPlayingPromptAudio(true);
+    sound.speakEnglish(text, () => setIsPlayingPromptAudio(false), 1.0);
   };
 
   const startRecognition = () => {
@@ -204,7 +214,7 @@ export const InteractiveSpeaking: React.FC<InteractiveSpeakingProps> = ({ onComp
     if (isAdvancingRef.current) return;
     finishTurnTimeline(performance.now());
     const current = transcriptRef.current;
-    const updated = [...turnTranscripts, current];
+    const updated = [...turnTranscripts.slice(0, currentTurn), current];
     setTurnTranscripts(updated);
 
     if (currentTurn + 1 < turns.length) {

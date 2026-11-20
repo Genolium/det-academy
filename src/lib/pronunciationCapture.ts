@@ -54,12 +54,15 @@ export async function capturePronunciationReport(
     const encoded = await blob.arrayBuffer();
     // Decoding runs before the upload; never let a pathological file block the
     // learner's answer. The report is optional.
+    let decodeTimer: ReturnType<typeof setTimeout> | null = null;
     const buffer = await Promise.race([
       context.decodeAudioData(encoded.slice(0)),
-      new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error('decode timeout')), DECODE_TIMEOUT_MS)
-      ),
-    ]);
+      new Promise<never>((_, reject) => {
+        decodeTimer = setTimeout(() => reject(new Error('decode timeout')), DECODE_TIMEOUT_MS);
+      }),
+    ]).finally(() => {
+      if (decodeTimer !== null) clearTimeout(decodeTimer);
+    });
     if (buffer.numberOfChannels === 0 || buffer.length === 0) return null;
 
     // Channel 0 is enough for clarity metrics and keeps memory predictable for

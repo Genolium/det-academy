@@ -257,6 +257,7 @@ export const useErrorNotebookStore = create<ErrorNotebookState>((set, get) => ({
       ...get().errors.filter((item) => item.pendingSync),
       ...readCache(targetUserId).filter((item) => item.pendingSync),
     ].filter((item, index, all) => all.findIndex((candidate) => candidate.id === item.id) === index);
+    const uploaded: ErrorItem[] = [];
     for (const item of pending) {
       try {
         const saved = await api.saveUserError({
@@ -269,9 +270,11 @@ export const useErrorNotebookStore = create<ErrorNotebookState>((set, get) => ({
           errorRule: item.errorRule,
           contextVariants: item.contextVariants,
         });
+        const mapped = mapServerItem(saved);
+        uploaded.push(mapped);
         set((state) => ({
           errors: state.errors.map((current) =>
-            current.id === item.id ? mapServerItem(saved) : current
+            current.id === item.id ? mapped : current
           ),
         }));
       } catch {
@@ -282,10 +285,12 @@ export const useErrorNotebookStore = create<ErrorNotebookState>((set, get) => ({
     if (get().activeUserId !== targetUserId) return;
     const serverItems = (serverErrors || []).map(mapServerItem);
     const stillPending = get().errors.filter((item) => item.pendingSync);
-    const merged = [
-      ...stillPending,
-      ...serverItems.filter((server) => !stillPending.some((pendingItem) => pendingItem.id === server.id)),
-    ];
+    const seenIds = new Set<string>();
+    const merged = [...stillPending, ...uploaded, ...serverItems].filter((entry) => {
+      if (seenIds.has(entry.id)) return false;
+      seenIds.add(entry.id);
+      return true;
+    });
     set({ errors: merged, activeUserId: targetUserId, isSyncing: false, syncError: null });
     persist(merged, targetUserId);
   },
@@ -314,6 +319,9 @@ export const useErrorNotebookStore = create<ErrorNotebookState>((set, get) => ({
           userAnswer: item.userAnswer,
           correctAnswer: item.correctAnswer,
           explanation: item.explanation,
+          errorCategory: item.errorCategory,
+          errorRule: item.errorRule,
+          contextVariants: item.contextVariants,
         });
         set((state) => ({
           errors: state.errors.map((current) =>
@@ -381,6 +389,9 @@ export const useErrorNotebookStore = create<ErrorNotebookState>((set, get) => ({
           userAnswer: input.userAnswer,
           correctAnswer: input.correctAnswer,
           explanation: input.explanation,
+          errorCategory: input.errorCategory,
+          errorRule: input.errorRule,
+          contextVariants: input.contextVariants,
         });
         item = mapServerItem(saved);
       } catch {

@@ -85,6 +85,12 @@ export const InteractiveListening: React.FC<InteractiveListeningProps> = ({ onCo
     }
   }, [phase, currentTurnIdx, currentTurn?.speakerAudioText]);
 
+  useEffect(() => {
+    return () => {
+      sound.stopSpeaking();
+    };
+  }, []);
+
   const submit = useCallback(() => {
     if (submittedRef.current || !block) return;
     submittedRef.current = true;

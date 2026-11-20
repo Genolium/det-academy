@@ -5,6 +5,8 @@ import { isServerTTSEnabled, playServerTTS, stopServerTTS } from '@/lib/tts';
  */
 class SoundEngine {
   private ctx: AudioContext | null = null;
+  private speechToken = 0;
+  private voiceWaitTimer: number | null = null;
 
   private initCtx() {
     if (typeof window === 'undefined') return null;
@@ -15,7 +17,7 @@ class SoundEngine {
       }
     }
     if (this.ctx && this.ctx.state === 'suspended') {
-      this.ctx.resume();
+      void this.ctx.resume().catch(() => {});
     }
     return this.ctx;
   }
@@ -100,29 +102,43 @@ class SoundEngine {
   // (for example a Russian one) produces the "funny" pronunciation users
   // reported on dictations and vocabulary.
   speakEnglish(text: string, onEnd?: () => void, rate: number = 0.92) {
-    // Prefer the cached server voice; fall back to the browser when the
-    // backend has no synthesis provider or the request fails.
+    const token = ++this.speechToken;
+    // Cancel pending browser utterance or voice-wait timer before starting a new utterance.
+    if (this.voiceWaitTimer !== null && typeof window !== 'undefined') {
+      window.clearTimeout(this.voiceWaitTimer);
+      this.voiceWaitTimer = null;
+    }
+    if (typeof window !== 'undefined' && window.speechSynthesis) {
+      window.speechSynthesis.onvoiceschanged = null;
+      window.speechSynthesis.cancel();
+    }
+
     if (isServerTTSEnabled()) {
-      // The synthesiser already speaks at a deliberate pace (AI_TTS_SPEED),
-      // so only the difference from the browser default is applied here.
-      void playServerTTS(text, rate / 0.92).then((played) => {
-        if (!played) this.speakWithBrowser(text, onEnd, rate);
+      void playServerTTS(text, rate / 0.92).then((outcome) => {
+        if (token !== this.speechToken || outcome === 'aborted') return;
+        if (outcome === 'failed') this.speakWithBrowser(text, onEnd, rate, token);
         else if (onEnd) onEnd();
       });
       return;
     }
-    this.speakWithBrowser(text, onEnd, rate);
+    this.speakWithBrowser(text, onEnd, rate, token);
   }
 
   /** Stops whichever voice is currently speaking. */
   stopSpeaking() {
+    this.speechToken += 1;
+    if (this.voiceWaitTimer !== null && typeof window !== 'undefined') {
+      window.clearTimeout(this.voiceWaitTimer);
+      this.voiceWaitTimer = null;
+    }
     stopServerTTS();
     if (typeof window !== 'undefined' && window.speechSynthesis) {
+      window.speechSynthesis.onvoiceschanged = null;
       window.speechSynthesis.cancel();
     }
   }
 
-  speakWithBrowser(text: string, onEnd?: () => void, rate: number = 0.92) {
+  speakWithBrowser(text: string, onEnd?: () => void, rate: number = 0.92, token: number = this.speechToken) {
     if (typeof window === 'undefined' || !window.speechSynthesis) {
       if (onEnd) onEnd();
       return;
@@ -161,6 +177,7 @@ class SoundEngine {
     };
 
     const speak = (attempt: number) => {
+      if (token !== this.speechToken) return;
       const utterance = new SpeechSynthesisUtterance(text);
       utterance.lang = 'en-US';
       utterance.rate = rate; // Slightly deliberate, natural pace for DET prompts
@@ -169,28 +186,33 @@ class SoundEngine {
       const voice = pickVoice();
       if (voice) {
         utterance.voice = voice;
-        // Keep the utterance language aligned with the selected voice.
         if (voice.lang) utterance.lang = voice.lang;
       }
 
       if (!voice && attempt === 0) {
-        // Chrome populates the voice list asynchronously. Wait once, then
-        // speak with whatever English voice is available.
         let settled = false;
         const handler = () => {
           if (settled) return;
           settled = true;
+          if (this.voiceWaitTimer !== null) {
+            window.clearTimeout(this.voiceWaitTimer);
+            this.voiceWaitTimer = null;
+          }
           synth.onvoiceschanged = null;
-          speak(1);
+          if (token === this.speechToken) speak(1);
         };
         synth.onvoiceschanged = handler;
-        window.setTimeout(handler, 600);
+        this.voiceWaitTimer = window.setTimeout(handler, 600);
         return;
       }
 
       if (onEnd) {
-        utterance.onend = () => onEnd();
-        utterance.onerror = () => onEnd();
+        utterance.onend = () => {
+          if (token === this.speechToken) onEnd();
+        };
+        utterance.onerror = () => {
+          if (token === this.speechToken) onEnd();
+        };
       }
 
       synth.cancel();

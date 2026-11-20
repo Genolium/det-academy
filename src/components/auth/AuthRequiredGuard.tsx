@@ -22,7 +22,7 @@ export const AuthRequiredGuard: React.FC<AuthRequiredGuardProps> = ({
   subtitle,
   badge = 'Private Educational Area',
 }) => {
-  const { isAuthenticated, isLoading } = useAuthStore();
+  const { isAuthenticated, isLoading, authChecked } = useAuthStore();
   const { locale } = useSettingsStore();
   const t = translations[locale].auth;
 
@@ -33,7 +33,7 @@ export const AuthRequiredGuard: React.FC<AuthRequiredGuardProps> = ({
     setMounted(true);
   }, []);
 
-  const waitingForSession = !mounted || isLoading || (!isAuthenticated && hasAuthSession());
+  const waitingForSession = !mounted || isLoading || (!authChecked && !isAuthenticated && hasAuthSession());
 
   if (waitingForSession) {
     return (

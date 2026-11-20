@@ -52,8 +52,11 @@ export const TypingEngine: React.FC = () => {
     return shuffled;
   };
 
+  const finishStatsRef = useRef<{ wpm: number; accuracy: number; durationSec: number } | null>(null);
+
   // Reset test
   const resetTest = () => {
+    finishStatsRef.current = null;
     setIsRunning(false);
     setIsFinished(false);
     setCurrentInput('');
@@ -76,33 +79,21 @@ export const TypingEngine: React.FC = () => {
     resetTest();
   }, [mode, timeLimit, wordLimit, vocabPack]);
 
+  const resetTestRef = useRef(resetTest);
+  useEffect(() => {
+    resetTestRef.current = resetTest;
+  });
+
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
-        resetTest();
+        resetTestRef.current();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  });
-
-  // Timer countdown for 'time' mode
-  useEffect(() => {
-    let timer: NodeJS.Timeout;
-    if (isRunning && mode === 'time' && timeLeft > 0) {
-      timer = setInterval(() => {
-        setTimeLeft((prev) => {
-          if (prev <= 1) {
-            finishTest();
-            return 0;
-          }
-          return prev - 1;
-        });
-      }, 1000);
-    }
-    return () => clearInterval(timer);
-  }, [isRunning, mode, timeLeft]);
+  }, []);
 
   const finishTest = () => {
     setIsRunning(false);
@@ -115,6 +106,26 @@ export const TypingEngine: React.FC = () => {
       // ignore
     }
   };
+
+  const finishTestRef = useRef(finishTest);
+  useEffect(() => {
+    finishTestRef.current = finishTest;
+  });
+
+  // Timer countdown for 'time' mode
+  useEffect(() => {
+    if (!isRunning || mode !== 'time') return;
+    const deadline = Date.now() + timeLimit * 1000;
+    const timer = setInterval(() => {
+      const remaining = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+      setTimeLeft(remaining);
+      if (remaining <= 0) {
+        clearInterval(timer);
+        finishTestRef.current();
+      }
+    }, 250);
+    return () => clearInterval(timer);
+  }, [isRunning, mode, timeLimit]);
 
   // Calculate live and final stats
   const getElapsedMinutes = () => {
@@ -132,7 +143,6 @@ export const TypingEngine: React.FC = () => {
   ) || 0;
 
   const accuracy = totalKeystrokes > 0 ? Math.round((correctKeystrokes / totalKeystrokes) * 100) : 100;
-  const finishStatsRef = useRef<{ wpm: number; accuracy: number; durationSec: number } | null>(null);
 
   useEffect(() => {
     if (!isFinished || finalWpm <= 0 || finishStatsRef.current) return;
@@ -161,15 +171,16 @@ export const TypingEngine: React.FC = () => {
 
     if (soundEnabled) sound.playKeyClick();
 
-    // Check space key -> advance word
+    // Check space key -> advance word (each letter was already counted while typing; only add +1 for space)
     if (val.endsWith(' ')) {
       const trimmed = val.trim();
       const targetWord = words[currentWordIndex];
+      if (!targetWord) return;
       const isWordCorrect = trimmed === targetWord;
 
-      setTotalKeystrokes((prev) => prev + trimmed.length + 1);
+      setTotalKeystrokes((prev) => prev + 1);
       if (isWordCorrect) {
-        setCorrectKeystrokes((prev) => prev + trimmed.length + 1);
+        setCorrectKeystrokes((prev) => prev + 1);
       }
 
       setHistory((prev) => [...prev, { typed: trimmed, correct: isWordCorrect }]);
@@ -177,6 +188,10 @@ export const TypingEngine: React.FC = () => {
 
       const nextIndex = currentWordIndex + 1;
       setCurrentWordIndex(nextIndex);
+
+      if (mode === 'time' && nextIndex + 15 >= words.length) {
+        setWords((prev) => [...prev, ...generateWords(vocabPack, 40)]);
+      }
 
       if (mode === 'words' && nextIndex >= wordLimit) {
         finishTest();
@@ -186,6 +201,7 @@ export const TypingEngine: React.FC = () => {
 
     // Ongoing typing in current word
     const targetWord = words[currentWordIndex];
+    if (!targetWord) return;
     const isCorrectSoFar = targetWord.startsWith(val);
 
     if (isCorrectSoFar) {
@@ -296,9 +312,12 @@ export const TypingEngine: React.FC = () => {
             </div>
           </div>
 
-          {/* Word Stream Display */}
+          {/* Word Stream Display (windowed around currentWordIndex in 40-word pages) */}
           <div className="text-2xl sm:text-3xl leading-relaxed tracking-wide font-mono select-none flex flex-wrap gap-x-3 gap-y-2 mb-8">
-            {words.slice(0, 40).map((word, wIdx) => {
+            {(() => {
+              const pageStart = Math.floor(currentWordIndex / 40) * 40;
+              return words.slice(pageStart, pageStart + 40).map((word, offsetIdx) => {
+              const wIdx = pageStart + offsetIdx;
               const isPast = wIdx < currentWordIndex;
               const isCurrent = wIdx === currentWordIndex;
 
@@ -374,7 +393,8 @@ export const TypingEngine: React.FC = () => {
                   {word}
                 </span>
               );
-            })}
+            });
+            })()}
           </div>
 
           {/* Hidden Input field capturing keystrokes */}

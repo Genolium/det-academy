@@ -6,9 +6,11 @@ export const size = { width: 1200, height: 630 };
 export const contentType = 'image/png';
 
 const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_URL !== undefined && process.env.NEXT_PUBLIC_API_URL !== ''
+  process.env.API_INTERNAL_URL ||
+  process.env.API_PROXY_TARGET ||
+  (process.env.NEXT_PUBLIC_API_URL !== undefined && process.env.NEXT_PUBLIC_API_URL !== ''
     ? process.env.NEXT_PUBLIC_API_URL
-    : 'http://localhost:18080';
+    : 'http://localhost:18080');
 
 interface CertificateRecord {
   id: string;

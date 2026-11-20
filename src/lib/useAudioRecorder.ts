@@ -55,9 +55,21 @@ export function useAudioRecorder(): AudioRecorderState {
   const analyserRef = useRef<AnalyserNode | null>(null);
   const resolveStopRef = useRef<((blob: Blob | null) => void) | null>(null);
   const audioBlobRef = useRef<Blob | null>(null);
+  const audioUrlRef = useRef<string | null>(null);
+  const mountedRef = useRef(true);
+
+  const revokeCurrentAudioUrl = useCallback(() => {
+    if (audioUrlRef.current) {
+      try {
+        URL.revokeObjectURL(audioUrlRef.current);
+      } catch {}
+      audioUrlRef.current = null;
+    }
+  }, []);
 
   // Clean up all streams and audio contexts
   const cleanupTracksAndAudio = useCallback(() => {
+    analyserRef.current = null;
     if (timerRef.current) {
       clearInterval(timerRef.current);
       timerRef.current = null;
@@ -68,7 +80,7 @@ export function useAudioRecorder(): AudioRecorderState {
     }
     if (audioContextRef.current && audioContextRef.current.state !== 'closed') {
       try {
-        audioContextRef.current.close();
+        void audioContextRef.current.close();
       } catch {}
       audioContextRef.current = null;
     }
@@ -80,7 +92,9 @@ export function useAudioRecorder(): AudioRecorderState {
       });
       streamRef.current = null;
     }
-    setVolumeLevel(0);
+    if (mountedRef.current) {
+      setVolumeLevel(0);
+    }
   }, []);
 
   const startVolumeAnalysis = useCallback((stream: MediaStream) => {
@@ -142,6 +156,15 @@ export function useAudioRecorder(): AudioRecorderState {
         },
       });
 
+      if (!mountedRef.current) {
+        stream.getTracks().forEach((track) => {
+          try {
+            track.stop();
+          } catch {}
+        });
+        return false;
+      }
+
       streamRef.current = stream;
       setHasPermission(true);
 
@@ -160,9 +183,13 @@ export function useAudioRecorder(): AudioRecorderState {
         const actualMime = mimeType || mediaRecorder.mimeType || 'audio/webm';
         const blob = new Blob(audioChunksRef.current, { type: actualMime });
         audioBlobRef.current = blob;
-        setAudioBlob(blob);
-        const url = URL.createObjectURL(blob);
-        setAudioUrl(url);
+        if (mountedRef.current) {
+          setAudioBlob(blob);
+          revokeCurrentAudioUrl();
+          const url = URL.createObjectURL(blob);
+          audioUrlRef.current = url;
+          setAudioUrl(url);
+        }
 
         if (resolveStopRef.current) {
           resolveStopRef.current(blob);
@@ -191,7 +218,7 @@ export function useAudioRecorder(): AudioRecorderState {
       cleanupTracksAndAudio();
       return false;
     }
-  }, [cleanupTracksAndAudio, startVolumeAnalysis]);
+  }, [cleanupTracksAndAudio, revokeCurrentAudioUrl, startVolumeAnalysis]);
 
   const stopRecording = useCallback((): Promise<Blob | null> => {
     return new Promise((resolve) => {
@@ -203,6 +230,7 @@ export function useAudioRecorder(): AudioRecorderState {
       // Never leave the learner on a dead button if the recorder never emits
       // onstop (background tab, dead track, browser bug).
       const timeout = setTimeout(() => {
+        cleanupTracksAndAudio();
         if (resolveStopRef.current) {
           resolveStopRef.current(audioBlobRef.current);
           resolveStopRef.current = null;
@@ -220,64 +248,78 @@ export function useAudioRecorder(): AudioRecorderState {
         mediaRecorderRef.current.stop();
       } catch {
         clearTimeout(timeout);
+        resolveStopRef.current = null;
+        cleanupTracksAndAudio();
         resolve(null);
       }
     });
-  }, [audioBlob]);
+  }, [cleanupTracksAndAudio]);
 
   const restoreAudio = useCallback((blob: Blob) => {
     audioBlobRef.current = blob;
     setAudioBlob(blob);
-    setAudioUrl((current) => {
-      if (current) {
-        try {
-          URL.revokeObjectURL(current);
-        } catch {}
-      }
-      return URL.createObjectURL(blob);
-    });
-  }, []);
+    revokeCurrentAudioUrl();
+    const url = URL.createObjectURL(blob);
+    audioUrlRef.current = url;
+    setAudioUrl(url);
+  }, [revokeCurrentAudioUrl]);
 
   const cancelRecording = useCallback(() => {
-    setIsRecording(false);
-    setIsPaused(false);
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+    if (mountedRef.current) {
+      setIsRecording(false);
+      setIsPaused(false);
+    }
+    const recorder = mediaRecorderRef.current;
+    mediaRecorderRef.current = null;
+    if (recorder && recorder.state !== 'inactive') {
+      recorder.onstop = null;
+      recorder.ondataavailable = null;
       try {
-        mediaRecorderRef.current.stop();
+        recorder.stop();
       } catch {}
+    }
+    if (resolveStopRef.current) {
+      resolveStopRef.current(null);
+      resolveStopRef.current = null;
     }
     cleanupTracksAndAudio();
     audioChunksRef.current = [];
     audioBlobRef.current = null;
-    setAudioBlob(null);
-    setAudioUrl(null);
-    setDurationSec(0);
-  }, [cleanupTracksAndAudio]);
+    revokeCurrentAudioUrl();
+    if (mountedRef.current) {
+      setAudioBlob(null);
+      setAudioUrl(null);
+      setDurationSec(0);
+    }
+  }, [cleanupTracksAndAudio, revokeCurrentAudioUrl]);
 
   const resetAudio = useCallback(() => {
-    if (audioUrl) {
-      try {
-        URL.revokeObjectURL(audioUrl);
-      } catch {}
-    }
+    revokeCurrentAudioUrl();
     audioBlobRef.current = null;
     setAudioBlob(null);
     setAudioUrl(null);
     setDurationSec(0);
     setError(null);
-  }, [audioUrl]);
+  }, [revokeCurrentAudioUrl]);
 
-  // Clean up on component unmount
+  // Clean up only on unmount (never keyed on audioUrl, which would kill active recording).
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
-      cleanupTracksAndAudio();
-      if (audioUrl) {
+      mountedRef.current = false;
+      const recorder = mediaRecorderRef.current;
+      mediaRecorderRef.current = null;
+      if (recorder && recorder.state !== 'inactive') {
+        recorder.onstop = null;
+        recorder.ondataavailable = null;
         try {
-          URL.revokeObjectURL(audioUrl);
+          recorder.stop();
         } catch {}
       }
+      cleanupTracksAndAudio();
+      revokeCurrentAudioUrl();
     };
-  }, [cleanupTracksAndAudio, audioUrl]);
+  }, [cleanupTracksAndAudio, revokeCurrentAudioUrl]);
 
   // A stable object identity is required: consumers put these callbacks in
   // effect dependency arrays, and a fresh object on every render would restart

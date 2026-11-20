@@ -17,6 +17,7 @@ import { Button } from '@/components/ui/Button';
 import { PillBadge } from '@/components/ui/PillBadge';
 import { CountdownTimer } from '@/components/ui/CountdownTimer';
 import { api, PracticeAssignment } from '@/lib/api';
+import { hasAuthSession } from '@/lib/auth-session';
 import { 
   Sparkles, 
   CheckCircle2, 
@@ -160,6 +161,8 @@ export const InteractiveLessonDrill: React.FC<InteractiveLessonDrillProps> = ({
     }
   };
 
+  // Only issue server assignments for drill types backed by server prompts or open-ended AI/rubric evaluation.
+  // Interactive Reading/Listening local banks must not submit mismatched answers to unrelated server assignments.
   const resolvedAssignmentType = isCTest
     ? 'C_TEST'
     : isReadSelect
@@ -168,22 +171,18 @@ export const InteractiveLessonDrill: React.FC<InteractiveLessonDrillProps> = ({
         ? 'FILL_BLANKS'
         : isListenType
           ? 'LISTEN_TYPE'
-          : isInteractiveReading
-            ? 'INTERACTIVE_READING'
-            : isInteractiveListening
-              ? 'INTERACTIVE_LISTENING'
-              : isPhotoWriting
-                ? 'WRITE_PHOTO'
-                : isInteractiveWriting || isWritingSample
-                  ? 'WRITING_SAMPLE'
-                  : isReadThenSpeak
-                    ? 'READ_THEN_SPEAK'
-                    : isPhotoSpeaking || isSpeakingSample
-                      ? 'SPEAKING_SAMPLE'
-                      : '';
+          : isPhotoWriting
+            ? 'WRITE_PHOTO'
+            : isInteractiveWriting || isWritingSample
+              ? 'WRITING_SAMPLE'
+              : isReadThenSpeak
+                ? 'READ_THEN_SPEAK'
+                : isPhotoSpeaking || isSpeakingSample
+                  ? 'SPEAKING_SAMPLE'
+                  : '';
 
   const loadAssignment = useCallback(async (excludeQuestionId?: string) => {
-    if (!resolvedAssignmentType) return null;
+    if (!resolvedAssignmentType || !hasAuthSession()) return null;
     if (excludeQuestionId) {
       setLoadingNextAssignment(true);
       setNextAssignmentError(null);
@@ -217,7 +216,7 @@ export const InteractiveLessonDrill: React.FC<InteractiveLessonDrillProps> = ({
     setAssignment(null);
     setNextAssignmentError(null);
     setServerSolvedCount(0);
-    if (!resolvedAssignmentType) {
+    if (!resolvedAssignmentType || !hasAuthSession()) {
       return () => {
         active = false;
       };
@@ -667,12 +666,67 @@ export const InteractiveLessonDrill: React.FC<InteractiveLessonDrillProps> = ({
     }
   };
 
+  useEffect(() => {
+    return () => {
+      if (speakingTimerRef.current) {
+        clearInterval(speakingTimerRef.current);
+        speakingTimerRef.current = null;
+      }
+      if (speakingRecognitionRef.current) {
+        try {
+          speakingRecognitionRef.current.stop();
+        } catch {}
+        speakingRecognitionRef.current = null;
+      }
+    };
+  }, []);
+
   // -------------------------------------------------------------
   // HANDLERS: Speaking Monologues (Lessons 14, 15, 16)
   // -------------------------------------------------------------
+  const stopSpeakingSession = useCallback(() => {
+    setIsSpeakingActive(false);
+    if (speakingTimerRef.current) {
+      clearInterval(speakingTimerRef.current);
+      speakingTimerRef.current = null;
+    }
+    if (speakingRecognitionRef.current) {
+      try { speakingRecognitionRef.current.stop(); } catch {}
+      speakingRecognitionRef.current = null;
+    }
+    const words = (speakingTranscriptRef.current || '').trim().split(/\s+/).filter(Boolean);
+    if (words.length >= 5) {
+      const speakType = isReadThenSpeak ? 'READ_THEN_SPEAK' : 'SPEAKING_SAMPLE';
+      void persistDrillAttempt(speakType, {
+        transcript: speakingTranscriptRef.current,
+        durationSec: 60,
+      }, true, 0.5);
+      setSpeakingCompleted(true);
+      setDrillCompleted(true);
+      onDrillCompleted?.();
+    } else {
+      setSpeakingCompleted(false);
+      setSpeakingTranscript('Речь не распознана или сказано менее 5 слов. Попробуйте записать ответ ещё раз.');
+    }
+  }, [isReadThenSpeak, onDrillCompleted]);
+
+  const stopSpeakingSessionRef = useRef(stopSpeakingSession);
+  useEffect(() => {
+    stopSpeakingSessionRef.current = stopSpeakingSession;
+  }, [stopSpeakingSession]);
+
   const startSpeakingTimer = (durationSeconds: number) => {
+    if (speakingTimerRef.current) {
+      clearInterval(speakingTimerRef.current);
+      speakingTimerRef.current = null;
+    }
+    if (speakingRecognitionRef.current) {
+      try { speakingRecognitionRef.current.stop(); } catch {}
+      speakingRecognitionRef.current = null;
+    }
     setIsSpeakingActive(true);
     setSpeakingSecRemaining(durationSeconds);
+    speakingTranscriptRef.current = '';
     setSpeakingTranscript('');
     setSpeakingCompleted(false);
 
@@ -699,37 +753,14 @@ export const InteractiveLessonDrill: React.FC<InteractiveLessonDrillProps> = ({
       } catch {}
     }
 
+    const deadline = Date.now() + durationSeconds * 1000;
     speakingTimerRef.current = setInterval(() => {
-      setSpeakingSecRemaining((prev) => {
-        if (prev <= 1) {
-          stopSpeakingSession();
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-  };
-
-  const stopSpeakingSession = () => {
-    setIsSpeakingActive(false);
-    if (speakingTimerRef.current) clearInterval(speakingTimerRef.current);
-    if (speakingRecognitionRef.current) {
-      try { speakingRecognitionRef.current.stop(); } catch {}
-    }
-    const words = (speakingTranscriptRef.current || '').trim().split(/\s+/).filter(Boolean);
-    if (words.length >= 5) {
-      const speakType = isReadThenSpeak ? 'READ_THEN_SPEAK' : 'SPEAKING_SAMPLE';
-      void persistDrillAttempt(speakType, {
-        transcript: speakingTranscriptRef.current,
-        durationSec: 60,
-      }, true, 0.5);
-      setSpeakingCompleted(true);
-      setDrillCompleted(true);
-      onDrillCompleted?.();
-    } else {
-      setSpeakingCompleted(false);
-      setSpeakingTranscript('Речь не распознана или сказано менее 5 слов. Попробуйте записать ответ ещё раз.');
-    }
+      const remaining = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+      setSpeakingSecRemaining(remaining);
+      if (remaining <= 0) {
+        stopSpeakingSessionRef.current();
+      }
+    }, 250);
   };
 
   if (

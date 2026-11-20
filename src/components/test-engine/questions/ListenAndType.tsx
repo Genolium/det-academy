@@ -63,6 +63,12 @@ export const ListenAndType: React.FC<ListenAndTypeProps> = ({ onComplete }) => {
     isSubmittedRef.current = false;
   }, [currentItem?.id, currentItem?.timeLimitSec]);
 
+  useEffect(() => {
+    return () => {
+      sound.stopSpeaking();
+    };
+  }, []);
+
   const playAudio = useCallback(() => {
     if (!currentItem || playCount >= currentItem.playsAllowed || isPlayingAudio) return;
     setIsPlayingAudio(true);

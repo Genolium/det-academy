@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { readSelectBank, fillBlanksBank } from '@/data/questionBank';
 import { api, VocabularyEntry } from '@/lib/api';
@@ -42,9 +42,11 @@ export default function VocabularyPage() {
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const fetchSeqRef = useRef(0);
 
   const fetchPage = useCallback(
     async (offset: number, append: boolean) => {
+      const seq = ++fetchSeqRef.current;
       if (append) setLoadingMore(true);
       else setLoading(true);
       setLoadError(null);
@@ -56,20 +58,24 @@ export default function VocabularyPage() {
           limit: PAGE_SIZE,
           offset,
         });
+        if (seq !== fetchSeqRef.current) return;
         setEntries((current) => (append ? [...current, ...response.entries] : response.entries));
         setTotal(response.total);
       } catch {
+        if (seq !== fetchSeqRef.current) return;
         setLoadError(vocabularyCopy[locale].error);
         if (!append) {
           setEntries([]);
           setTotal(0);
         }
       } finally {
-        setLoading(false);
-        setLoadingMore(false);
+        if (seq === fetchSeqRef.current) {
+          setLoading(false);
+          setLoadingMore(false);
+        }
       }
     },
-    [query, level, source]
+    [query, level, source, locale]
   );
 
   useEffect(() => {

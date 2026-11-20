@@ -50,6 +50,10 @@ function safeExternalUrl(value?: string): string {
 
 export const InstitutionsMap: React.FC = () => {
   const { locale } = useSettingsStore();
+  const localeRef = useRef(locale);
+  useEffect(() => {
+    localeRef.current = locale;
+  }, [locale]);
   const t = translations[locale].institutions;
   const [institutions, setInstitutions] = useState<Institution[]>([]);
   const [loading, setLoading] = useState(true);
@@ -297,20 +301,21 @@ export const InstitutionsMap: React.FC = () => {
 
     const marker = L.marker([inst.latitude, inst.longitude], { icon: customIcon });
 
+    const activeLocale = localeRef.current;
     const popupContent = `
       <div style="font-family: inherit; padding: 4px; max-width: 240px;">
         <div style="font-size: 10px; font-weight: 700; text-transform: uppercase; color: #16a34a; margin-bottom: 2px;">
-          ${escapeHtml(inst.category)} • ${escapeHtml(localizeCountry(inst.country, locale))}
+          ${escapeHtml(inst.category)} • ${escapeHtml(localizeCountry(inst.country, activeLocale))}
         </div>
         <div style="font-size: 14px; font-weight: 800; color: #0f172a; margin-bottom: 4px; line-height: 1.2;">
           ${escapeHtml(inst.name)}
         </div>
         <div style="font-size: 11px; color: #64748b; margin-bottom: 8px;">
-          📍 ${escapeHtml(formatLocation(inst, locale))}
+          📍 ${escapeHtml(formatLocation(inst, activeLocale))}
         </div>
         <div style="background: #f1f5f9; padding: 6px 8px; border-radius: 8px; font-size: 11px; margin-bottom: 8px;">
-          ${inst.minScore > 0 ? `<strong>${locale === 'ru' ? 'Минимальный балл DET (ориентир)' : 'DET score (platform reference)'}:</strong> <span style="color: #047857; font-weight: 800;">${inst.minScore}+</span>` : `<strong>${locale === 'ru' ? 'Минимальный балл DET' : 'DET score'}:</strong> <span style="color: #475569;">${locale === 'ru' ? 'не подтверждён' : 'not confirmed'}</span>`}
-          ${inst.subscoreReqs && locale === 'ru' ? `<div style="font-size: 10px; color: #475569; margin-top: 2px;">${escapeHtml(inst.subscoreReqs)}</div>` : ''}
+          ${inst.minScore > 0 ? `<strong>${activeLocale === 'ru' ? 'Минимальный балл DET (ориентир)' : 'DET score (platform reference)'}:</strong> <span style="color: #047857; font-weight: 800;">${inst.minScore}+</span>` : `<strong>${activeLocale === 'ru' ? 'Минимальный балл DET' : 'DET score'}:</strong> <span style="color: #475569;">${activeLocale === 'ru' ? 'не подтверждён' : 'not confirmed'}</span>`}
+          ${inst.subscoreReqs && activeLocale === 'ru' ? `<div style="font-size: 10px; color: #475569; margin-top: 2px;">${escapeHtml(inst.subscoreReqs)}</div>` : ''}
         </div>
         <a href="${safeExternalUrl(inst.websiteUrl)}" target="_blank" rel="noopener noreferrer" style="
           display: inline-block;

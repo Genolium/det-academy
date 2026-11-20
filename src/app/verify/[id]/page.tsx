@@ -116,7 +116,7 @@ export default function CertificateVerificationPage({ params }: VerifyPageProps)
     return () => {
       isMounted = false;
     };
-  }, [certId, locale]);
+  }, [certId]);
 
   const getCefrBadge = (score: number) => {
     if (score >= 130) return { band: 'C1 / C2 Advanced Mastery', color: 'text-emerald-400 bg-emerald-950/60 border-emerald-800/60' };
@@ -129,10 +129,10 @@ export default function CertificateVerificationPage({ params }: VerifyPageProps)
     if (typeof window === 'undefined') return;
     const shareUrl = window.location.href;
     const shareData = {
-      title: cert ? `Сертификат DET Academy: ${cert.candidateName}` : 'DET Academy',
+      title: cert ? `${t('Сертификат DET Academy', 'DET Academy Certificate')}: ${cert.candidateName}` : 'DET Academy',
       text: cert
-        ? `Результат тренировочного экзамена: ${cert.overallScore}/160`
-        : 'Проверка сертификата DET Academy',
+        ? `${t('Результат тренировочного экзамена', 'Practice test score')}: ${cert.overallScore}/160`
+        : t('Проверка сертификата DET Academy', 'DET Academy certificate verification'),
       url: shareUrl,
     };
     if (navigator.share) {
@@ -188,13 +188,14 @@ export default function CertificateVerificationPage({ params }: VerifyPageProps)
                 : t('Не удалось проверить сертификат', 'Could not verify the certificate')}
             </h1>
             <p className="text-sm text-neutral-400 mt-2">
-              {errorKind === 'network' ? (
-                error
-              ) : (
+              {errorKind === 'not_found' ? (
                 <>
                   {t('Документ с номером', 'Document number')}{' '}
-                  <span className="font-mono text-neutral-200">{certId}</span> {t('не зарегистрирован в реестре отчётов DET Academy.', 'is not registered in the DET Academy report registry.')}
+                  <span className="font-mono text-neutral-200">{certId}</span>{' '}
+                  {t('не зарегистрирован в реестре отчётов DET Academy.', 'is not registered in the DET Academy report registry.')}
                 </>
+              ) : (
+                error || t('Временно не удалось проверить статус документа. Попробуйте позже.', 'Could not verify the document right now. Please try again later.')
               )}
             </p>
           </div>

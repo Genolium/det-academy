@@ -108,9 +108,9 @@ export const DuolingoRegistry: React.FC = () => {
       const q = search.toLowerCase();
       result = result.filter(
         (item) =>
-          item.name.toLowerCase().includes(q) ||
-          item.state.toLowerCase().includes(q) ||
-          item.country.toLowerCase().includes(q)
+          (item.name || '').toLowerCase().includes(q) ||
+          (item.state || '').toLowerCase().includes(q) ||
+          (item.country || '').toLowerCase().includes(q)
       );
     }
 
@@ -326,7 +326,7 @@ export const DuolingoRegistry: React.FC = () => {
               {/* Bottom Actions */}
               <div className="pt-4 mt-4 border-t border-neutral-100 flex items-center justify-between">
                 <span className="text-xs text-neutral-400 font-medium">
-                  ID: {inst.accountId.slice(0, 10)}...
+                  ID: {(inst.accountId || '').slice(0, 10)}...
                 </span>
                 {safeHttpUrl(inst.websiteUrl) ? (
                   <a

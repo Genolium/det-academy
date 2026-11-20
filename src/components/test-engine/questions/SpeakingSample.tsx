@@ -69,8 +69,9 @@ export const SpeakingSample: React.FC<SpeakingSampleProps> = ({ onComplete, isSt
     return activeStageDeadline ? Math.min(fixed, activeStageDeadline - 15_000) : fixed;
   });
   const [timeLeft, setTimeLeft] = useState(TOTAL_SECONDS);
-  const stageLimited =
-    activeStageDeadline !== null && activeStageDeadline - 15_000 < Date.now() + TOTAL_SECONDS * 1000;
+  const [stageLimited] = useState(
+    () => activeStageDeadline !== null && activeStageDeadline - 15_000 < Date.now() + TOTAL_SECONDS * 1000
+  );
   const [speakSeconds, setSpeakSeconds] = useState(0);
   const [transcript, setTranscript] = useState('');
   const [showTranscript, setShowTranscript] = useState(false);
@@ -86,24 +87,37 @@ export const SpeakingSample: React.FC<SpeakingSampleProps> = ({ onComplete, isSt
   }, [transcript]);
 
   const isCompletedRef = useRef(false);
+  const isStartingRecordingRef = useRef(false);
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
   const timelineRef = useRef<SpeechTimeline | null>(null);
   const phaseRef = useRef<'prep' | 'speaking'>('prep');
   const speakStartedAtRef = useRef<number | null>(null);
   const autoStartFailedRef = useRef(false);
+  const { restoreAudio, startRecording: startAudioCapture } = audioRecorder;
+
+  useEffect(() => {
+    return () => {
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.stop();
+        } catch {}
+        recognitionRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (isStandaloneDrill || !backendSessionId || !serverQ) return;
     let active = true;
     void loadAudioDraft(backendSessionId, serverQ.id).then((blob) => {
       if (!active || !blob) return;
-      audioRecorder.restoreAudio(blob);
+      restoreAudio(blob);
       setHasDraft(true);
     });
     return () => {
       active = false;
     };
-  }, [audioRecorder, backendSessionId, isStandaloneDrill, serverQ?.id]);
+  }, [restoreAudio, backendSessionId, isStandaloneDrill, serverQ?.id]);
 
   const handleFinish = async () => {
     if (isCompletedRef.current) return;
@@ -158,6 +172,7 @@ export const SpeakingSample: React.FC<SpeakingSampleProps> = ({ onComplete, isSt
         setIsSubmitting(false);
         isCompletedRef.current = false;
         if (isAudioAlreadyStored(err)) {
+          await deleteAudioDraft(backendSessionId, serverQ.id);
           if (!isStandaloneDrill) recordSpeakingResult(spokenText || 'Записан Speaking Sample');
           onComplete();
           return;
@@ -205,13 +220,15 @@ export const SpeakingSample: React.FC<SpeakingSampleProps> = ({ onComplete, isSt
   });
 
   const startRecording = useCallback(async () => {
-    if (phaseRef.current === 'speaking') return;
+    if (phaseRef.current === 'speaking' || isStartingRecordingRef.current) return;
+    isStartingRecordingRef.current = true;
     autoStartFailedRef.current = false;
 
-    const started = await audioRecorder.startRecording();
+    const started = await startAudioCapture();
+    isStartingRecordingRef.current = false;
     if (!started) {
       autoStartFailedRef.current = true;
-      setMicError(audioRecorder.error || 'Не удалось включить микрофон. Попробуйте ещё раз.');
+      setMicError('Не удалось включить микрофон. Проверьте разрешения и попробуйте ещё раз.');
       return;
     }
 
@@ -242,7 +259,7 @@ export const SpeakingSample: React.FC<SpeakingSampleProps> = ({ onComplete, isSt
         recognitionRef.current = rec;
       } catch {}
     }
-  }, [audioRecorder]);
+  }, [startAudioCapture]);
 
   // The timer must depend on the phase only. Depending on startRecording made
   // the deadline reset whenever the recorder updated its duration, so the

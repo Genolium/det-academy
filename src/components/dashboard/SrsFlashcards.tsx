@@ -7,6 +7,7 @@ import { useSettingsStore } from '@/store/useSettingsStore';
 import { getAuthCacheUserId, hasAuthSession } from '@/lib/auth-session';
 import { api, SRSStateResponse, SRSCardProgress } from '@/lib/api';
 import { flushSRSOutbox, submitOrQueueSRSReview } from '@/lib/srs-outbox';
+import { sound } from '@/lib/sound';
 import { Sparkles, RotateCw, Volume2, CheckCircle2, Flame, Award, ArrowRight, BookOpen, Layers } from 'lucide-react';
 
 type VocabWord = {
@@ -202,6 +203,7 @@ export const SrsFlashcards: React.FC = () => {
   // remove it from the list and shift the next card into the skipped index.
   const [sessionQueue, setSessionQueue] = useState<VocabWord[]>([]);
   const sessionModeRef = useRef(queueMode);
+  const gradingRef = useRef(false);
 
   useEffect(() => {
     if (sessionModeRef.current !== queueMode) {
@@ -212,6 +214,12 @@ export const SrsFlashcards: React.FC = () => {
       setSessionQueue(computedActiveList);
     }
   }, [queueMode, computedActiveList, sessionQueue.length]);
+
+  useEffect(() => {
+    return () => {
+      sound.stopSpeaking();
+    };
+  }, []);
 
   const activeList = sessionQueue.length > 0 ? sessionQueue : computedActiveList;
 
@@ -243,24 +251,19 @@ export const SrsFlashcards: React.FC = () => {
       }
     : null;
 
-  // Speak word aloud using browser SpeechSynthesis
+  // Speak word aloud using unified sound engine (server TTS or filtered English browser voice)
   const handleSpeak = (e: React.MouseEvent) => {
     e.stopPropagation();
-    if (typeof window === 'undefined' || !window.speechSynthesis || !currentWord) return;
-
-    window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(currentWord.word);
-    utterance.lang = 'en-US';
-    utterance.rate = 0.9;
+    if (!currentWord) return;
     setIsSpeaking(true);
-    utterance.onend = () => setIsSpeaking(false);
-    utterance.onerror = () => setIsSpeaking(false);
-    window.speechSynthesis.speak(utterance);
+    sound.speakEnglish(currentWord.word, () => setIsSpeaking(false), 0.9);
   };
 
-  // SuperMemo SM-2 Algorithm update with server sync
+  // SuperMemo SM-2 Algorithm update with server sync (guarded against rapid double-clicks)
   const handleGrade = async (quality: 1 | 3 | 4 | 5) => {
-    if (!currentWord || !cardProgress) return;
+    if (!currentWord || !cardProgress || gradingRef.current) return;
+    gradingRef.current = true;
+    try {
 
     let { intervalDays, repetitions, easinessFactor } = cardProgress;
 
@@ -335,6 +338,9 @@ export const SrsFlashcards: React.FC = () => {
       setCurrentIndex((prev) => prev + 1);
     } else {
       setCurrentIndex(0);
+    }
+    } finally {
+      gradingRef.current = false;
     }
   };
 

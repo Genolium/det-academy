@@ -97,6 +97,11 @@ export const FillInTheBlanks: React.FC<FillInTheBlanksProps> = ({ onComplete }) 
     }
   }, [backendSessionId, currentItem, index, onComplete, pool.length, soundEnabled]);
 
+  const handleSubmitRef = useRef(handleSubmit);
+  useEffect(() => {
+    handleSubmitRef.current = handleSubmit;
+  }, [handleSubmit]);
+
   useEffect(() => {
     if (!currentItem) return;
     const limit = currentItem.timeLimitSec || 20;
@@ -109,11 +114,11 @@ export const FillInTheBlanks: React.FC<FillInTheBlanksProps> = ({ onComplete }) 
       setTimeLeft(remaining);
       if (remaining <= 0) {
         clearInterval(timer);
-        handleSubmit();
+        handleSubmitRef.current();
       }
     }, 250);
     return () => clearInterval(timer);
-  }, [currentItem, handleSubmit]);
+  }, [currentItem?.id, currentItem?.timeLimitSec]);
 
   if (pool.length === 0) {
     return (

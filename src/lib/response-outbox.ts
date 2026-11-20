@@ -4,6 +4,8 @@ import { getAuthCacheUserId } from '@/lib/auth-session';
 const STORAGE_KEY = 'det_response_outbox_v1';
 const LEGACY_STORAGE_KEY = STORAGE_KEY;
 const TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const responseFlushInFlight = new Map<string, Promise<number>>();
+let responseSeqCounter = 0;
 
 function scopedStorageKey(): string {
   const userId = getAuthCacheUserId();
@@ -14,6 +16,7 @@ export interface QueuedResponse {
   sessionId: string;
   questionId: string;
   queuedAt: number;
+  seq?: number;
   payload: {
     questionId: string;
     userResponse: unknown;
@@ -31,10 +34,14 @@ function readOutbox(): Outbox {
   try {
     const key = scopedStorageKey();
     let raw = localStorage.getItem(key);
-    if (!raw) {
-      // One-time migration from the pre-user-scoped queue.
-      raw = localStorage.getItem(LEGACY_STORAGE_KEY);
-      if (raw) localStorage.removeItem(LEGACY_STORAGE_KEY);
+    if (!raw && key !== LEGACY_STORAGE_KEY) {
+      // One-time migration from the pre-user-scoped queue: copy first, then remove legacy key.
+      const legacyRaw = localStorage.getItem(LEGACY_STORAGE_KEY);
+      if (legacyRaw) {
+        localStorage.setItem(key, legacyRaw);
+        localStorage.removeItem(LEGACY_STORAGE_KEY);
+        raw = legacyRaw;
+      }
     }
     if (!raw) return {};
     const parsed = JSON.parse(raw);
@@ -60,22 +67,35 @@ function writeOutbox(outbox: Outbox): void {
 export function enqueueResponse(
   sessionId: string,
   payload: QueuedResponse['payload']
-): void {
-  if (!sessionId || !payload.questionId) return;
-  const outbox = readOutbox();
-  outbox[keyFor(sessionId, payload.questionId)] = {
+): QueuedResponse {
+  const entry: QueuedResponse = {
     sessionId,
     questionId: payload.questionId,
     queuedAt: Date.now(),
+    seq: ++responseSeqCounter,
     payload,
   };
+  if (!sessionId || !payload.questionId) return entry;
+  const outbox = readOutbox();
+  outbox[keyFor(sessionId, payload.questionId)] = entry;
   writeOutbox(outbox);
+  return entry;
 }
 
 export function removeQueuedResponse(sessionId: string, questionId: string): void {
   const outbox = readOutbox();
   delete outbox[keyFor(sessionId, questionId)];
   writeOutbox(outbox);
+}
+
+function removeQueuedResponseIfMatch(sessionId: string, questionId: string, queuedAt: number, seq: number): void {
+  const outbox = readOutbox();
+  const k = keyFor(sessionId, questionId);
+  const current = outbox[k];
+  if (current && current.queuedAt === queuedAt && (current.seq ?? 0) === seq) {
+    delete outbox[k];
+    writeOutbox(outbox);
+  }
 }
 
 /**
@@ -87,14 +107,14 @@ export async function submitOrQueueResponse(
   payload: QueuedResponse['payload']
 ): Promise<{ synced: boolean }> {
   if (!sessionId) return { synced: false };
-  enqueueResponse(sessionId, payload);
+  const entry = enqueueResponse(sessionId, payload);
   try {
     await api.submitQuestionResponse(sessionId, payload);
-    removeQueuedResponse(sessionId, payload.questionId);
+    removeQueuedResponseIfMatch(sessionId, payload.questionId, entry.queuedAt, entry.seq ?? 0);
     return { synced: true };
   } catch (err) {
     if (isPermanentRejection(err)) {
-      removeQueuedResponse(sessionId, payload.questionId);
+      removeQueuedResponseIfMatch(sessionId, payload.questionId, entry.queuedAt, entry.seq ?? 0);
     }
     return { synced: false };
   }
@@ -121,20 +141,30 @@ export function getQueuedCount(sessionId: string): number {
  */
 export async function flushResponseOutbox(sessionId: string): Promise<number> {
   if (!sessionId) return 0;
-  const outbox = readOutbox();
-  const items = Object.values(outbox).filter((item) => item.sessionId === sessionId);
-  for (const item of items) {
-    try {
-      await api.submitQuestionResponse(sessionId, item.payload);
-      removeQueuedResponse(sessionId, item.questionId);
-    } catch (err) {
-      if (isPermanentRejection(err)) {
-        removeQueuedResponse(sessionId, item.questionId);
+  const existing = responseFlushInFlight.get(sessionId);
+  if (existing) return existing;
+
+  const task = (async () => {
+    const outbox = readOutbox();
+    const items = Object.values(outbox).filter((item) => item.sessionId === sessionId);
+    for (const item of items) {
+      try {
+        await api.submitQuestionResponse(sessionId, item.payload);
+        removeQueuedResponseIfMatch(sessionId, item.questionId, item.queuedAt, item.seq ?? 0);
+      } catch (err) {
+        if (isPermanentRejection(err)) {
+          removeQueuedResponseIfMatch(sessionId, item.questionId, item.queuedAt, item.seq ?? 0);
+        }
+        // Otherwise keep it for the next retry.
       }
-      // Otherwise keep it for the next retry.
     }
-  }
-  return getQueuedCount(sessionId);
+    return getQueuedCount(sessionId);
+  })().finally(() => {
+    responseFlushInFlight.delete(sessionId);
+  });
+
+  responseFlushInFlight.set(sessionId, task);
+  return task;
 }
 
 export function clearResponseOutbox(sessionId: string): void {

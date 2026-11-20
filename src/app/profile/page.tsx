@@ -42,7 +42,7 @@ function ProfileContent() {
   const c = profileCopy[locale];
   const ru = locale === 'ru';
   const searchParams = useSearchParams();
-  const { user, isAuthenticated, logout, updateProfile } = useAuthStore();
+  const { user, isAuthenticated, isLoading, logout, updateProfile } = useAuthStore();
   const { completedLessons, bestTypingWpm, testResults, candidateName, setCandidateName } = useProgressStore();
 
   const [providerData, setProviderData] = useState<LinkedProvidersResponse | null>(null);
@@ -250,7 +250,7 @@ function ProfileContent() {
     setErrorMsg(null);
     setSuccessMsg(null);
 
-    if (newPassword.length < 6) {
+    if (newPassword.length < 8 || !/[A-Za-z]/.test(newPassword) || !/[0-9]/.test(newPassword)) {
       setErrorMsg(c.passwordShort);
       return;
     }
@@ -279,6 +279,14 @@ function ProfileContent() {
     }
   };
 
+  if (isLoading) {
+    return (
+      <div className="min-h-[70vh] flex items-center justify-center p-4" role="status">
+        <Loader2 className="w-8 h-8 animate-spin text-[#D2F544]" />
+      </div>
+    );
+  }
+
   if (!isAuthenticated || !user) {
     return (
       <div className="min-h-[70vh] flex items-center justify-center p-4">
@@ -304,18 +312,12 @@ function ProfileContent() {
   }
 
   const linkedList = providerData?.providers || [];
-  const isGoogleLinked =
-    linkedList.some((p) => p.provider === 'google') ||
-    !!(user?.email && (user.email.toLowerCase().endsWith('@gmail.com') || user.email.toLowerCase().startsWith('google_')));
-  const isVkLinked =
-    linkedList.some((p) => p.provider === 'vk') ||
-    !!(user?.email && (user.email.toLowerCase().startsWith('vk_') || user.email.toLowerCase().includes('vk.user.') || user.email.toLowerCase().includes('@oauth.det-academy.com')));
-  const isYandexLinked =
-    linkedList.some((p) => p.provider === 'yandex') ||
-    !!(user?.email && (user.email.toLowerCase().endsWith('@yandex.ru') || user.email.toLowerCase().endsWith('@ya.ru') || user.email.toLowerCase().startsWith('yandex_')));
+  const isGoogleLinked = linkedList.some((p) => p.provider === 'google');
+  const isVkLinked = linkedList.some((p) => p.provider === 'vk');
+  const isYandexLinked = linkedList.some((p) => p.provider === 'yandex');
 
   const bestScore = testResults.length > 0 ? Math.max(...testResults.map((r) => r.overallScore)) : null;
-  const latestTest = testResults.length > 0 ? testResults[testResults.length - 1] : null;
+  const latestTest = testResults.length > 0 ? testResults[0] : null;
   const currentSubscores = latestTest
     ? {
         literacy: latestTest.literacy,

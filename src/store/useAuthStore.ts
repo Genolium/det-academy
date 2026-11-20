@@ -11,6 +11,7 @@ interface AuthState {
   user: User | null;
   isAuthenticated: boolean;
   isLoading: boolean;
+  authChecked: boolean;
   error: string | null;
   errorCode: string | null;
   verificationEmail: string | null;
@@ -40,6 +41,7 @@ export const useAuthStore = create<AuthState>((set) => ({
   user: null,
   isAuthenticated: false,
   isLoading: false,
+  authChecked: false,
   error: null,
   errorCode: null,
   verificationEmail: null,
@@ -167,49 +169,38 @@ export const useAuthStore = create<AuthState>((set) => ({
         // to render a 401 in the console for every anonymous visitor.
         useProgressStore.getState().resetProgressState();
         useErrorNotebookStore.getState().resetForUser();
-        set({ user: null, isAuthenticated: false, isLoading: false });
+        set({ user: null, isAuthenticated: false, isLoading: false, authChecked: true });
         return;
       }
 
       set({ isLoading: true });
       try {
         const user = await api.getMe();
-        // `/auth/me` also installs the readable CSRF cookie for a legacy
-        // Bearer session, so no extra refresh rotation is needed here.
         setAuthUser(user.id);
-        set({ user, isAuthenticated: true, isLoading: false });
+        set({ user, isAuthenticated: true, isLoading: false, authChecked: true });
         cacheUser(user);
         if (user?.name) {
           useProgressStore.getState().setCandidateName(user.name);
         }
         useProgressStore.getState().syncWithBackend(user.id);
-        } catch (err) {
+      } catch (err) {
         if (err instanceof ApiError && err.status === 401) {
-          // Access token expired: try the rotating HttpOnly refresh cookie once.
-          try {
-            const refreshed = await api.refreshSession();
-            setAuthUser(refreshed.user.id);
-            set({ user: refreshed.user, isAuthenticated: true, isLoading: false });
-            cacheUser(refreshed.user);
-            useProgressStore.getState().syncWithBackend(refreshed.user.id);
-            return;
-          } catch {
-            await api.logout().catch(() => {});
-            useProgressStore.getState().resetProgressState();
-            useErrorNotebookStore.getState().resetForUser();
-            set({ user: null, isAuthenticated: false, isLoading: false });
-            return;
-          }
+          // authFetch already attempted a single-flight refresh once on 401.
+          await api.logout().catch(() => {});
+          useProgressStore.getState().resetProgressState();
+          useErrorNotebookStore.getState().resetForUser();
+          set({ user: null, isAuthenticated: false, isLoading: false, authChecked: true });
+          return;
         }
         // A network/5xx failure must not destroy the local session token. If a
         // recent profile snapshot exists, keep the authenticated UI usable in
-        // offline mode; 401/refresh failures above deliberately skip this path.
+        // offline mode; 401 failures above deliberately skip this path.
         const cached = getCachedUser();
         if (cached) {
-          set({ user: cached, isAuthenticated: true, isLoading: false });
+          set({ user: cached, isAuthenticated: true, isLoading: false, authChecked: true });
           return;
         }
-        set({ user: null, isAuthenticated: false, isLoading: false });
+        set({ user: null, isAuthenticated: false, isLoading: false, authChecked: true });
       }
     })();
     try {

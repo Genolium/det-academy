@@ -43,23 +43,26 @@ export const InteractiveWriting: React.FC<InteractiveWritingProps> = ({ onComple
     part2Ref.current = part2Text;
   }, [part2Text]);
   const isPartAdvancingRef = useRef(false);
+  const part1SpentRef = useRef(0);
 
   const handleNext = useCallback(() => {
     if (isPartAdvancingRef.current) return;
     if (part === 1) {
+      part1SpentRef.current = Math.max(0, 300 - timeLeft);
       setPart(2);
       setTimeLeft(180);
     } else {
       isPartAdvancingRef.current = true;
       const finalP1 = part1Ref.current;
       const finalP2 = part2Ref.current;
+      const part2Spent = Math.max(0, 180 - timeLeft);
 
       if (backendSessionId && serverQ) {
         submitOrQueueResponse(backendSessionId, {
           questionId: serverQ.id,
           userResponse: { part1: finalP1, part2: finalP2 },
           rawScore: 0,
-          timeSpentSec: Math.max(1, 480 - timeLeft),
+          timeSpentSec: Math.max(1, part1SpentRef.current + part2Spent),
         }).catch(() => {});
       }
 

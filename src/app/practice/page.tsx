@@ -388,9 +388,10 @@ const PracticeStrictTimer: React.FC = () => {
   const [secondsLeft, setSecondsLeft] = useState(10 * 60);
 
   useEffect(() => {
+    const deadline = Date.now() + 10 * 60 * 1000;
     const timer = setInterval(() => {
-      setSecondsLeft((value) => Math.max(0, value - 1));
-    }, 1000);
+      setSecondsLeft(Math.max(0, Math.ceil((deadline - Date.now()) / 1000)));
+    }, 250);
     return () => clearInterval(timer);
   }, []);
 

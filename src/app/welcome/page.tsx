@@ -51,7 +51,9 @@ export default function WelcomePage() {
   const progress = useMemo(() => Math.round(((step + 1) / STEPS) * 100), [step]);
 
   const finish = (destination: string) => {
-    localStorage.setItem(ONBOARDING_DONE_STORAGE_KEY, 'true');
+    try {
+      localStorage.setItem(ONBOARDING_DONE_STORAGE_KEY, 'true');
+    } catch {}
     router.push(destination);
   };
 
@@ -86,8 +88,10 @@ export default function WelcomePage() {
     }
     const scored = scoreQuickPlacement(next);
     setResult(scored);
-    localStorage.setItem(QUICK_PLACEMENT_STORAGE_KEY, JSON.stringify(scored));
-    localStorage.setItem(ONBOARDING_DONE_STORAGE_KEY, 'true');
+    try {
+      localStorage.setItem(QUICK_PLACEMENT_STORAGE_KEY, JSON.stringify(scored));
+      localStorage.setItem(ONBOARDING_DONE_STORAGE_KEY, 'true');
+    } catch {}
   };
 
   return (

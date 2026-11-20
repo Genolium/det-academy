@@ -60,6 +60,14 @@ export default function PronunciationPracticePage() {
   useEffect(() => {
     const value = new URLSearchParams(window.location.search).get('sentence');
     if (value && value.trim()) setCustomSentence(value.trim());
+    return () => {
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.stop();
+        } catch {}
+        recognitionRef.current = null;
+      }
+    };
   }, []);
 
   const sentence = customSentence || SENTENCES[sentenceIndex];
@@ -68,17 +76,6 @@ export default function PronunciationPracticePage() {
     setError(null);
     setReport(null);
     setTranscript('');
-    const started = await recorder.startRecording();
-    if (!started) {
-      setError(
-        recorder.error ??
-          (ru ? 'Не удалось начать запись. Проверьте микрофон.' : 'Could not start recording. Check the microphone.')
-      );
-      return;
-    }
-    const startedAt = performance.now();
-    timelineRef.current = new SpeechTimeline(startedAt);
-
     const win = typeof window !== 'undefined' ? (window as unknown as WindowWithSpeech) : null;
     const SpeechRecognition = win?.SpeechRecognition || win?.webkitSpeechRecognition;
     if (!SpeechRecognition) {
@@ -89,6 +86,17 @@ export default function PronunciationPracticePage() {
       );
       return;
     }
+
+    const started = await recorder.startRecording();
+    if (!started) {
+      setError(
+        ru ? 'Не удалось начать запись. Проверьте микрофон.' : 'Could not start recording. Check the microphone.'
+      );
+      return;
+    }
+    const startedAt = performance.now();
+    timelineRef.current = new SpeechTimeline(startedAt);
+
     try {
       const recognition = new SpeechRecognition();
       recognition.lang = 'en-US';
@@ -106,6 +114,7 @@ export default function PronunciationPracticePage() {
       recognition.start();
       recognitionRef.current = recognition;
     } catch {
+      recorder.cancelRecording();
       setError(ru ? 'Распознавание речи недоступно.' : 'Speech recognition is unavailable.');
     }
   };
@@ -173,6 +182,7 @@ export default function PronunciationPracticePage() {
             id="sentence"
             value={sentenceIndex}
             onChange={(event) => {
+              setCustomSentence(null);
               setSentenceIndex(Number(event.target.value));
               setReport(null);
               setTranscript('');

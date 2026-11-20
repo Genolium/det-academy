@@ -6,8 +6,10 @@ export async function GET(request: Request) {
   const search = (searchParams.get('q') || '').trim().toLowerCase();
   const country = (searchParams.get('country') || '').trim();
   const programType = (searchParams.get('type') || '').trim().toUpperCase();
-  const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10));
-  const limit = Math.min(100, Math.max(10, parseInt(searchParams.get('limit') || '20', 10)));
+  const parsedPage = Number.parseInt(searchParams.get('page') || '1', 10);
+  const parsedLimit = Number.parseInt(searchParams.get('limit') || '20', 10);
+  const page = Math.max(1, Number.isFinite(parsedPage) ? parsedPage : 1);
+  const limit = Math.min(100, Math.max(10, Number.isFinite(parsedLimit) ? parsedLimit : 20));
 
   let filtered = institutionsData as Array<{
     id: string;

@@ -129,10 +129,13 @@ export const AdminDashboard: React.FC = () => {
   };
 
   useEffect(() => {
-    if (user && (user.role === 'admin' || user.role === 'superadmin')) {
-      loadData();
-    }
-  }, [user, activeTab, userSearch, userRoleFilter]);
+    if (!user || (user.role !== 'admin' && user.role !== 'superadmin')) return;
+    const delay = userSearch ? 250 : 0;
+    const timer = setTimeout(() => {
+      void loadData();
+    }, delay);
+    return () => clearTimeout(timer);
+  }, [user, activeTab, userSearch, userRoleFilter, aiDays]);
 
   const handleAdminLogin = async (e?: React.FormEvent, customEmail?: string, customPass?: string) => {
     if (e) e.preventDefault();
@@ -667,7 +670,7 @@ export const AdminDashboard: React.FC = () => {
                   <Sparkles className="w-4 h-4 text-amber-500" />
                 </div>
                 <div className="text-3xl font-black text-emerald-700">
-                  {stats.averageScore ? stats.averageScore.toFixed(0) : '125'}
+                  {stats.averageScore > 0 ? stats.averageScore.toFixed(0) : '—'}
                 </div>
                 <span className="text-[11px] text-neutral-400">Диапазон: 10 – 160</span>
               </div>

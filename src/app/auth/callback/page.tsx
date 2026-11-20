@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState, Suspense } from 'react';
+import React, { useEffect, useRef, useState, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { api } from '@/lib/api';
 import { useAuthStore } from '@/store/useAuthStore';
@@ -17,8 +17,13 @@ function CallbackContent() {
 
   const [status, setStatus] = useState<'loading' | 'success' | 'error'>('loading');
   const [message, setMessage] = useState<string>(t('Выполняется обработка авторизации...', 'Processing authorization...'));
+  const processedKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
+    const dedupKey = searchParams.toString() || (typeof window !== 'undefined' ? window.location.hash : 'empty');
+    if (processedKeyRef.current === dedupKey) return;
+    processedKeyRef.current = dedupKey;
+
     const processOAuth = async () => {
       // 1. Check for error from provider
       const err = searchParams.get('error') || searchParams.get('error_description');
@@ -128,7 +133,7 @@ function CallbackContent() {
     };
 
     processOAuth();
-  }, [router, searchParams, oauthLogin, locale]);
+  }, [router, searchParams, oauthLogin]);
 
   return (
     <div className="min-h-[80vh] flex items-center justify-center p-4">

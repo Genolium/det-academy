@@ -128,8 +128,27 @@ export const TestResultModal: React.FC<TestResultModalProps> = ({
   useEffect(() => {
     if (!sessionId) return;
     let cancelled = false;
-    const load = (showLoader: boolean) => {
-      if (showLoader) setLoadingEvals(true);
+    setLoadingEvals(true);
+    api
+      .getSessionEvaluations(sessionId)
+      .then((res) => {
+        if (!cancelled && res?.evaluations) {
+          setEvaluations(res.evaluations);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setLoadingEvals(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionId]);
+
+  useEffect(() => {
+    if (!sessionId || loadingEvals || !pendingEvaluations) return;
+    let cancelled = false;
+    const timer = setInterval(() => {
       api
         .getSessionEvaluations(sessionId)
         .then((res) => {
@@ -137,18 +156,13 @@ export const TestResultModal: React.FC<TestResultModalProps> = ({
             setEvaluations(res.evaluations);
           }
         })
-        .catch(() => {})
-        .finally(() => {
-          if (!cancelled && showLoader) setLoadingEvals(false);
-        });
-    };
-    load(true);
-    const timer = setInterval(() => load(false), 3000);
+        .catch(() => {});
+    }, 3000);
     return () => {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [sessionId]);
+  }, [sessionId, loadingEvals, pendingEvaluations]);
 
 
   return (
@@ -483,6 +497,10 @@ export const TestResultModal: React.FC<TestResultModalProps> = ({
                           ? `Аудио удалено: ${result.deletedAssets}.`
                           : 'Аудиозаписей для удаления нет.'
                       );
+                      const refreshed = await api.getSessionEvaluations(sessionId).catch(() => null);
+                      if (refreshed?.evaluations) {
+                        setEvaluations(refreshed.evaluations);
+                      }
                     } catch {
                       setCoachMessage('Не удалось удалить аудио.');
                     } finally {

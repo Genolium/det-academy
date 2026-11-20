@@ -43,10 +43,11 @@ export async function saveAudioDraft(
   blob: Blob,
   metadata: { durationSec?: number; transcript?: string } = {}
 ): Promise<void> {
+  let db: IDBDatabase | null = null;
   try {
-    const db = await openDb();
+    db = await openDb();
     await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE, 'readwrite');
+      const tx = db!.transaction(STORE, 'readwrite');
       tx.objectStore(STORE).put({
         key: draftKey(sessionId, questionId),
         blob,
@@ -59,9 +60,10 @@ export async function saveAudioDraft(
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
-    db.close();
   } catch {
     // Storage may be unavailable (private mode/quota). Upload still works.
+  } finally {
+    db?.close();
   }
 }
 
@@ -69,15 +71,15 @@ export async function loadAudioDraftRecord(
   sessionId: string,
   questionId: string
 ): Promise<AudioDraft | null> {
+  let db: IDBDatabase | null = null;
   try {
-    const db = await openDb();
+    db = await openDb();
     const record = await new Promise<AudioDraftRecord | undefined>((resolve, reject) => {
-      const tx = db.transaction(STORE, 'readonly');
+      const tx = db!.transaction(STORE, 'readonly');
       const request = tx.objectStore(STORE).get(draftKey(sessionId, questionId));
       request.onsuccess = () => resolve(request.result as AudioDraftRecord | undefined);
       request.onerror = () => reject(request.error);
     });
-    db.close();
     if (!record || Date.now() - record.createdAt > 24 * 60 * 60 * 1000) {
       if (record) await deleteAudioDraft(sessionId, questionId);
       return null;
@@ -89,6 +91,8 @@ export async function loadAudioDraftRecord(
     };
   } catch {
     return null;
+  } finally {
+    db?.close();
   }
 }
 
@@ -100,16 +104,18 @@ export async function loadAudioDraft(
 }
 
 export async function deleteAudioDraft(sessionId: string, questionId: string): Promise<void> {
+  let db: IDBDatabase | null = null;
   try {
-    const db = await openDb();
+    db = await openDb();
     await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE, 'readwrite');
+      const tx = db!.transaction(STORE, 'readwrite');
       tx.objectStore(STORE).delete(draftKey(sessionId, questionId));
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
-    db.close();
   } catch {
     // Nothing to clean up.
+  } finally {
+    db?.close();
   }
 }

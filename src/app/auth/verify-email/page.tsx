@@ -1,6 +1,6 @@
 'use client';
 
-import React, { Suspense, useEffect, useState } from 'react';
+import React, { Suspense, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { api } from '@/lib/api';
@@ -14,24 +14,29 @@ function VerifyEmailContent() {
   const token = searchParams.get('token') || '';
   const [status, setStatus] = useState<'loading' | 'success' | 'error'>('loading');
   const [message, setMessage] = useState(t('Проверяем ссылку...', 'Verifying the link...'));
+  const submittedTokenRef = useRef<string | null>(null);
 
   useEffect(() => {
+    const loc = useSettingsStore.getState().locale;
+    const msg = (ruText: string, enText: string) => (loc === 'ru' ? ruText : enText);
     if (!token) {
       setStatus('error');
-      setMessage(t('В ссылке нет токена подтверждения.', 'The link does not contain a verification token.'));
+      setMessage(msg('В ссылке нет токена подтверждения.', 'The link does not contain a verification token.'));
       return;
     }
+    if (submittedTokenRef.current === token) return;
+    submittedTokenRef.current = token;
     api
       .verifyEmail(token)
       .then(() => {
         setStatus('success');
-        setMessage(t('Email подтверждён. Теперь прогресс и отчёты будут сохраняться.', 'Email verified. Your progress and reports will now be saved.'));
+        setMessage(msg('Email подтверждён. Теперь прогресс и отчёты будут сохраняться.', 'Email verified. Your progress and reports will now be saved.'));
       })
       .catch((error: unknown) => {
         setStatus('error');
-        setMessage(error instanceof Error ? error.message : t('Ссылка недействительна или истекла.', 'The link is invalid or has expired.'));
+        setMessage(error instanceof Error ? error.message : msg('Ссылка недействительна или истекла.', 'The link is invalid or has expired.'));
       });
-  }, [token, locale]);
+  }, [token]);
 
   return (
     <div className="min-h-[70vh] flex items-center justify-center px-4">

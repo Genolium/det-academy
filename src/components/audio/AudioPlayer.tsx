@@ -24,6 +24,9 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
 
   useEffect(() => {
     const audio = audioRef.current;
+    setIsPlaying(false);
+    setCurrentTime(0);
+    setDuration(0);
     if (!audio) return;
 
     const handleLoadedMetadata = () => {
@@ -50,6 +53,7 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
     }
 
     return () => {
+      audio.pause();
       audio.removeEventListener('loadedmetadata', handleLoadedMetadata);
       audio.removeEventListener('timeupdate', handleTimeUpdate);
       audio.removeEventListener('ended', handleEnded);

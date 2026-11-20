@@ -106,10 +106,33 @@ const getScopedKey = (key: string, userId?: string | null): string => {
   return `det_user_${userId}_${key}`;
 };
 
+const safeStorageGet = (key: string): string | null => {
+  try {
+    return typeof window !== 'undefined' ? localStorage.getItem(key) : null;
+  } catch {
+    return null;
+  }
+};
+
+const safeStorageSet = (key: string, value: string): void => {
+  try {
+    if (typeof window !== 'undefined') localStorage.setItem(key, value);
+  } catch {
+    // Ignore quota or private-mode restrictions.
+  }
+};
+
+const localDateString = (d: Date = new Date()): string => {
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
 const getDefaultTargetDate = () => {
   const d = new Date();
   d.setDate(d.getDate() + 30);
-  return d.toISOString().split('T')[0];
+  return localDateString(d);
 };
 
 const getInitialState = (userId?: string | null) => {
@@ -145,24 +168,24 @@ const getInitialState = (userId?: string | null) => {
 
   let completedLessons: string[] = [];
   try {
-    const raw = localStorage.getItem(lessonsKey);
+    const raw = safeStorageGet(lessonsKey);
     if (raw) completedLessons = normalizeTheoryCompletedLessons(JSON.parse(raw));
   } catch {}
 
   let testResults: TestResult[] = [];
   try {
-    const raw = localStorage.getItem(testsKey);
+    const raw = safeStorageGet(testsKey);
     if (raw) testResults = JSON.parse(raw);
   } catch {}
 
-  const bestTypingWpm = parseInt(localStorage.getItem(wpmKey) || '0', 10) || 0;
-  const candidateName = localStorage.getItem(nameKey) || '';
-  const targetScore = parseInt(localStorage.getItem(targetKey) || '125', 10) || 125;
-  const targetDate = localStorage.getItem(dateKey) || getDefaultTargetDate();
-  const dailyMinutes = parseInt(localStorage.getItem(minutesKey) || '45', 10) || 45;
-  const streakDays = parseInt(localStorage.getItem(streakKey) || '0', 10) || 0;
-  const lastActiveDate = localStorage.getItem(activeKey) || '';
-  const pvpElo = parseInt(localStorage.getItem(eloKey) || '1200', 10) || 1200;
+  const bestTypingWpm = parseInt(safeStorageGet(wpmKey) || '0', 10) || 0;
+  const candidateName = safeStorageGet(nameKey) || '';
+  const targetScore = parseInt(safeStorageGet(targetKey) || '125', 10) || 125;
+  const targetDate = safeStorageGet(dateKey) || getDefaultTargetDate();
+  const dailyMinutes = parseInt(safeStorageGet(minutesKey) || '45', 10) || 45;
+  const streakDays = parseInt(safeStorageGet(streakKey) || '0', 10) || 0;
+  const lastActiveDate = safeStorageGet(activeKey) || '';
+  const pvpElo = parseInt(safeStorageGet(eloKey) || '1200', 10) || 1200;
 
   return {
     completedLessons,
@@ -186,6 +209,9 @@ export const useProgressStore = create<ProgressState>((set, get) => ({
   ...getInitialState(),
 
   resetProgressState: () => {
+    lastSyncUser = null;
+    lastSyncAt = 0;
+    syncInFlight = null;
     set({
       completedLessons: [],
       bestTypingWpm: 0,
@@ -200,6 +226,7 @@ export const useProgressStore = create<ProgressState>((set, get) => ({
       lastActiveDate: '',
       pvpElo: 1200,
       userId: null,
+      progressStatus: 'cache',
     });
   },
 
@@ -346,32 +373,32 @@ export const useProgressStore = create<ProgressState>((set, get) => ({
         } catch {}
 
         const wpmKey = getScopedKey('best_wpm', activeUserId);
-        const storedWpm = localStorage.getItem(wpmKey);
+        const storedWpm = safeStorageGet(wpmKey);
         set({ bestTypingWpm: storedWpm ? parseInt(storedWpm, 10) || 0 : 0 });
 
         const targetKey = getScopedKey('target_score', activeUserId);
-        const storedTarget = localStorage.getItem(targetKey);
+        const storedTarget = safeStorageGet(targetKey);
         set({ targetScore: storedTarget ? parseInt(storedTarget, 10) || 125 : 125 });
 
         const dateKey = getScopedKey('target_date', activeUserId);
-        const storedDate = localStorage.getItem(dateKey);
+        const storedDate = safeStorageGet(dateKey);
         if (storedDate) set({ targetDate: storedDate });
 
         const minutesKey = getScopedKey('daily_minutes', activeUserId);
-        const storedMinutes = localStorage.getItem(minutesKey);
+        const storedMinutes = safeStorageGet(minutesKey);
         if (storedMinutes) set({ dailyMinutes: parseInt(storedMinutes, 10) || 45 });
 
         const streakKey = getScopedKey('streak_days', activeUserId);
         const activeKey = getScopedKey('last_active_date', activeUserId);
         const eloKey = getScopedKey('pvp_elo', activeUserId);
         set({
-          streakDays: parseInt(localStorage.getItem(streakKey) || '0', 10) || 0,
-          lastActiveDate: localStorage.getItem(activeKey) || '',
-          pvpElo: parseInt(localStorage.getItem(eloKey) || '1200', 10) || 1200,
+          streakDays: parseInt(safeStorageGet(streakKey) || '0', 10) || 0,
+          lastActiveDate: safeStorageGet(activeKey) || '',
+          pvpElo: parseInt(safeStorageGet(eloKey) || '1200', 10) || 1200,
         });
 
         const nameKey = getScopedKey('candidate_name', activeUserId);
-        const storedName = localStorage.getItem(nameKey);
+        const storedName = safeStorageGet(nameKey);
         if (storedName) {
           set({ candidateName: storedName });
         }
@@ -379,6 +406,7 @@ export const useProgressStore = create<ProgressState>((set, get) => ({
 
       // Anonymous visitors keep only the local cache; no server probe, no 401s.
       if (!hasAuthSession()) {
+        set({ progressStatus: 'cache' });
         return;
       }
 
@@ -558,11 +586,11 @@ export const useProgressStore = create<ProgressState>((set, get) => ({
       : [...state.completedLessons, slug];
 
     set({ completedLessons: newLessons });
-    if (typeof window !== 'undefined') {
-      localStorage.setItem(
-        getScopedKey('completed_lessons', uid),
-        JSON.stringify(newLessons)
-      );
+    safeStorageSet(getScopedKey('completed_lessons', uid), JSON.stringify(newLessons));
+
+    if (!hasAuthSession()) {
+      set({ progressStatus: 'cache' });
+      return;
     }
 
     set({ progressStatus: 'pending' });
@@ -583,12 +611,7 @@ export const useProgressStore = create<ProgressState>((set, get) => ({
     const state = get();
     const newBest = Math.max(state.bestTypingWpm, wpm);
     if (newBest === state.bestTypingWpm) return;
-    if (typeof window !== 'undefined') {
-      localStorage.setItem(
-        getScopedKey('best_wpm', state.userId),
-        newBest.toString()
-      );
-    }
+    safeStorageSet(getScopedKey('best_wpm', state.userId), newBest.toString());
     set({ bestTypingWpm: newBest });
     get().recordDailyActivity();
   },
@@ -597,12 +620,7 @@ export const useProgressStore = create<ProgressState>((set, get) => ({
     set((state) => {
       const existing = state.testResults.filter((item) => item.id !== result.id);
       const updated = [result, ...existing];
-      if (typeof window !== 'undefined') {
-        localStorage.setItem(
-          getScopedKey('test_results', state.userId),
-          JSON.stringify(updated)
-        );
-      }
+      safeStorageSet(getScopedKey('test_results', state.userId), JSON.stringify(updated));
       return { testResults: updated };
     });
     get().recordDailyActivity();
@@ -632,18 +650,17 @@ export const useProgressStore = create<ProgressState>((set, get) => ({
 
   recordDailyActivity: () => {
     const state = get();
-    const today = new Date().toISOString().split('T')[0];
+    const todayDate = new Date();
+    const today = localDateString(todayDate);
     if (state.lastActiveDate === today) return;
 
-    const yesterdayDate = new Date();
+    const yesterdayDate = new Date(todayDate);
     yesterdayDate.setDate(yesterdayDate.getDate() - 1);
-    const yesterday = yesterdayDate.toISOString().split('T')[0];
+    const yesterday = localDateString(yesterdayDate);
     const optimisticStreak = state.lastActiveDate === yesterday ? state.streakDays + 1 : 1;
 
-    if (typeof window !== 'undefined') {
-      localStorage.setItem(getScopedKey('streak_days', state.userId), optimisticStreak.toString());
-      localStorage.setItem(getScopedKey('last_active_date', state.userId), today);
-    }
+    safeStorageSet(getScopedKey('streak_days', state.userId), optimisticStreak.toString());
+    safeStorageSet(getScopedKey('last_active_date', state.userId), today);
     set({ streakDays: optimisticStreak, lastActiveDate: today });
 
     if (hasAuthSession()) {

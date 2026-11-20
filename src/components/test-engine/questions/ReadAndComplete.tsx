@@ -86,9 +86,12 @@ export const ReadAndComplete: React.FC<ReadAndCompleteProps> = ({ onComplete }) 
   }, [inputs]);
 
   useEffect(() => {
+    const empty = new Array(cTestItem?.tokens.length || 0).fill('');
+    setInputs(empty);
+    inputsRef.current = empty;
     setTimeLeft(cTestItem?.timeLimitSec || 180);
     startedAtRef.current = Date.now();
-  }, [cTestItem?.id, cTestItem?.timeLimitSec]);
+  }, [cTestItem?.id, cTestItem?.tokens.length, cTestItem?.timeLimitSec]);
 
   const handleSubmit = useCallback(() => {
     if (isSubmittedRef.current || !cTestItem) return;
@@ -107,6 +110,11 @@ export const ReadAndComplete: React.FC<ReadAndCompleteProps> = ({ onComplete }) 
     onComplete();
   }, [backendSessionId, cTestItem, onComplete, soundEnabled]);
 
+  const handleSubmitRef = useRef(handleSubmit);
+  useEffect(() => {
+    handleSubmitRef.current = handleSubmit;
+  }, [handleSubmit]);
+
   useEffect(() => {
     if (!cTestItem) return;
     isSubmittedRef.current = false;
@@ -116,12 +124,12 @@ export const ReadAndComplete: React.FC<ReadAndCompleteProps> = ({ onComplete }) 
       setTimeLeft(remaining);
       if (remaining <= 0) {
         clearInterval(timer);
-        handleSubmit();
+        handleSubmitRef.current();
       }
     }, 250);
 
     return () => clearInterval(timer);
-  }, [cTestItem, handleSubmit]);
+  }, [cTestItem?.id, cTestItem?.timeLimitSec]);
 
   if (!cTestItem) {
     return (
@@ -135,7 +143,7 @@ export const ReadAndComplete: React.FC<ReadAndCompleteProps> = ({ onComplete }) 
   }
 
   const handleInputChange = (idx: number, val: string) => {
-    const targetLength = cTestItem.tokens[idx].missingLength;
+    const targetLength = cTestItem.tokens[idx]?.missingLength ?? 0;
     const newInputs = [...inputs];
     newInputs[idx] = val;
     setInputs(newInputs);

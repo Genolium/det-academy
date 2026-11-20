@@ -172,11 +172,7 @@ export const TestController: React.FC = () => {
         if (resp.scores.overall > 0) {
           addTestResult({
             id: resp.session?.id || sessionId,
-            date: new Date(resp.session?.completedAt || Date.now()).toLocaleDateString('ru-RU', {
-              day: 'numeric',
-              month: 'long',
-              year: 'numeric',
-            }),
+            date: resp.session?.completedAt || new Date().toISOString(),
             overallScore: resp.scores.overall,
             reading: resp.scores.reading,
             listening: resp.scores.listening,
@@ -375,7 +371,12 @@ export const TestController: React.FC = () => {
         setIsFinalStageComplete(true);
         await finalizeAttempt(sessionId);
       } else {
-        setStage(STAGES_SEQUENCE[nextIndex]);
+        const nextStageFromServer = resp?.session?.stageName as (typeof STAGES_SEQUENCE)[number] | undefined;
+        if (nextStageFromServer && STAGES_SEQUENCE.includes(nextStageFromServer)) {
+          setStage(nextStageFromServer);
+        } else {
+          setStage(STAGES_SEQUENCE[nextIndex]);
+        }
       }
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
@@ -439,28 +440,39 @@ export const TestController: React.FC = () => {
     return () => clearInterval(timer);
   }, [deadlineAt]);
 
+  const handleStageAdvanceRef = useRef(handleStageAdvance);
+  useEffect(() => {
+    handleStageAdvanceRef.current = handleStageAdvance;
+  }, [handleStageAdvance]);
+
   const deadlineAdvanceRef = useRef(false);
   useEffect(() => {
     deadlineAdvanceRef.current = false;
-  }, [deadlineAt]);
+  }, [deadlineAt, currentStage]);
 
   useEffect(() => {
     if (secondsLeft === 0 && !deadlineAdvanceRef.current && attemptStatus === 'in_progress') {
-      // The server clock is authoritative; never leave the learner on an
-      // expired stage with a disabled or failed in-stage action.
+      // The server clock is authoritative; keep handler in a ref so state updates
+      // (like setDeadlineNotice) never cancel the scheduled advance while locking out retries.
       deadlineAdvanceRef.current = true;
+      let fired = false;
       const speakingStage = ['SPEAK_PHOTO', 'READ_THEN_SPEAK', 'INTERACTIVE_SPEAKING', 'SPEAKING_SAMPLE'].includes(
         currentStage
       );
       if (speakingStage) setDeadlineNotice(true);
-      const timer = setTimeout(
-        () => void handleStageAdvance(true),
-        speakingStage ? 20_000 : 0
-      );
-      return () => clearTimeout(timer);
+      const timer = setTimeout(() => {
+        fired = true;
+        void handleStageAdvanceRef.current(true);
+      }, speakingStage ? 20_000 : 0);
+      return () => {
+        clearTimeout(timer);
+        if (!fired) {
+          deadlineAdvanceRef.current = false;
+        }
+      };
     }
     return undefined;
-  }, [secondsLeft, attemptStatus, handleStageAdvance, currentStage]);
+  }, [secondsLeft, attemptStatus, currentStage]);
 
   useEffect(() => {
     setDeadlineNotice(false);

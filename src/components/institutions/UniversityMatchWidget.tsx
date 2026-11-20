@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, useRef } from 'react';
 import Link from 'next/link';
 import { useSettingsStore } from '@/store/useSettingsStore';
 import { localizeCountry } from '@/lib/countryNames';
@@ -72,6 +72,12 @@ export const UniversityMatchWidget: React.FC<UniversityMatchWidgetProps> = ({
   const { locale } = useSettingsStore();
   const t = (ruText: string, enText: string) => (locale === 'ru' ? ruText : enText);
   const [simulatedScore, setSimulatedScore] = useState<number>(currentPredictedScore > 0 ? currentPredictedScore : 95);
+  const userEditedScoreRef = useRef(false);
+  useEffect(() => {
+    if (!userEditedScoreRef.current && currentPredictedScore > 0) {
+      setSimulatedScore(currentPredictedScore);
+    }
+  }, [currentPredictedScore]);
   const [activeTier, setActiveTier] = useState<'ALL' | 'IVY' | 'TOP100'>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [catalog, setCatalog] = useState<RankedInstitution[]>([]);
@@ -155,8 +161,8 @@ export const UniversityMatchWidget: React.FC<UniversityMatchWidgetProps> = ({
     };
   };
 
-  const filteredUniversities = useMemo(() => {
-    const result = catalog.filter((uni) => {
+  const allFilteredUniversities = useMemo(() => {
+    return catalog.filter((uni) => {
       if (!matchesTier(uni, activeTier)) return false;
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
@@ -168,14 +174,15 @@ export const UniversityMatchWidget: React.FC<UniversityMatchWidgetProps> = ({
       }
       return true;
     });
-    // Keep the panel responsive: the catalogue has thousands of entries.
-    return result.slice(0, 60);
   }, [catalog, activeTier, searchQuery]);
 
-  // Overall match stats: only confirmed thresholds can be compared.
-  const comparable = filteredUniversities.filter((u) => u.minScore > 0);
+  // Keep the rendered panel responsive: show top 60 while stats reflect the entire match set.
+  const filteredUniversities = useMemo(() => allFilteredUniversities.slice(0, 60), [allFilteredUniversities]);
+
+  // Overall match stats across all matching institutions: only confirmed thresholds can be compared.
+  const comparable = allFilteredUniversities.filter((u) => u.minScore > 0);
   const eligibleCount = comparable.filter((u) => simulatedScore >= u.minScore).length;
-  const unknownCount = filteredUniversities.length - comparable.length;
+  const unknownCount = allFilteredUniversities.length - comparable.length;
 
   return (
     <div className={`bg-[#0E1012] border border-neutral-800 rounded-3xl p-6 sm:p-8 space-y-6 shadow-xl relative overflow-hidden ${className}`}>
@@ -239,7 +246,10 @@ export const UniversityMatchWidget: React.FC<UniversityMatchWidgetProps> = ({
             max={155}
             step={5}
             value={simulatedScore}
-            onChange={(e) => setSimulatedScore(Number(e.target.value))}
+            onChange={(e) => {
+              userEditedScoreRef.current = true;
+              setSimulatedScore(Number(e.target.value));
+            }}
             className="w-full accent-[#D2F544] cursor-pointer"
           />
           <span className="text-xs font-mono font-bold text-white shrink-0">
