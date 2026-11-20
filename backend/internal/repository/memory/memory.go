@@ -38,7 +38,11 @@ type MemoryStorage struct {
 	socialAccounts      map[string][]models.SocialAccount    // userID -> []SocialAccount
 	goals               map[string]*models.UserGoal          // userID -> *UserGoal
 	shortlist           map[string]map[string]models.ShortlistItem // userID -> institutionID -> item
-	emailPreferences    map[string]bool                      // userID -> digest enabled
+	emailPreferences    map[string]models.EmailPreferences       // userID -> preferences
+	cohorts             map[string]*models.Cohort                // cohortID -> cohort
+	cohortMembers       map[string]map[string]time.Time          // cohortID -> studentID -> joinedAt
+	cohortAssignments   map[string][]models.CohortAssignment     // cohortID -> assignments
+	teacherEvalNotes    map[string]map[string]models.TeacherEvaluationNote // evaluationID -> teacherID -> note
 	calibrationConsents map[string]models.CalibrationConsent // userID -> consent
 	calibrationReviews  map[string][]models.CalibrationReview // evaluationID -> reviews
 	adminAudit          []models.AdminAudit
@@ -81,7 +85,11 @@ func New() *MemoryStorage {
 		socialAccounts:      make(map[string][]models.SocialAccount),
 		goals:               make(map[string]*models.UserGoal),
 		shortlist:           make(map[string]map[string]models.ShortlistItem),
-		emailPreferences:    make(map[string]bool),
+		emailPreferences:    make(map[string]models.EmailPreferences),
+		cohorts:             make(map[string]*models.Cohort),
+		cohortMembers:       make(map[string]map[string]time.Time),
+		cohortAssignments:   make(map[string][]models.CohortAssignment),
+		teacherEvalNotes:    make(map[string]map[string]models.TeacherEvaluationNote),
 		calibrationConsents: make(map[string]models.CalibrationConsent),
 		calibrationReviews:  make(map[string][]models.CalibrationReview),
 		errors:              make(map[string]map[string]*models.UserErrorItem),
@@ -130,6 +138,7 @@ func (s *MemoryStorage) RefreshTokens() repository.RefreshTokenRepository {
 }
 func (s *MemoryStorage) Limits() repository.LimitRepository          { return &limitMemoryRepo{s: s} }
 func (s *MemoryStorage) Calibration() repository.CalibrationRepository { return &calibrationMemoryRepo{s: s} }
+func (s *MemoryStorage) Cohorts() repository.CohortRepository         { return &cohortMemoryRepo{s: s} }
 func (s *MemoryStorage) Ping(ctx context.Context) error     { return nil }
 func (s *MemoryStorage) Close() error                       { return nil }
 
@@ -3294,17 +3303,53 @@ func (r *limitMemoryRepo) PurgeDailyBefore(ctx context.Context, before time.Time
 func (r *userMemoryRepo) GetEmailDigestEnabled(_ context.Context, userID string) (bool, error) {
 	r.s.mu.RLock()
 	defer r.s.mu.RUnlock()
-	enabled, ok := r.s.emailPreferences[userID]
+	prefs, ok := r.s.emailPreferences[userID]
 	if !ok {
 		return true, nil
 	}
-	return enabled, nil
+	return prefs.DigestEnabled, nil
 }
 
 func (r *userMemoryRepo) SetEmailDigestEnabled(_ context.Context, userID string, enabled bool) error {
 	r.s.mu.Lock()
 	defer r.s.mu.Unlock()
-	r.s.emailPreferences[userID] = enabled
+	prefs, ok := r.s.emailPreferences[userID]
+	if !ok {
+		prefs = models.EmailPreferences{
+			DigestEnabled:      true,
+			ReminderEnabled:    true,
+			StreakAlertEnabled: true,
+			PreferredHour:      19,
+		}
+	}
+	prefs.DigestEnabled = enabled
+	r.s.emailPreferences[userID] = prefs
+	return nil
+}
+
+func (r *userMemoryRepo) GetEmailPreferences(_ context.Context, userID string) (*models.EmailPreferences, error) {
+	r.s.mu.RLock()
+	defer r.s.mu.RUnlock()
+	prefs, ok := r.s.emailPreferences[userID]
+	if !ok {
+		return &models.EmailPreferences{
+			DigestEnabled:      true,
+			ReminderEnabled:    true,
+			StreakAlertEnabled: true,
+			PreferredHour:      19,
+		}, nil
+	}
+	cp := prefs
+	return &cp, nil
+}
+
+func (r *userMemoryRepo) SaveEmailPreferences(_ context.Context, userID string, prefs *models.EmailPreferences) error {
+	if prefs == nil {
+		return nil
+	}
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	r.s.emailPreferences[userID] = *prefs
 	return nil
 }
 

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	"det-academy-backend/internal/models"
 	"det-academy-backend/internal/repository"
 )
 
@@ -90,6 +91,26 @@ func SetEmailDigestEnabled(ctx context.Context, users repository.UserRepository,
 		return errors.New("user repository is required")
 	}
 	return users.SetEmailDigestEnabled(ctx, userID, enabled)
+}
+
+func GetEmailPreferences(ctx context.Context, users repository.UserRepository, userID string) (*models.EmailPreferences, error) {
+	if users == nil || userID == "" {
+		return nil, errors.New("user repository is required")
+	}
+	return users.GetEmailPreferences(ctx, userID)
+}
+
+func SaveEmailPreferences(ctx context.Context, users repository.UserRepository, userID string, prefs *models.EmailPreferences) error {
+	if users == nil || userID == "" {
+		return errors.New("user repository is required")
+	}
+	if prefs == nil {
+		return errors.New("preferences are required")
+	}
+	if prefs.PreferredHour < 0 || prefs.PreferredHour > 23 {
+		prefs.PreferredHour = 19
+	}
+	return users.SaveEmailPreferences(ctx, userID, prefs)
 }
 
 // UnsubscribeEmailDigest verifies the token and disables the weekly digest.

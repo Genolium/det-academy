@@ -59,6 +59,9 @@ function ProfileContent() {
   const [newName, setNewName] = useState('');
   const [isSavingName, setIsSavingName] = useState(false);
   const [digestEnabled, setDigestEnabled] = useState(true);
+  const [reminderEnabled, setReminderEnabled] = useState(true);
+  const [streakAlertEnabled, setStreakAlertEnabled] = useState(true);
+  const [preferredHour, setPreferredHour] = useState(19);
   const [isSavingDigest, setIsSavingDigest] = useState(false);
   const [researchConsent, setResearchConsent] = useState(false);
   const [researchConsentVersion, setResearchConsentVersion] = useState('');
@@ -89,7 +92,12 @@ function ProfileContent() {
     if (!isAuthenticated) return;
     api
       .getEmailPreferences()
-      .then((preferences) => setDigestEnabled(preferences.digestEnabled))
+      .then((preferences) => {
+        setDigestEnabled(Boolean(preferences.digestEnabled));
+        setReminderEnabled(preferences.reminderEnabled ?? true);
+        setStreakAlertEnabled(preferences.streakAlertEnabled ?? true);
+        setPreferredHour(typeof preferences.preferredHour === 'number' ? preferences.preferredHour : 19);
+      })
       .catch(() => {});
   }, [isAuthenticated]);
 
@@ -138,29 +146,30 @@ function ProfileContent() {
     }
   };
 
-  const toggleDigest = async () => {
+  const saveNotificationPref = async (patch: {
+    digestEnabled?: boolean;
+    reminderEnabled?: boolean;
+    streakAlertEnabled?: boolean;
+    preferredHour?: number;
+  }) => {
     if (isSavingDigest) return;
     setIsSavingDigest(true);
     setErrorMsg(null);
     try {
-      const next = !digestEnabled;
-      const saved = await api.updateEmailPreferences(next);
-      setDigestEnabled(saved.digestEnabled);
-      setSuccessMsg(
-        saved.digestEnabled
-          ? ru
-            ? 'Недельный дайджест включён.'
-            : 'Weekly digest enabled.'
-          : ru
-            ? 'Недельный дайджест отключён.'
-            : 'Weekly digest disabled.'
-      );
+      const saved = await api.updateEmailPreferences(patch);
+      setDigestEnabled(Boolean(saved.digestEnabled));
+      setReminderEnabled(saved.reminderEnabled ?? true);
+      setStreakAlertEnabled(saved.streakAlertEnabled ?? true);
+      setPreferredHour(typeof saved.preferredHour === 'number' ? saved.preferredHour : 19);
+      setSuccessMsg(ru ? 'Настройки уведомлений сохранены.' : 'Notification preferences saved.');
     } catch {
-      setErrorMsg(ru ? 'Не удалось сохранить настройку дайджеста.' : 'Could not save the digest preference.');
+      setErrorMsg(ru ? 'Не удалось сохранить настройки уведомлений.' : 'Could not save notification preferences.');
     } finally {
       setIsSavingDigest(false);
     }
   };
+
+  const toggleDigest = () => saveNotificationPref({ digestEnabled: !digestEnabled });
 
   const [isRenameModalOpen, setIsRenameModalOpen] = useState(false);
 
@@ -503,19 +512,21 @@ function ProfileContent() {
         </div>
       </div>
 
-      {/* 2.1 Weekly digest preference */}
-      <div className="bg-[#0E1012] border border-neutral-800 rounded-3xl p-6 text-white">
+      {/* 2.1 Weekly digest & study reminder preferences */}
+      <div className="bg-[#0E1012] border border-neutral-800 rounded-3xl p-6 text-white space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-center gap-3.5">
             <div className="w-10 h-10 rounded-2xl bg-[#D2F544]/15 border border-[#D2F544]/30 flex items-center justify-center text-[#D2F544] shrink-0">
               <Mail className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-sm font-bold text-white">{ru ? 'Недельный дайджест' : 'Weekly digest'}</h2>
+              <h2 className="text-sm font-bold text-white">
+                {ru ? 'Недельный дайджест и напоминания' : 'Weekly digest & study reminders'}
+              </h2>
               <p className="text-xs text-neutral-400 mt-0.5">
                 {ru
-                  ? 'Прогресс, слабый сабскор и следующий шаг раз в неделю.'
-                  : 'Progress, weakest subscore and next step once a week.'}
+                  ? 'Прогресс, слабый сабскор и напоминания по вашему расписанию.'
+                  : 'Progress, weakest subscore, and schedule reminders.'}
               </p>
               <p className="text-[11px] text-neutral-500 mt-1" data-testid="digest-status">
                 {digestEnabled ? (ru ? 'Включён' : 'On') : ru ? 'Отключён' : 'Off'}
@@ -545,6 +556,56 @@ function ProfileContent() {
                   ? 'Включить'
                   : 'Turn on'}
           </button>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-4 border-t border-neutral-800/80">
+          <button
+            type="button"
+            onClick={() => void saveNotificationPref({ reminderEnabled: !reminderEnabled })}
+            disabled={isSavingDigest}
+            aria-pressed={reminderEnabled}
+            className="text-left rounded-2xl border border-neutral-800 bg-neutral-950/70 px-3.5 py-3 hover:border-neutral-600 transition-colors cursor-pointer"
+          >
+            <p className="text-xs font-bold text-white">
+              {ru ? 'Напоминания о занятиях' : 'Study reminders'}
+            </p>
+            <p className="text-[11px] text-neutral-400 mt-0.5">
+              {reminderEnabled ? (ru ? 'Включены' : 'Enabled') : ru ? 'Отключены' : 'Off'}
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void saveNotificationPref({ streakAlertEnabled: !streakAlertEnabled })}
+            disabled={isSavingDigest}
+            aria-pressed={streakAlertEnabled}
+            className="text-left rounded-2xl border border-neutral-800 bg-neutral-950/70 px-3.5 py-3 hover:border-neutral-600 transition-colors cursor-pointer"
+          >
+            <p className="text-xs font-bold text-white">
+              {ru ? 'Защита серии (streak)' : 'Streak alerts'}
+            </p>
+            <p className="text-[11px] text-neutral-400 mt-0.5">
+              {streakAlertEnabled ? (ru ? 'Включена' : 'Enabled') : ru ? 'Отключена' : 'Off'}
+            </p>
+          </button>
+
+          <label className="rounded-2xl border border-neutral-800 bg-neutral-950/70 px-3.5 py-3 flex flex-col justify-between gap-1.5">
+            <span className="text-xs font-bold text-white">
+              {ru ? 'Час напоминания (UTC)' : 'Preferred hour (UTC)'}
+            </span>
+            <select
+              value={preferredHour}
+              disabled={isSavingDigest}
+              onChange={(e) => void saveNotificationPref({ preferredHour: Number(e.target.value) })}
+              className="bg-neutral-900 border border-neutral-700 rounded-xl px-2.5 py-1 text-xs text-white focus:outline-none focus:border-[#D2F544]"
+            >
+              {[7, 9, 12, 15, 17, 19, 21].map((h) => (
+                <option key={h} value={h}>
+                  {String(h).padStart(2, '0')}:00 UTC
+                </option>
+              ))}
+            </select>
+          </label>
         </div>
       </div>
 

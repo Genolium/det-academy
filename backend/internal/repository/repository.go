@@ -28,6 +28,8 @@ type UserRepository interface {
 	WithUserLock(ctx context.Context, userID string, fn func(ctx context.Context) error) error
 	GetEmailDigestEnabled(ctx context.Context, userID string) (bool, error)
 	SetEmailDigestEnabled(ctx context.Context, userID string, enabled bool) error
+	GetEmailPreferences(ctx context.Context, userID string) (*models.EmailPreferences, error)
+	SaveEmailPreferences(ctx context.Context, userID string, prefs *models.EmailPreferences) error
 	GetCalibrationConsent(ctx context.Context, userID string) (*models.CalibrationConsent, error)
 	SetCalibrationConsent(ctx context.Context, userID string, enabled bool, version string) error
 	RecordAdminAudit(ctx context.Context, actorID, action, targetID, ip string) error
@@ -267,6 +269,22 @@ type CalibrationRepository interface {
 	GetConsentedMediaAsset(ctx context.Context, assetID string) (*models.MediaAsset, error)
 }
 
+type CohortRepository interface {
+	CreateCohort(ctx context.Context, cohort *models.Cohort) error
+	ListCohortsByTeacher(ctx context.Context, teacherID string) ([]models.CohortSummary, error)
+	GetCohortByID(ctx context.Context, id string) (*models.Cohort, error)
+	GetCohortByJoinCode(ctx context.Context, joinCode string) (*models.Cohort, error)
+	AddCohortMember(ctx context.Context, cohortID, studentID string) error
+	IsStudentInTeacherCohort(ctx context.Context, teacherID, studentID string) (bool, error)
+	ListCohortStudents(ctx context.Context, cohortID string) ([]models.CohortStudentProgress, error)
+	CreateCohortAssignment(ctx context.Context, assignment *models.CohortAssignment) error
+	ListCohortAssignments(ctx context.Context, cohortID string) ([]models.CohortAssignment, error)
+	ListCohortEvaluationsForReview(ctx context.Context, cohortID string, limit int) ([]models.TeacherReviewItem, error)
+	GetEvaluationOwner(ctx context.Context, evaluationID string) (string, error)
+	UpsertTeacherEvaluationNote(ctx context.Context, note *models.TeacherEvaluationNote) error
+	ListStudentCohorts(ctx context.Context, studentID string) ([]models.StudentCohortView, error)
+}
+
 type Storage interface {
 	Users() UserRepository
 	Theory() TheoryRepository
@@ -282,6 +300,7 @@ type Storage interface {
 	Limits() LimitRepository
 	Analytics() AnalyticsRepository
 	Calibration() CalibrationRepository
+	Cohorts() CohortRepository
 	Ping(ctx context.Context) error
 	Close() error
 }

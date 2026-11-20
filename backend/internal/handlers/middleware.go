@@ -134,3 +134,10 @@ func GetUserClaimsFromContext(ctx context.Context) *service.JWTClaims {
 	}
 	return nil
 }
+
+func GetRoleFromContext(ctx context.Context) string {
+	if claims := GetUserClaimsFromContext(ctx); claims != nil {
+		return claims.Role
+	}
+	return ""
+}

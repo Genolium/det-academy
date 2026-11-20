@@ -34,6 +34,7 @@ type PostgresStorage struct {
 	limits            *LimitRepo
 	analytics         *AnalyticsRepo
 	calibration       *CalibrationRepo
+	cohorts           *CohortRepo
 }
 
 func New(dbURL string) (*PostgresStorage, error) {
@@ -67,6 +68,7 @@ func New(dbURL string) (*PostgresStorage, error) {
 		limits:            &LimitRepo{db: db},
 		analytics:         &AnalyticsRepo{db: db},
 		calibration:       &CalibrationRepo{db: db},
+		cohorts:           &CohortRepo{db: db},
 	}
 
 	return s, nil
@@ -119,6 +121,7 @@ func (s *PostgresStorage) RefreshTokens() repository.RefreshTokenRepository {
 }
 func (s *PostgresStorage) Limits() repository.LimitRepository          { return s.limits }
 func (s *PostgresStorage) Calibration() repository.CalibrationRepository { return s.calibration }
+func (s *PostgresStorage) Cohorts() repository.CohortRepository         { return s.cohorts }
 func (s *PostgresStorage) Ping(ctx context.Context) error     { return s.db.PingContext(ctx) }
 func (s *PostgresStorage) Close() error                       { return s.db.Close() }
 
@@ -2844,6 +2847,44 @@ func (r *UserRepo) SetEmailDigestEnabled(ctx context.Context, userID string, ena
 		VALUES ($1, $2, NOW())
 		ON CONFLICT (user_id) DO UPDATE SET digest_enabled = EXCLUDED.digest_enabled, updated_at = NOW()
 	`, userID, enabled)
+	return err
+}
+
+func (r *UserRepo) GetEmailPreferences(ctx context.Context, userID string) (*models.EmailPreferences, error) {
+	prefs := &models.EmailPreferences{
+		DigestEnabled:      true,
+		ReminderEnabled:    true,
+		StreakAlertEnabled: true,
+		PreferredHour:      19,
+	}
+	err := execer(ctx, r.db).QueryRowContext(ctx, `
+		SELECT digest_enabled, reminder_enabled, streak_alert_enabled, preferred_hour
+		FROM email_preferences
+		WHERE user_id = $1
+	`, userID).Scan(&prefs.DigestEnabled, &prefs.ReminderEnabled, &prefs.StreakAlertEnabled, &prefs.PreferredHour)
+	if errors.Is(err, sql.ErrNoRows) {
+		return prefs, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return prefs, nil
+}
+
+func (r *UserRepo) SaveEmailPreferences(ctx context.Context, userID string, prefs *models.EmailPreferences) error {
+	if prefs == nil {
+		return nil
+	}
+	_, err := execer(ctx, r.db).ExecContext(ctx, `
+		INSERT INTO email_preferences (user_id, digest_enabled, reminder_enabled, streak_alert_enabled, preferred_hour, updated_at)
+		VALUES ($1, $2, $3, $4, $5, NOW())
+		ON CONFLICT (user_id) DO UPDATE SET
+			digest_enabled = EXCLUDED.digest_enabled,
+			reminder_enabled = EXCLUDED.reminder_enabled,
+			streak_alert_enabled = EXCLUDED.streak_alert_enabled,
+			preferred_hour = EXCLUDED.preferred_hour,
+			updated_at = NOW()
+	`, userID, prefs.DigestEnabled, prefs.ReminderEnabled, prefs.StreakAlertEnabled, prefs.PreferredHour)
 	return err
 }
 

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 
-const APP_CSP_PREFIXES = ['/dashboard', '/test', '/profile', '/admin'];
+const APP_CSP_PREFIXES = ['/dashboard', '/test', '/profile', '/admin', '/teacher'];
 
 function isAppRoute(pathname: string): boolean {
   const path = pathname === '/en' ? '/' : pathname.startsWith('/en/') ? pathname.slice(3) : pathname;
@@ -31,6 +31,7 @@ export function proxy(request: NextRequest) {
   const isEnglish = pathname === '/en' || pathname.startsWith('/en/');
   const appRoute = isAppRoute(pathname);
   const requestHeaders = new Headers(request.headers);
+  requestHeaders.set('x-det-locale', isEnglish ? 'en' : 'ru');
   let nonce = '';
   if (appRoute) {
     nonce = crypto.randomUUID().replace(/-/g, '');
@@ -59,5 +60,13 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ['/en', '/en/:path*', '/dashboard/:path*', '/test/:path*', '/profile/:path*', '/admin/:path*'],
+  matcher: [
+    '/en',
+    '/en/:path*',
+    '/dashboard/:path*',
+    '/test/:path*',
+    '/profile/:path*',
+    '/admin/:path*',
+    '/teacher/:path*',
+  ],
 };

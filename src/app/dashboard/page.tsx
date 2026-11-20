@@ -17,6 +17,7 @@ import { XpLeagueCard } from '@/components/dashboard/XpLeagueCard';
 import { DailyLimitsCard } from '@/components/dashboard/DailyLimitsCard';
 import { PlacementCard } from '@/components/dashboard/PlacementCard';
 import { OnboardingPrompt } from '@/components/dashboard/OnboardingPrompt';
+import { StudentCohortsWidget } from '@/components/dashboard/StudentCohortsWidget';
 import {
   GraduationCap,
   Sparkles,
@@ -689,6 +690,9 @@ function DashboardContent() {
 
         {/* Weak Spots & Error Notebook */}
         <ErrorNotebookWidget />
+
+        {/* Study cohorts & teacher feedback */}
+        <StudentCohortsWidget />
 
         {/* 3. Subscores Diagnostics (DET 4 Pillars + 4 Modalities) */}
         <div className="space-y-4">

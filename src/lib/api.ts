@@ -1719,18 +1719,90 @@ class ApiClient {
     }
   }
 
-  async getEmailPreferences(): Promise<{ digestEnabled: boolean }> {
+  async getEmailPreferences(): Promise<EmailPreferences> {
     const res = await this.authFetch(`${API_BASE_URL}/api/v1/user/email-preferences`);
     if (!res.ok) throw new ApiError('Failed to load email preferences', res.status);
     return res.json();
   }
 
-  async updateEmailPreferences(digestEnabled: boolean): Promise<{ digestEnabled: boolean }> {
+  async updateEmailPreferences(
+    input: boolean | Partial<EmailPreferences>
+  ): Promise<EmailPreferences> {
+    const payload: Partial<EmailPreferences> =
+      typeof input === 'boolean' ? { digestEnabled: input } : input;
     const res = await this.authFetch(`${API_BASE_URL}/api/v1/user/email-preferences`, {
       method: 'PATCH',
-      body: JSON.stringify({ digestEnabled }),
-      });
+      body: JSON.stringify(payload),
+    });
     if (!res.ok) throw new ApiError('Failed to save email preferences', res.status);
+    return res.json();
+  }
+
+  async listTeacherCohorts(): Promise<CohortSummary[]> {
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/teacher/cohorts`);
+    if (!res.ok) throw new ApiError('Failed to load teacher cohorts', res.status);
+    const data = await res.json();
+    return data.cohorts ?? [];
+  }
+
+  async createCohort(payload: { name: string; description?: string }): Promise<Cohort> {
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/teacher/cohorts`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw new ApiError('Failed to create cohort', res.status);
+    return res.json();
+  }
+
+  async getCohortWorkspace(cohortId: string): Promise<CohortWorkspace> {
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/teacher/cohorts/${encodeURIComponent(cohortId)}`);
+    if (!res.ok) throw new ApiError('Failed to load cohort workspace', res.status);
+    return res.json();
+  }
+
+  async createCohortAssignment(
+    cohortId: string,
+    payload: { title: string; taskType?: string; dueDate?: string; instructions?: string }
+  ): Promise<CohortAssignment> {
+    const res = await this.authFetch(
+      `${API_BASE_URL}/api/v1/teacher/cohorts/${encodeURIComponent(cohortId)}/assignments`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    );
+    if (!res.ok) throw new ApiError('Failed to create assignment', res.status);
+    return res.json();
+  }
+
+  async reviewCohortEvaluation(
+    evaluationId: string,
+    payload: { overrideScore?: number | null; comment: string }
+  ): Promise<TeacherEvaluationNote> {
+    const res = await this.authFetch(
+      `${API_BASE_URL}/api/v1/teacher/evaluations/${encodeURIComponent(evaluationId)}/review`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    );
+    if (!res.ok) throw new ApiError('Failed to save review', res.status);
+    return res.json();
+  }
+
+  async listStudentCohorts(): Promise<StudentCohortView[]> {
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/user/cohorts`);
+    if (!res.ok) throw new ApiError('Failed to load cohorts', res.status);
+    const data = await res.json();
+    return data.cohorts ?? [];
+  }
+
+  async joinCohort(joinCode: string): Promise<Cohort> {
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/user/cohorts/join`, {
+      method: 'POST',
+      body: JSON.stringify({ joinCode }),
+    });
+    if (!res.ok) throw new ApiError('Failed to join cohort', res.status);
     return res.json();
   }
 
@@ -2158,6 +2230,91 @@ export interface ShortlistResponse {
     confidence: 'low' | 'medium' | 'high';
     basis: string;
   };
+}
+
+export interface EmailPreferences {
+  digestEnabled: boolean;
+  reminderEnabled: boolean;
+  streakAlertEnabled: boolean;
+  preferredHour: number;
+}
+
+export interface Cohort {
+  id: string;
+  teacherId: string;
+  name: string;
+  joinCode: string;
+  description: string;
+  createdAt: string;
+}
+
+export interface CohortSummary extends Cohort {
+  studentCount: number;
+  activeWeekCount: number;
+  assignmentCount: number;
+  averageScore?: number;
+}
+
+export interface CohortStudentProgress {
+  studentId: string;
+  name: string;
+  email: string;
+  joinedAt: string;
+  latestScore?: number;
+  completedTests: number;
+  currentStreak: number;
+  daysSinceActive: number;
+  atRisk: boolean;
+}
+
+export interface CohortAssignment {
+  id: string;
+  cohortId: string;
+  title: string;
+  taskType: string;
+  dueDate: string;
+  instructions: string;
+  createdAt: string;
+}
+
+export interface TeacherEvaluationNote {
+  id: string;
+  evaluationId: string;
+  teacherId: string;
+  overrideScore?: number;
+  comment: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TeacherReviewItem {
+  evaluationId: string;
+  sessionId: string;
+  studentId: string;
+  studentName: string;
+  questionId: string;
+  questionType: string;
+  prompt: string;
+  answerText: string;
+  aiScore: number;
+  feedback: string;
+  overrideScore?: number;
+  comment: string;
+  createdAt: string;
+}
+
+export interface CohortWorkspace {
+  cohort: CohortSummary;
+  students: CohortStudentProgress[];
+  assignments: CohortAssignment[];
+  reviews: TeacherReviewItem[];
+}
+
+export interface StudentCohortView {
+  cohort: Cohort;
+  teacherName: string;
+  assignments: CohortAssignment[];
+  feedback: TeacherReviewItem[];
 }
 
 export const api = new ApiClient();

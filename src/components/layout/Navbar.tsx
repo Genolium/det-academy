@@ -239,6 +239,15 @@ export const Navbar: React.FC = () => {
                       <span>{locale === 'ru' ? 'Настройки профиля' : 'Account Settings'}</span>
                     </Link>
 
+                    <Link
+                      href="/teacher"
+                      onClick={() => setUserDropdownOpen(false)}
+                      className="flex items-center gap-2.5 px-3 py-2 text-xs font-semibold text-neutral-700 hover:bg-neutral-50 hover:text-black"
+                    >
+                      <GraduationCap className="w-3.5 h-3.5 text-neutral-500" />
+                      <span>{locale === 'ru' ? 'Кабинет преподавателя' : 'Teacher Portal'}</span>
+                    </Link>
+
                     {isAdmin && (
                       <Link
                         href="/admin"

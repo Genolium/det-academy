@@ -216,6 +216,8 @@ func main() {
 	emailHandler := handlers.NewEmailHandler(store.Users())
 	consentHandler := handlers.NewConsentHandler(store.Users())
 	vocabularyHandler := handlers.NewVocabularyHandler(vocabularyService)
+	cohortService := service.NewCohortService(store)
+	cohortHandler := handlers.NewCohortHandler(cohortService)
 
 	mediaUploadDir := os.Getenv("MEDIA_UPLOAD_DIR")
 	if mediaUploadDir == "" {
@@ -380,6 +382,18 @@ func main() {
 			r.Get("/shortlist", studyHandler.GetShortlist)
 			r.Put("/shortlist", studyHandler.SaveShortlistItem)
 			r.Delete("/shortlist/{id}", studyHandler.DeleteShortlistItem)
+			r.Get("/cohorts", cohortHandler.ListMyStudentCohorts)
+			r.Post("/cohorts/join", cohortHandler.JoinCohort)
+		})
+
+		// Teacher & School Cohort Portal (Free & open for all educators)
+		r.Route("/teacher", func(r chi.Router) {
+			r.Use(handlers.AuthMiddleware(authService))
+			r.Get("/cohorts", cohortHandler.ListTeacherCohorts)
+			r.Post("/cohorts", cohortHandler.CreateCohort)
+			r.Get("/cohorts/{id}", cohortHandler.GetCohortWorkspace)
+			r.Post("/cohorts/{id}/assignments", cohortHandler.CreateAssignment)
+			r.Post("/evaluations/{evaluationId}/review", cohortHandler.ReviewEvaluation)
 		})
 
 		// Theory routes (Strictly authenticated progress)

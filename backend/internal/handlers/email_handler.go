@@ -26,12 +26,12 @@ func (h *EmailHandler) GetPreferences(w http.ResponseWriter, r *http.Request) {
 		RespondError(w, http.StatusUnauthorized, "authorization required")
 		return
 	}
-	enabled, err := service.EmailDigestEnabled(r.Context(), h.users, userID)
+	prefs, err := service.GetEmailPreferences(r.Context(), h.users, userID)
 	if err != nil {
 		RespondError(w, http.StatusInternalServerError, "failed to load email preferences")
 		return
 	}
-	RespondJSON(w, http.StatusOK, map[string]bool{"digestEnabled": enabled})
+	RespondJSON(w, http.StatusOK, prefs)
 }
 
 func (h *EmailHandler) UpdatePreferences(w http.ResponseWriter, r *http.Request) {
@@ -41,17 +41,45 @@ func (h *EmailHandler) UpdatePreferences(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	var payload struct {
-		DigestEnabled *bool `json:"digestEnabled"`
+		DigestEnabled      *bool `json:"digestEnabled"`
+		ReminderEnabled    *bool `json:"reminderEnabled"`
+		StreakAlertEnabled *bool `json:"streakAlertEnabled"`
+		PreferredHour      *int  `json:"preferredHour"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload.DigestEnabled == nil {
-		RespondError(w, http.StatusBadRequest, "digestEnabled is required")
+	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+		RespondError(w, http.StatusBadRequest, "invalid JSON payload")
 		return
 	}
-	if err := service.SetEmailDigestEnabled(r.Context(), h.users, userID, *payload.DigestEnabled); err != nil {
+	if payload.DigestEnabled == nil && payload.ReminderEnabled == nil && payload.StreakAlertEnabled == nil && payload.PreferredHour == nil {
+		RespondError(w, http.StatusBadRequest, "at least one preference field is required")
+		return
+	}
+	current, err := service.GetEmailPreferences(r.Context(), h.users, userID)
+	if err != nil {
+		RespondError(w, http.StatusInternalServerError, "failed to load email preferences")
+		return
+	}
+	if payload.DigestEnabled != nil {
+		current.DigestEnabled = *payload.DigestEnabled
+	}
+	if payload.ReminderEnabled != nil {
+		current.ReminderEnabled = *payload.ReminderEnabled
+	}
+	if payload.StreakAlertEnabled != nil {
+		current.StreakAlertEnabled = *payload.StreakAlertEnabled
+	}
+	if payload.PreferredHour != nil {
+		if *payload.PreferredHour < 0 || *payload.PreferredHour > 23 {
+			RespondError(w, http.StatusBadRequest, "preferredHour must be between 0 and 23")
+			return
+		}
+		current.PreferredHour = *payload.PreferredHour
+	}
+	if err := service.SaveEmailPreferences(r.Context(), h.users, userID, current); err != nil {
 		RespondError(w, http.StatusInternalServerError, "failed to save email preferences")
 		return
 	}
-	RespondJSON(w, http.StatusOK, map[string]bool{"digestEnabled": *payload.DigestEnabled})
+	RespondJSON(w, http.StatusOK, current)
 }
 
 func (h *EmailHandler) Unsubscribe(w http.ResponseWriter, r *http.Request) {
