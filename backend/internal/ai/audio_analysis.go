@@ -33,6 +33,7 @@ var (
 	silenceStartRe = regexp.MustCompile(`silence_start: (-?\d+(?:\.\d+)?)`)
 	silenceEndRe   = regexp.MustCompile(`silence_end: (\d+(?:\.\d+)?)`)
 	rmsRe          = regexp.MustCompile(`RMS_level=(-?\d+(?:\.\d+)?)`)
+	ptsTimeRe      = regexp.MustCompile(`pts_time:(\d+(?:\.\d+)?)`)
 	fillerRe       = regexp.MustCompile(`\b(um|uh|erm|er|hmm|you know|i mean)\b`)
 )
 
@@ -41,9 +42,9 @@ const (
 	silenceMinDuration = 0.30
 )
 
-// AnalyzeSpeech measures pacing, pauses and delivery stability with ffmpeg.
-// A missing ffmpeg or an unreadable file is an error; the caller keeps the rest
-// of the evaluation and simply omits the metrics.
+// AnalyzeSpeech measures pacing, pauses and delivery stability in a single
+// ffmpeg pass. When ffprobe returns N/A on streaming WebM files, duration falls
+// back to the decoded pts_time stream metadata from ffmpeg.
 func AnalyzeSpeech(ctx context.Context, audioPath, transcript string) (*SpeechMetrics, error) {
 	if strings.TrimSpace(audioPath) == "" {
 		return nil, errors.New("audio analysis: empty path")
@@ -52,24 +53,28 @@ func AnalyzeSpeech(ctx context.Context, audioPath, transcript string) (*SpeechMe
 	if err != nil {
 		return nil, errors.New("audio analysis: ffmpeg is not installed")
 	}
-	ffprobe, err := exec.LookPath("ffprobe")
-	if err != nil {
-		return nil, errors.New("audio analysis: ffprobe is not installed")
+
+	var duration float64
+	var probeErr error
+	if ffprobe, err := exec.LookPath("ffprobe"); err == nil {
+		duration, probeErr = probeDuration(ctx, ffprobe, audioPath)
 	}
 
-	duration, err := probeDuration(ctx, ffprobe, audioPath)
-	if err != nil {
-		return nil, err
+	output, ffErr := runSpeechFilterPass(ctx, ffmpeg, audioPath)
+	if duration <= 0 {
+		duration = parseDurationFromFilterOutput(output)
 	}
 	if duration <= 0 {
+		if probeErr != nil {
+			return nil, probeErr
+		}
+		if ffErr != nil {
+			return nil, fmt.Errorf("audio analysis: ffmpeg failed: %w", ffErr)
+		}
 		return nil, errors.New("audio analysis: empty recording")
 	}
 
-	pauses, err := detectPauses(ctx, ffmpeg, audioPath, duration)
-	if err != nil {
-		return nil, err
-	}
-
+	pauses := parsePauses(output, duration)
 	pauseSeconds := 0.0
 	for _, pause := range pauses {
 		pauseSeconds += pause.End - pause.Start
@@ -77,19 +82,14 @@ func AnalyzeSpeech(ctx context.Context, audioPath, transcript string) (*SpeechMe
 
 	words := len(strings.Fields(strings.TrimSpace(transcript)))
 	metrics := &SpeechMetrics{
-		DurationSec: round2(duration),
-		SpeechRate:  round1(float64(words) / duration * 60),
-		PauseRatio:  round2(math.Min(1, pauseSeconds/duration)),
-		PauseCount:  len(pauses),
-		FillerCount: len(fillerRe.FindAllStringIndex(strings.ToLower(transcript), -1)),
-		Pauses:      pauses,
+		DurationSec:            round2(duration),
+		SpeechRate:             round1(float64(words) / duration * 60),
+		PauseRatio:             round2(math.Min(1, pauseSeconds/duration)),
+		PauseCount:             len(pauses),
+		FillerCount:            len(fillerRe.FindAllStringIndex(strings.ToLower(transcript), -1)),
+		PronunciationStability: round2(parseStability(output)),
+		Pauses:                 pauses,
 	}
-
-	stability, err := deliveryStability(ctx, ffmpeg, audioPath)
-	if err != nil {
-		return nil, err
-	}
-	metrics.PronunciationStability = round2(stability)
 	return metrics, nil
 }
 
@@ -100,20 +100,44 @@ func probeDuration(ctx context.Context, ffprobe, audioPath string) (float64, err
 	if err != nil {
 		return 0, fmt.Errorf("audio analysis: probe failed: %w", err)
 	}
-	value, err := strconv.ParseFloat(strings.TrimSpace(string(output)), 64)
+	raw := strings.TrimSpace(string(output))
+	if raw == "" || strings.EqualFold(raw, "N/A") {
+		return 0, errors.New("audio analysis: duration unavailable from ffprobe")
+	}
+	value, err := strconv.ParseFloat(raw, 64)
 	if err != nil {
 		return 0, fmt.Errorf("audio analysis: invalid duration: %w", err)
 	}
 	return value, nil
 }
 
-func detectPauses(ctx context.Context, ffmpeg, audioPath string, duration float64) ([]SpeechPause, error) {
-	filter := fmt.Sprintf("silencedetect=noise=%ddB:d=%.2f", silenceThresholdDB, silenceMinDuration)
-	output, _ := exec.CommandContext(ctx, ffmpeg,
+func runSpeechFilterPass(ctx context.Context, ffmpeg, audioPath string) (string, error) {
+	filter := fmt.Sprintf(
+		"silencedetect=noise=%ddB:d=%.2f,astats=metadata=1:reset=1,ametadata=print:key=lavfi.astats.Overall.RMS_level",
+		silenceThresholdDB, silenceMinDuration,
+	)
+	output, err := exec.CommandContext(ctx, ffmpeg,
 		"-hide_banner", "-nostats", "-i", audioPath, "-af", filter, "-f", "null", "-",
 	).CombinedOutput()
+	return string(output), err
+}
 
-	text := string(output)
+func parseDurationFromFilterOutput(text string) float64 {
+	maxDur := 0.0
+	for _, match := range ptsTimeRe.FindAllStringSubmatch(text, -1) {
+		if v, err := strconv.ParseFloat(match[1], 64); err == nil && v > maxDur {
+			maxDur = v
+		}
+	}
+	for _, match := range silenceEndRe.FindAllStringSubmatch(text, -1) {
+		if v, err := strconv.ParseFloat(match[1], 64); err == nil && v > maxDur {
+			maxDur = v
+		}
+	}
+	return maxDur
+}
+
+func parsePauses(text string, duration float64) []SpeechPause {
 	starts := silenceStartRe.FindAllStringSubmatch(text, -1)
 	ends := silenceEndRe.FindAllStringSubmatch(text, -1)
 	pauses := make([]SpeechPause, 0, len(starts))
@@ -139,21 +163,15 @@ func detectPauses(ctx context.Context, ffmpeg, audioPath string, duration float6
 		}
 		pauses = append(pauses, SpeechPause{Start: round2(start), End: round2(end)})
 	}
-	return pauses, nil
+	return pauses
 }
 
-// deliveryStability measures how even the voiced parts of the recording are.
+// parseStability measures how even the voiced parts of the recording are.
 // It is a delivery signal (energy consistency), not a phoneme-level
 // pronunciation score: those require a reference pronunciation model.
-func deliveryStability(ctx context.Context, ffmpeg, audioPath string) (float64, error) {
-	output, _ := exec.CommandContext(ctx, ffmpeg,
-		"-hide_banner", "-nostats", "-i", audioPath,
-		"-af", "astats=metadata=1:reset=1,ametadata=print:key=lavfi.astats.Overall.RMS_level",
-		"-f", "null", "-",
-	).CombinedOutput()
-
+func parseStability(text string) float64 {
 	values := make([]float64, 0, 64)
-	for _, match := range rmsRe.FindAllStringSubmatch(string(output), -1) {
+	for _, match := range rmsRe.FindAllStringSubmatch(text, -1) {
 		value, err := strconv.ParseFloat(match[1], 64)
 		if err != nil || value < -70 || value > 0 {
 			continue
@@ -161,7 +179,7 @@ func deliveryStability(ctx context.Context, ffmpeg, audioPath string) (float64, 
 		values = append(values, value)
 	}
 	if len(values) < 2 {
-		return 0, nil
+		return 0
 	}
 
 	mean := 0.0
@@ -177,7 +195,7 @@ func deliveryStability(ctx context.Context, ffmpeg, audioPath string) (float64, 
 
 	// 0 dB deviation is perfectly even; 8 dB of variation is audible instability.
 	stability := 1 - stddev/8
-	return math.Max(0, math.Min(1, stability)), nil
+	return math.Max(0, math.Min(1, stability))
 }
 
 func round2(value float64) float64 { return math.Round(value*100) / 100 }

@@ -17,6 +17,9 @@ import (
 	"time"
 )
 
+// ErrEmptyTranscript indicates the speech recognizer returned no audible words.
+var ErrEmptyTranscript = errors.New("empty recognition result")
+
 // SpeechKitTranscriber recognises speech with Yandex SpeechKit.
 //
 // WebM/Opus recordings from the browser are not accepted by SpeechKit, so
@@ -31,6 +34,8 @@ type SpeechKitTranscriber struct {
 	// ChunkSeconds is the maximum audio per request (default 20).
 	ChunkSeconds int
 	Client       *http.Client
+	// OnUsage records the number of recognised chunks for cost tracking.
+	OnUsage func(chunks int)
 	// Split is injectable for tests; by default it runs ffmpeg.
 	Split func(ctx context.Context, audioPath string) (chunks []string, cleanup func(), err error)
 }
@@ -80,9 +85,12 @@ func (s *SpeechKitTranscriber) Transcribe(ctx context.Context, audioPath, mimeTy
 			parts = append(parts, text)
 		}
 	}
+	if s.OnUsage != nil && len(chunks) > 0 {
+		s.OnUsage(len(chunks))
+	}
 	transcript := strings.TrimSpace(strings.Join(parts, " "))
 	if transcript == "" {
-		return "", errors.New("speechkit: empty recognition result")
+		return "", fmt.Errorf("speechkit: %w", ErrEmptyTranscript)
 	}
 	return transcript, nil
 }
@@ -152,6 +160,7 @@ func (s *SpeechKitTranscriber) splitWithFFmpeg(ctx context.Context, audioPath st
 	args := []string{
 		"-hide_banner", "-loglevel", "error", "-y",
 		"-i", audioPath,
+		"-t", "240",
 		"-ac", "1", "-ar", "16000",
 		"-c:a", "libopus", "-b:a", "32k",
 		"-f", "segment",

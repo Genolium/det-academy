@@ -231,6 +231,7 @@ type TestSession struct {
 	CurrentStage       int             `json:"currentStage"`
 	StageName          string          `json:"stageName"`
 	DifficultyLevel    string          `json:"difficultyLevel"` // A2, B1, B2, C1
+	Theta              float64         `json:"theta,omitempty"`
 	Mode               string          `json:"mode"`            // full, diagnostic
 	BlueprintVersion   string          `json:"blueprintVersion"`
 	ScoringVersion     string          `json:"scoringVersion"`

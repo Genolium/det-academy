@@ -160,6 +160,19 @@ func main() {
 	transcriber := ai.NewTranscriberFromEnv()
 	if transcriber != nil {
 		log.Printf("[AI] speech recognition: %s", transcriber.Name())
+		if sk, ok := transcriber.(*ai.SpeechKitTranscriber); ok {
+			aiStore := store.Study()
+			sk.OnUsage = func(chunks int) {
+				recordCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+				defer cancel()
+				_ = aiStore.RecordAIUsage(recordCtx, &models.AIUsageEvent{
+					ID:           uuid.NewString(),
+					Kind:         "stt",
+					Model:        "yandex-speechkit",
+					PromptTokens: chunks,
+				})
+			}
+		}
 	}
 	evaluationQueue := service.NewEvaluationQueue(store.Sessions(), store.Questions(), transcriber, aiProvider)
 	catService.SetEvaluationQueue(evaluationQueue)

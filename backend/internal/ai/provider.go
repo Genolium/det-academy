@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"mime/multipart"
 	"net/http"
 	"os"
@@ -155,6 +156,7 @@ func (p *OpenAICompatible) chatCompletion(ctx context.Context, kind, model, syst
 			{"role": "user", "content": user},
 		},
 		"temperature":     temperature,
+		"max_tokens":      1200,
 		"response_format": map[string]string{"type": "json_object"},
 	}
 	body, _ := json.Marshal(payload)
@@ -210,20 +212,55 @@ func (p *OpenAICompatible) chatCompletion(ctx context.Context, kind, model, syst
 	return cleanJSONContent(content), nil
 }
 
-// cleanJSONContent strips markdown code fences that some models add around a
-// JSON object even in json_object mode.
+// cleanJSONContent strips markdown code fences and extracts the first balanced
+// JSON object when a model wraps JSON in explanatory prose.
 func cleanJSONContent(content string) string {
 	trimmed := strings.TrimSpace(content)
-	if !strings.HasPrefix(trimmed, "```") {
+	if strings.HasPrefix(trimmed, "```") {
+		trimmed = strings.TrimPrefix(trimmed, "```")
+		trimmed = strings.TrimPrefix(trimmed, "json")
+		trimmed = strings.TrimPrefix(trimmed, "JSON")
+		if index := strings.LastIndex(trimmed, "```"); index >= 0 {
+			trimmed = trimmed[:index]
+		}
+		trimmed = strings.TrimSpace(trimmed)
+	}
+	start := strings.IndexByte(trimmed, '{')
+	if start < 0 {
 		return trimmed
 	}
-	trimmed = strings.TrimPrefix(trimmed, "```")
-	trimmed = strings.TrimPrefix(trimmed, "json")
-	trimmed = strings.TrimPrefix(trimmed, "JSON")
-	if index := strings.LastIndex(trimmed, "```"); index >= 0 {
-		trimmed = trimmed[:index]
+	depth := 0
+	inString := false
+	escaped := false
+	for i := start; i < len(trimmed); i++ {
+		c := trimmed[i]
+		if inString {
+			if escaped {
+				escaped = false
+				continue
+			}
+			if c == '\\' {
+				escaped = true
+				continue
+			}
+			if c == '"' {
+				inString = false
+			}
+			continue
+		}
+		switch c {
+		case '"':
+			inString = true
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				return strings.TrimSpace(trimmed[start : i+1])
+			}
+		}
 	}
-	return strings.TrimSpace(trimmed)
+	return trimmed
 }
 
 func (p *OpenAICompatible) Enrich(ctx context.Context, input EnrichInput) (Enrichment, error) {
@@ -252,7 +289,7 @@ func (p *OpenAICompatible) Evaluate(ctx context.Context, input EnrichInput) (Eva
 		return Evaluation{}, err
 	}
 	var parsed struct {
-		Score          float64    `json:"score"`
+		Score          *float64   `json:"score"`
 		CEFR           string     `json:"cefr"`
 		TaskCompletion *float64   `json:"taskCompletion"`
 		OffTopic       *bool      `json:"offTopic"`
@@ -262,9 +299,12 @@ func (p *OpenAICompatible) Evaluate(ctx context.Context, input EnrichInput) (Eva
 	if err := json.Unmarshal([]byte(content), &parsed); err != nil {
 		return Evaluation{}, fmt.Errorf("invalid ai evaluation json: %w", err)
 	}
+	if parsed.Score == nil || math.IsNaN(*parsed.Score) || math.IsInf(*parsed.Score, 0) {
+		return Evaluation{}, errors.New("invalid ai evaluation json: missing or non-finite score")
+	}
 
 	signals := evaluationSignals{taskCompletion: parsed.TaskCompletion, offTopic: parsed.OffTopic}
-	score, cefr, feedback, evidence := reconcileEvaluation(parsed.Score, parsed.Feedback, parsed.Evidence, input, signals)
+	score, cefr, feedback, evidence := reconcileEvaluation(*parsed.Score, parsed.Feedback, parsed.Evidence, input, signals)
 	return Evaluation{
 		Score: score, CEFR: cefr, Feedback: feedback,
 		Evidence: evidence, Provider: p.Name(), Model: shortModelName(p.evalModel()),

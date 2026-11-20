@@ -32,6 +32,7 @@ var (
 	ErrSpeakingRequiresAudio  = errors.New("speaking answers must be uploaded as audio")
 	ErrAnswerDeadlineExceeded = errors.New("stage deadline exceeded: answer was not accepted")
 	ErrAnswerItemDeadline     = errors.New("item deadline exceeded: answer was not accepted")
+	ErrSessionNotCompleted    = errors.New("audio can only be deleted after the session is completed")
 )
 
 // Audio is recorded before it is uploaded. A slow mobile connection can spend
@@ -93,6 +94,29 @@ const (
 	ScalingConstantD = 1.702 // Item Response Theory scaling factor
 	DefaultDiscrimA  = 1.2   // Default item discrimination parameter
 )
+
+func thetaForDifficultyBand(band string) float64 {
+	if theta, ok := DifficultyThetaMap[band]; ok {
+		return theta
+	}
+	return DifficultyThetaMap["B1"]
+}
+
+// DifficultyForTheta maps a continuous latent ability θ [-3.0 .. +3.0] to a CEFR difficulty band.
+func DifficultyForTheta(theta float64) string {
+	switch {
+	case theta < -1.2:
+		return "A2"
+	case theta < -0.2:
+		return "B1"
+	case theta < 0.9:
+		return "B2"
+	case theta < 2.0:
+		return "C1"
+	default:
+		return "C2"
+	}
+}
 
 type CATService struct {
 	sessionRepo     repository.TestSessionRepository
@@ -223,6 +247,7 @@ func (s *CATService) StartSession(ctx context.Context, userID, candidateName, in
 			CurrentStage:     1,
 			StageName:        initialStage,
 			DifficultyLevel:  initialDifficulty,
+			Theta:            thetaForDifficultyBand(initialDifficulty),
 			Mode:             mode,
 			BlueprintVersion: "2026.1",
 			ScoringVersion:   "irt-2pl-v2",
@@ -437,6 +462,18 @@ func (s *CATService) questionTypeForResponse(ctx context.Context, sessionID, que
 	return deduceQuestionTypeFromID(questionID)
 }
 
+func (s *CATService) questionForResponse(ctx context.Context, sessionID, questionID string) *models.Question {
+	if assignment, err := s.sessionRepo.GetAssignedQuestion(ctx, sessionID, questionID); err == nil && assignment != nil {
+		if q := s.questionFromAssignment(ctx, *assignment); q != nil {
+			return q
+		}
+	}
+	if q, err := s.questionRepo.GetByID(ctx, questionID); err == nil && q != nil {
+		return q
+	}
+	return nil
+}
+
 func (s *CATService) questionsForAssignments(ctx context.Context, assignments []models.SessionQuestion) ([]models.Question, error) {
 	questions := make([]models.Question, 0, len(assignments))
 	for _, assignment := range assignments {
@@ -562,40 +599,39 @@ func UpdateTheta2PL(currentTheta, itemDifficulty, scoreRatio, discrimination flo
 	return math.Max(-3.0, math.Min(3.0, newTheta))
 }
 
-// ThetaToDetScore maps latent trait [-3.0 .. +3.0] to official DET scale [10 .. 160]
+// ThetaToDetScore maps latent trait [-3.0 .. +3.0] to official DET scale [10 .. 160].
+// Uses a piecewise linear mapping anchored at θ=0 -> 105, θ=-3.0 -> 10, θ=+3.0 -> 160.
 func ThetaToDetScore(theta float64) int {
-	raw := 105.0 + theta*18.5
+	clampedTheta := math.Max(-3.0, math.Min(3.0, theta))
+	var raw float64
+	if clampedTheta >= 0 {
+		raw = 105.0 + clampedTheta*18.5
+	} else {
+		raw = 105.0 + clampedTheta*(95.0/3.0)
+	}
 	clamped := math.Max(10.0, math.Min(160.0, raw))
 	return int(math.Round(clamped/5.0) * 5.0)
 }
 
-// DetScoreToTheta maps official DET score to latent trait
+// DetScoreToTheta maps official DET score to latent trait [-3.0 .. +3.0].
 func DetScoreToTheta(score int) float64 {
 	clamped := math.Max(10.0, math.Min(160.0, float64(score)))
-	return math.Max(-3.0, math.Min(3.0, (clamped-105.0)/18.5))
+	if clamped >= 105.0 {
+		return math.Max(-3.0, math.Min(3.0, (clamped-105.0)/18.5))
+	}
+	return math.Max(-3.0, math.Min(3.0, (clamped-105.0)/(95.0/3.0)))
 }
 
-// ComputeNextDifficulty determines next stage CEFR difficulty band using IRT ability
+// ComputeNextDifficulty determines next stage CEFR difficulty band using IRT ability.
 func ComputeNextDifficulty(currentDiff string, accuracy float64) string {
-	currTheta, ok := DifficultyThetaMap[currentDiff]
-	if !ok {
-		currTheta = DifficultyThetaMap["B1"]
-	}
-
-	// Dynamic sensitivity scaling for multi-stage transitions
-	learningRate := 0.75
+	currTheta := thetaForDifficultyBand(currentDiff)
+	// Responsive stage-level gain so neither A2 nor C1 traps a learner across stages.
+	learningRate := 1.25
 	expectedProb := ProbabilityCorrect2PL(currTheta, currTheta, DefaultDiscrimA)
 	residual := accuracy - expectedProb
 	updatedTheta := currTheta + learningRate*DefaultDiscrimA*residual
 
-	if updatedTheta < -1.2 {
-		return "A2"
-	} else if updatedTheta < -0.2 {
-		return "B1"
-	} else if updatedTheta < 0.9 {
-		return "B2"
-	}
-	return "C1"
+	return DifficultyForTheta(updatedTheta)
 }
 
 // SubmitStageResult completes a stage, adjusts CAT difficulty using IRT, and advances to next stage
@@ -629,27 +665,55 @@ func (s *CATService) submitStageResultLocked(ctx context.Context, sessionID, use
 		return nil, nil, ErrStageAlreadyCompleted
 	}
 
-	// Prefer server-verified responses for difficulty adaptation. A client
-	// accuracy hint is used only when the stage produced no recorded answers.
-	stageAccuracy := math.Max(0, math.Min(1, req.Accuracy))
+	pendingQuestions := map[string]bool{}
+	if evaluations, evalErr := s.sessionRepo.GetSessionEvaluations(ctx, sessionID); evalErr == nil {
+		for _, ev := range evaluations {
+			if ev.Status == "PENDING" {
+				pendingQuestions[ev.QuestionID] = true
+			}
+		}
+	}
+
+	// Derive ability solely from server-verified responses; never trust client req.Accuracy.
+	theta := session.Theta
+	if session.CurrentStage == 1 && theta == 0 && session.DifficultyLevel != "" {
+		theta = thetaForDifficultyBand(session.DifficultyLevel)
+	}
 	stageTypes := QuestionTypesForStage(session.StageName)
 	stageResponseCount := 0
+	evaluatedCount := 0
 	if len(stageTypes) > 0 {
 		if responses, err := s.sessionRepo.GetSessionResponses(ctx, sessionID); err == nil {
-			sum, count := 0.0, 0
 			for _, response := range responses {
-				qType := s.questionTypeForResponse(ctx, sessionID, response.QuestionID)
+				q := s.questionForResponse(ctx, sessionID, response.QuestionID)
+				qType := ""
+				itemDiff := session.DifficultyLevel
+				if q != nil {
+					qType = q.Type
+					if q.DifficultyBand != "" {
+						itemDiff = q.DifficultyBand
+					}
+				}
+				if qType == "" {
+					qType = s.questionTypeForResponse(ctx, sessionID, response.QuestionID)
+				}
+				inStage := false
 				for _, stageType := range stageTypes {
 					if qType == stageType {
-						sum += math.Max(0, math.Min(1, response.RawScore))
-						count++
+						inStage = true
 						break
 					}
 				}
-			}
-			stageResponseCount = count
-			if count > 0 {
-				stageAccuracy = sum / float64(count)
+				if !inStage {
+					continue
+				}
+				stageResponseCount++
+				if pendingQuestions[response.QuestionID] {
+					continue
+				}
+				itemScore := math.Max(0, math.Min(1, response.RawScore))
+				theta = UpdateTheta2PL(theta, thetaForDifficultyBand(itemDiff), itemScore, DefaultDiscrimA)
+				evaluatedCount++
 			}
 		}
 	}
@@ -663,10 +727,15 @@ func (s *CATService) submitStageResultLocked(ctx context.Context, sessionID, use
 			"reason": "no recorded answers for stage",
 		})
 	}
+	if stageResponseCount == 0 && len(stageTypes) > 0 {
+		// Unanswered/skipped stages provide no mastery signal; preserve theta
+		// unchanged rather than trusting client req.Accuracy.
+	} else if evaluatedCount == 0 && stageResponseCount > 0 {
+		// Preserve theta while async open-ended evaluations are still PENDING.
+	}
 
-	// Adjust difficulty based on IRT
-	nextDiff := ComputeNextDifficulty(session.DifficultyLevel, stageAccuracy)
-	session.DifficultyLevel = nextDiff
+	session.Theta = math.Max(-3.0, math.Min(3.0, theta))
+	session.DifficultyLevel = DifficultyForTheta(session.Theta)
 
 	// Advance stage
 	if session.CurrentStage < len(StageSequence) {
@@ -757,8 +826,9 @@ func (s *CATService) recordQuestionResponseLocked(ctx context.Context, sessionID
 
 	// Speaking answers must go through the audio endpoint so the score is
 	// derived from server-stored audio, not a client-supplied transcript.
-	question, qErr := s.questionRepo.GetByID(ctx, req.QuestionID)
-	if qErr == nil && question != nil && isSpeakingQuestionType(question.Type) {
+	// Resolve from assignment snapshot first so retired live questions are still checked.
+	q := s.questionFromAssignment(ctx, *assignment)
+	if q != nil && isSpeakingQuestionType(q.Type) {
 		return false, 0, ErrSpeakingRequiresAudio
 	}
 
@@ -789,6 +859,7 @@ func (s *CATService) recordQuestionResponseLocked(ctx context.Context, sessionID
 			IsCorrect:    &isCorrect,
 			RawScore:     0.0,
 			TimeSpentSec: req.TimeSpentSec,
+			CreatedAt:    time.Now().UTC(),
 		}
 		return false, 0, s.sessionRepo.RecordResponse(ctx, resp)
 	}
@@ -797,7 +868,6 @@ func (s *CATService) recordQuestionResponseLocked(ctx context.Context, sessionID
 	var isCorrect bool
 	pendingEvaluationID := ""
 
-	q := s.questionFromAssignment(ctx, *assignment)
 	if q != nil && (len(q.CorrectAnswers) > 0 || isOpenEndedQuestionType(q.Type)) {
 		if closedCorrect, closedScore, handled := GradeClosedItem(q, req.UserResponse); handled {
 			isCorrect = closedCorrect
@@ -880,6 +950,7 @@ func (s *CATService) recordQuestionResponseLocked(ctx context.Context, sessionID
 		IsCorrect:    &isCorrect,
 		RawScore:     calculatedScore,
 		TimeSpentSec: req.TimeSpentSec,
+		CreatedAt:    time.Now().UTC(),
 	}
 
 	if err := s.sessionRepo.RecordResponse(ctx, resp); err != nil {
@@ -1129,14 +1200,14 @@ func (s *CATService) GetSessionReview(ctx context.Context, sessionID, userID str
 
 func reviewSkillForStage(stage string) string {
 	switch {
-	case strings.Contains(stage, "READ"), strings.Contains(stage, "C_TEST"), strings.Contains(stage, "FILL_BLANKS"):
-		return "reading"
-	case strings.Contains(stage, "LISTEN"):
-		return "listening"
-	case strings.Contains(stage, "WRITE"):
-		return "writing"
 	case strings.Contains(stage, "SPEAK"):
 		return "speaking"
+	case strings.Contains(stage, "WRITE"):
+		return "writing"
+	case strings.Contains(stage, "LISTEN"):
+		return "listening"
+	case strings.Contains(stage, "READ"), strings.Contains(stage, "C_TEST"), strings.Contains(stage, "FILL_BLANKS"):
+		return "reading"
 	default:
 		return "reading"
 	}
@@ -1156,7 +1227,13 @@ func buildReviewPlan(session *models.TestSession, items []models.ReviewItem) ([]
 	}
 	bySkill := map[string]aggregate{}
 	for _, item := range items {
-		key := reviewSkillForStage(item.StageName)
+		key := ""
+		if item.QuestionType != "" {
+			key = MapQuestionTypeToSkill(item.QuestionType)
+		}
+		if key == "" {
+			key = reviewSkillForStage(item.StageName)
+		}
 		current := bySkill[key]
 		current.total++
 		if item.IsCorrect {
@@ -1303,8 +1380,8 @@ func (s *CATService) recordAudioResponseLocked(
 		})
 		return nil, ErrItemDeadlineExceeded
 	}
-	question, err := s.questionRepo.GetByID(ctx, questionID)
-	if err != nil || question == nil {
+	question := s.questionFromAssignment(ctx, *assignment)
+	if question == nil {
 		return nil, errors.New("question not found")
 	}
 	if !isSpeakingQuestionType(question.Type) {
@@ -1391,8 +1468,12 @@ func (s *CATService) recordAudioResponseLocked(
 // DeleteSessionAudioAssets removes the audio rows of an attempt and returns
 // the file paths so the caller can delete the files themselves.
 func (s *CATService) DeleteSessionAudioAssets(ctx context.Context, sessionID, userID string) ([]string, error) {
-	if err := s.VerifySessionOwner(ctx, sessionID, userID); err != nil {
+	session, err := s.GetSession(ctx, sessionID, userID)
+	if err != nil {
 		return nil, err
+	}
+	if session.Status != "COMPLETED" {
+		return nil, ErrSessionNotCompleted
 	}
 	return s.sessionRepo.DeleteMediaAssetsBySession(ctx, sessionID)
 }
@@ -1701,17 +1782,6 @@ func (s *CATService) completedSessionResponse(ctx context.Context, session *mode
 			notMeasured = append(notMeasured, skill.name)
 		}
 	}
-	scores.Completeness = float64(4-len(notMeasured)) / 4.0
-	if scores.Overall > 0 && len(notMeasured) == 0 {
-		scores.Confidence = "low"
-		scores.RangeLow = int(math.Max(10, float64(scores.Overall-10)))
-		scores.RangeHigh = int(math.Min(160, float64(scores.Overall+10)))
-	} else {
-		scores.Confidence = "low"
-		notMeasured = append(notMeasured, "overall")
-	}
-	scores.NotMeasured = notMeasured
-
 	assignments, _ := s.sessionRepo.GetAllAssignedQuestions(ctx, session.ID)
 	responses, _ := s.sessionRepo.GetSessionResponses(ctx, session.ID)
 	answeredQuestionIDs := map[string]bool{}
@@ -1729,11 +1799,38 @@ func (s *CATService) completedSessionResponse(ctx context.Context, session *mode
 	if events, eventErr := s.sessionRepo.GetSessionEvents(ctx, session.ID); eventErr == nil {
 		for _, event := range events {
 			switch event.EventType {
-			case "ANSWER_REJECTED_DEADLINE", "STAGE_TIMEOUT", "STAGE_SKIPPED":
+			case "ANSWER_REJECTED_DEADLINE", "AUDIO_REJECTED_DEADLINE", "STAGE_TIMEOUT", "STAGE_SKIPPED":
 				timeoutEvents++
 			}
 		}
 	}
+	scores.Completeness = float64(4-len(notMeasured)) / 4.0
+	confidence := "low"
+	if scores.Overall > 0 && len(notMeasured) == 0 {
+		if len(responses) >= 20 {
+			confidence = "high"
+		} else if len(responses) >= 8 {
+			confidence = "medium"
+		}
+	}
+	rangeDelta := 20
+	if confidence == "high" {
+		rangeDelta = 5
+	} else if confidence == "medium" {
+		rangeDelta = 10
+	}
+	scores.Confidence = confidence
+	if scores.Overall > 0 && len(notMeasured) == 0 {
+		scores.RangeLow = int(math.Max(10, float64(scores.Overall-rangeDelta)))
+		scores.RangeHigh = int(math.Min(160, float64(scores.Overall+rangeDelta)))
+	} else {
+		if scores.Overall > 0 {
+			scores.RangeLow = int(math.Max(10, float64(scores.Overall-rangeDelta)))
+			scores.RangeHigh = int(math.Min(160, float64(scores.Overall+rangeDelta)))
+		}
+		notMeasured = append(notMeasured, "overall")
+	}
+	scores.NotMeasured = notMeasured
 	scores.AnsweredQuestions = len(responses)
 	scores.AnswerCoverage = answerCoverage
 	scores.TimeoutEvents = timeoutEvents
@@ -1741,7 +1838,7 @@ func (s *CATService) completedSessionResponse(ctx context.Context, session *mode
 	cert, _ := s.certRepo.GetBySessionID(ctx, session.ID)
 	eligible := cert != nil
 	if !eligible {
-		eligible = s.theoryService.IsTheoryCompleted(ctx, session.UserID) && scores.Overall >= 105 && answerCoverage >= MinScoredCoverage && timeoutEvents == 0
+		eligible, _ = CheckCertificateEligibility(ctx, s.sessionRepo, s.theoryRepo, session)
 	}
 
 	return &models.SessionCompleteResponse{
@@ -1819,19 +1916,19 @@ func (s *CATService) completeSessionLocked(ctx context.Context, sessionID, userI
 	if events, eventErr := s.sessionRepo.GetSessionEvents(ctx, sessionID); eventErr == nil {
 		for _, event := range events {
 			switch event.EventType {
-			case "ANSWER_REJECTED_DEADLINE", "STAGE_TIMEOUT", "STAGE_SKIPPED":
+			case "ANSWER_REJECTED_DEADLINE", "AUDIO_REJECTED_DEADLINE", "STAGE_TIMEOUT", "STAGE_SKIPPED":
 				timeoutEvents++
 			}
 		}
 	}
 
-	// Aggregate server-verified question responses by skill. There is no
-	// fallback to a client ratio or to another skill's average: a skipped
-	// skill stays not measured.
+	// Aggregate server-verified question responses by skill weighted by item difficulty.
+	// Exclude only infrastructure failures (FAILED / permanently_failed / unsupported);
+	// EMPTY and INSUFFICIENT answers reflect zero mastery and count as 0.
 	failedEvaluations := map[string]bool{}
 	if evaluations, evalErr := s.sessionRepo.GetSessionEvaluations(ctx, sessionID); evalErr == nil {
 		for _, evaluation := range evaluations {
-			if evaluation.Status == "FAILED" || evaluation.Status == "INSUFFICIENT" || evaluation.FeedbackStatus == "permanently_failed" {
+			if evaluation.Status == "FAILED" || evaluation.FeedbackStatus == "permanently_failed" || evaluation.FeedbackStatus == "unsupported" {
 				// A permanently failed evaluation is not a zero score; the
 				// skill must stay unmeasured instead of silently collapsing.
 				failedEvaluations[evaluation.QuestionID] = true
@@ -1839,8 +1936,9 @@ func (s *CATService) completeSessionLocked(ctx context.Context, sessionID, userI
 		}
 	}
 	type skillStats struct {
-		sum   float64
-		count int
+		sum     float64
+		diffSum float64
+		count   int
 	}
 	stats := map[string]*skillStats{
 		"reading":   {},
@@ -1853,7 +1951,18 @@ func (s *CATService) completeSessionLocked(ctx context.Context, sessionID, userI
 		if failedEvaluations[r.QuestionID] {
 			continue
 		}
-		qType := s.questionTypeForResponse(ctx, sessionID, r.QuestionID)
+		q := s.questionForResponse(ctx, sessionID, r.QuestionID)
+		qType := ""
+		diffBand := session.DifficultyLevel
+		if q != nil {
+			qType = q.Type
+			if q.DifficultyBand != "" {
+				diffBand = q.DifficultyBand
+			}
+		}
+		if qType == "" {
+			qType = s.questionTypeForResponse(ctx, sessionID, r.QuestionID)
+		}
 		skill := MapQuestionTypeToSkill(qType)
 		st := stats[skill]
 		if st == nil {
@@ -1861,12 +1970,8 @@ func (s *CATService) completeSessionLocked(ctx context.Context, sessionID, userI
 			stats[skill] = st
 		}
 		st.sum += math.Max(0, math.Min(1, r.RawScore))
+		st.diffSum += thetaForDifficultyBand(diffBand)
 		st.count++
-	}
-
-	ratioToTheta := func(ratio float64) float64 {
-		clampedRatio := math.Max(0.02, math.Min(0.98, ratio))
-		return math.Log(clampedRatio/(1.0-clampedRatio)) / 1.2
 	}
 
 	ratio := func(skill string) (float64, bool) {
@@ -1877,11 +1982,18 @@ func (s *CATService) completeSessionLocked(ctx context.Context, sessionID, userI
 		return st.sum / float64(st.count), true
 	}
 	scoreFor := func(skill string) int {
-		value, measured := ratio(skill)
-		if !measured {
+		st := stats[skill]
+		if st == nil || st.count == 0 {
 			return 0
 		}
-		return ThetaToDetScore(ratioToTheta(value))
+		avgRaw := st.sum / float64(st.count)
+		if avgRaw <= 0.001 {
+			return 10
+		}
+		avgDiff := st.diffSum / float64(st.count)
+		clampedRatio := math.Max(0.02, math.Min(0.98, avgRaw))
+		skillTheta := math.Max(-3.0, math.Min(3.0, avgDiff+math.Log(clampedRatio/(1.0-clampedRatio))/DefaultDiscrimA))
+		return ThetaToDetScore(skillTheta)
 	}
 
 	readingScore := scoreFor("reading")
@@ -2002,10 +2114,7 @@ func (s *CATService) completeSessionLocked(ctx context.Context, sessionID, userI
 		return nil, fmt.Errorf("failed to update completed session: %w", err)
 	}
 
-	// Check certificate eligibility:
-	// Rule from MAIN.MD: theory_progress_percentage == 100% AND best_mock_test_score >= 105
-	isTheoryComplete := s.theoryService.IsTheoryCompleted(ctx, session.UserID)
-	eligible := session.Mode == "full" && isTheoryComplete && scores.Overall >= 105 && answerCoverage >= MinScoredCoverage && timeoutEvents == 0
+	eligible, _ := CheckCertificateEligibility(ctx, s.sessionRepo, s.theoryRepo, session)
 
 	var cert *models.Certificate
 	if eligible {
@@ -2063,4 +2172,55 @@ func (s *CATService) completeSessionLocked(ctx context.Context, sessionID, userI
 		CertificateEligible: eligible,
 		Certificate:         cert,
 	}, nil
+}
+
+// CheckCertificateEligibility enforces canonical certificate eligibility across both
+// finalization and manual certificate issuance.
+func CheckCertificateEligibility(
+	ctx context.Context,
+	sessionRepo repository.TestSessionRepository,
+	theoryRepo repository.TheoryRepository,
+	session *models.TestSession,
+) (bool, string) {
+	if session == nil {
+		return false, "session not found"
+	}
+	if session.Status != "COMPLETED" || session.OverallScore == nil {
+		return false, "cannot issue certificate for incomplete session"
+	}
+	if session.Mode != "full" {
+		return false, "certificates are only available for full mock tests"
+	}
+	if *session.OverallScore < 105 {
+		return false, "score must be at least 105 to receive a certificate"
+	}
+	if theoryRepo != nil {
+		completedLessons, err := theoryRepo.GetUserProgress(ctx, session.UserID)
+		if err != nil || len(ValidCompletedLessons(completedLessons)) < TotalTheoryLessons {
+			return false, "all 13 theory lessons must be completed to receive a certificate"
+		}
+	}
+	if sessionRepo != nil {
+		assignments, _ := sessionRepo.GetAllAssignedQuestions(ctx, session.ID)
+		if len(assignments) > 0 {
+			responses, _ := sessionRepo.GetSessionResponses(ctx, session.ID)
+			answered := make(map[string]struct{}, len(responses))
+			for _, r := range responses {
+				answered[r.QuestionID] = struct{}{}
+			}
+			coverage := float64(len(answered)) / float64(len(assignments))
+			if coverage < MinScoredCoverage {
+				return false, "at least 90% of assigned items must be answered to receive a certificate"
+			}
+		}
+		if events, err := sessionRepo.GetSessionEvents(ctx, session.ID); err == nil {
+			for _, event := range events {
+				switch event.EventType {
+				case "ANSWER_REJECTED_DEADLINE", "AUDIO_REJECTED_DEADLINE", "STAGE_TIMEOUT", "STAGE_SKIPPED":
+					return false, "sessions with stage skips or deadline violations cannot receive a certificate"
+				}
+			}
+		}
+	}
+	return true, ""
 }

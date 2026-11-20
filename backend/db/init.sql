@@ -87,6 +87,7 @@ CREATE TABLE IF NOT EXISTS test_sessions (
     current_stage INT NOT NULL DEFAULT 1,
     stage_name VARCHAR(50) NOT NULL DEFAULT 'READ_SELECT',
     difficulty_level VARCHAR(10) NOT NULL DEFAULT 'B1',
+    theta DOUBLE PRECISION NOT NULL DEFAULT 0.0,
     mode VARCHAR(20) NOT NULL DEFAULT 'full',
     overall_score INT,
     reading_score INT,
@@ -183,6 +184,8 @@ CREATE TABLE IF NOT EXISTS evaluations (
     evidence_spans JSONB NOT NULL DEFAULT '[]',
     retry_count INT NOT NULL DEFAULT 0,
     last_error TEXT DEFAULT '',
+    rubric JSONB NOT NULL DEFAULT '[]',
+    next_action TEXT NOT NULL DEFAULT '',
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -381,6 +384,7 @@ CREATE INDEX IF NOT EXISTS idx_media_assets_session ON media_assets(session_id);
 CREATE INDEX IF NOT EXISTS idx_evaluations_session ON evaluations(session_id);
 CREATE INDEX IF NOT EXISTS idx_evaluation_jobs_status ON evaluation_jobs(status, next_attempt_at);
 CREATE INDEX IF NOT EXISTS idx_evaluation_jobs_lease ON evaluation_jobs(status, updated_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_evaluation_jobs_active_eval ON evaluation_jobs(evaluation_id) WHERE status IN ('queued', 'processing', 'retryable_failed') AND evaluation_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_session_events_session ON session_events(session_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_session_questions_session ON session_questions(session_id, stage_name, position);
 CREATE INDEX IF NOT EXISTS idx_certificates_user ON certificates(user_id);

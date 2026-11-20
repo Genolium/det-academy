@@ -90,6 +90,18 @@ func (q *EvaluationQueue) refreshMetrics(ctx context.Context) {
 	evalOldestAgeSec.Store(stats.OldestProcessingAgeSec)
 }
 
+func (q *EvaluationQueue) loadQuestion(ctx context.Context, sessionID, questionID string) *models.Question {
+	if assignment, err := q.sessionRepo.GetAssignedQuestion(ctx, sessionID, questionID); err == nil && assignment != nil {
+		if snap := questionFromSnapshot(*assignment); snap != nil {
+			return snap
+		}
+	}
+	if live, err := q.questionRepo.GetByID(ctx, questionID); err == nil && live != nil {
+		return live
+	}
+	return nil
+}
+
 func (q *EvaluationQueue) processJob(ctx context.Context, job *models.EvaluationJob) {
 	evaluations, err := q.sessionRepo.GetSessionEvaluations(ctx, job.SessionID)
 	if err != nil {
@@ -121,6 +133,44 @@ func (q *EvaluationQueue) processJob(ctx context.Context, job *models.Evaluation
 	if q.transcriber != nil && job.AudioPath != "" {
 		serverTranscript, transcribeErr := q.transcriber.Transcribe(ctx, job.AudioPath, job.AudioMIME)
 		if transcribeErr != nil {
+			if errors.Is(transcribeErr, ai.ErrEmptyTranscript) {
+				questionType := "SPEAKING_SAMPLE"
+				var keywords []string
+				if question := q.loadQuestion(ctx, job.SessionID, job.QuestionID); question != nil {
+					questionType = question.Type
+					keywords = extractContextKeywords(question.ContentPayload)
+				}
+				result := q.evaluator.EvaluateSpeaking(job.SessionID, job.QuestionID, questionType, "", evaluation.SpeakingDuration, keywords)
+				result.ID = evaluation.ID
+				result.ResponseID = evaluation.ResponseID
+				result.AudioURL = evaluation.AudioURL
+				result.Status = "EMPTY"
+				result.Score = 0
+				result.CEFRLevel = "Pre-A1"
+				result.Transcript = ""
+				result.TranscriptSource = "server"
+				result.Pronunciation = evaluation.Pronunciation
+				result.Provider = "practice_feedback"
+				result.EvaluatorVersion = "2026.1"
+				result.FeedbackStatus = "completed"
+				result.LastError = ""
+				result.RetryCount = job.Attempts
+				result.CreatedAt = evaluation.CreatedAt
+				BuildSpeakingRubric(&result, "")
+				if err := q.sessionRepo.UpdateEvaluation(ctx, &result); err != nil {
+					q.fail(ctx, job, err)
+					return
+				}
+				if err := q.sessionRepo.UpdateResponseScore(ctx, job.SessionID, job.QuestionID, 0, false); err != nil {
+					q.fail(ctx, job, err)
+					return
+				}
+				if err := q.sessionRepo.CompleteEvaluationJob(ctx, job.ID); err != nil {
+					q.fail(ctx, job, err)
+					return
+				}
+				return
+			}
 			evaluation.FeedbackStatus = "retryable_failed"
 			evaluation.LastError = transcribeErr.Error()
 			_ = q.sessionRepo.UpdateEvaluation(ctx, evaluation)
@@ -149,13 +199,14 @@ func (q *EvaluationQueue) processJob(ctx context.Context, job *models.Evaluation
 	questionType := "SPEAKING_SAMPLE"
 	var keywords []string
 	var promptText string
-	if question, questionErr := q.questionRepo.GetByID(ctx, job.QuestionID); questionErr == nil && question != nil {
+	if question := q.loadQuestion(ctx, job.SessionID, job.QuestionID); question != nil {
 		questionType = question.Type
 		keywords = extractContextKeywords(question.ContentPayload)
 		promptText = questionPromptText(question.Type, question.ContentPayload, "")
 	}
 	result := q.evaluator.EvaluateSpeaking(job.SessionID, job.QuestionID, questionType, transcript, evaluation.SpeakingDuration, keywords)
 	result.ID = evaluation.ID
+	result.ResponseID = evaluation.ResponseID
 	result.AudioURL = evaluation.AudioURL
 	result.Transcript = transcript
 	result.TranscriptSource = transcriptSource
@@ -184,52 +235,54 @@ func (q *EvaluationQueue) processJob(ctx context.Context, job *models.Evaluation
 		}
 	}
 
-	if evaluator, ok := q.provider.(ai.Evaluator); ok && result.Status != "EMPTY" {
-		neural, neuralErr := evaluator.Evaluate(ctx, ai.EnrichInput{
-			QuestionType: questionType,
-			Prompt:       promptText,
-			Response:     transcript,
-			Transcript:   transcript,
-			RuleScore:    result.Score,
-			RuleStatus:   result.Status,
-			WordCount:    result.WordCount,
-			DurationSec:  evaluation.SpeakingDuration,
-		})
-		switch {
-		case neuralErr != nil && q.requireNeural:
-			evaluation.FeedbackStatus = "retryable_failed"
-			evaluation.LastError = neuralErr.Error()
-			_ = q.sessionRepo.UpdateEvaluation(ctx, evaluation)
-			q.fail(ctx, job, neuralErr)
-			return
-		case neuralErr != nil:
-			// A provider outage must not lose the learner's result: the
-			// deterministic rubric is still a valid, explainable score.
-			log.Printf("[EvaluationQueue] neural evaluation unavailable, keeping rubric result: %v", neuralErr)
-			result.LastError = neuralErr.Error()
-		default:
-			log.Printf("[EvaluationQueue] %s rubric %.2f -> model %.2f (%s)", questionType, result.Score, neural.Score, neural.Model)
-			result.Score = neural.Score
-			result.CEFRLevel = neural.CEFR
-			result.Feedback = neural.Feedback
-			result.Provider = neural.Provider
-			result.EvaluatorVersion = neural.Model
-			result.EvidenceSpans = nil
-			for _, span := range neural.Evidence {
-				result.EvidenceSpans = append(result.EvidenceSpans, models.EvidenceSpan{
-					Start: span.Start, End: span.End, Text: span.Text,
-					Label: span.Label, Suggestion: span.Suggestion,
-				})
+	if result.Status != "EMPTY" {
+		if evaluator, ok := q.provider.(ai.Evaluator); ok {
+			neural, neuralErr := evaluator.Evaluate(ctx, ai.EnrichInput{
+				QuestionType: questionType,
+				Prompt:       promptText,
+				Response:     transcript,
+				Transcript:   transcript,
+				RuleScore:    result.Score,
+				RuleStatus:   result.Status,
+				WordCount:    result.WordCount,
+				DurationSec:  evaluation.SpeakingDuration,
+			})
+			switch {
+			case neuralErr != nil && q.requireNeural:
+				evaluation.FeedbackStatus = "retryable_failed"
+				evaluation.LastError = neuralErr.Error()
+				_ = q.sessionRepo.UpdateEvaluation(ctx, evaluation)
+				q.fail(ctx, job, neuralErr)
+				return
+			case neuralErr != nil:
+				// A provider outage must not lose the learner's result: the
+				// deterministic rubric is still a valid, explainable score.
+				log.Printf("[EvaluationQueue] neural evaluation unavailable, keeping rubric result: %v", neuralErr)
+				result.LastError = neuralErr.Error()
+			default:
+				log.Printf("[EvaluationQueue] %s rubric %.2f -> model %.2f (%s)", questionType, result.Score, neural.Score, neural.Model)
+				result.Score = neural.Score
+				result.CEFRLevel = neural.CEFR
+				result.Feedback = neural.Feedback
+				result.Provider = neural.Provider
+				result.EvaluatorVersion = neural.Model
+				result.EvidenceSpans = nil
+				for _, span := range neural.Evidence {
+					result.EvidenceSpans = append(result.EvidenceSpans, models.EvidenceSpan{
+						Start: span.Start, End: span.End, Text: span.Text,
+						Label: span.Label, Suggestion: span.Suggestion,
+					})
+				}
 			}
+		} else if q.requireNeural {
+			evaluation.Status = "INSUFFICIENT"
+			evaluation.Score = 0
+			evaluation.FeedbackStatus = "unsupported"
+			evaluation.LastError = "neural evaluator is required but not configured"
+			_ = q.sessionRepo.UpdateEvaluation(ctx, evaluation)
+			_ = q.sessionRepo.CompleteEvaluationJob(ctx, job.ID)
+			return
 		}
-	} else if q.requireNeural {
-		evaluation.Status = "INSUFFICIENT"
-		evaluation.Score = 0
-		evaluation.FeedbackStatus = "unsupported"
-		evaluation.LastError = "neural evaluator is required but not configured"
-		_ = q.sessionRepo.UpdateEvaluation(ctx, evaluation)
-		_ = q.sessionRepo.CompleteEvaluationJob(ctx, job.ID)
-		return
 	}
 
 	BuildSpeakingRubric(&result, transcript)
@@ -255,7 +308,7 @@ func (q *EvaluationQueue) processWritingJob(ctx context.Context, job *models.Eva
 	questionType := "WRITING_SAMPLE"
 	var prompt string
 	var keywords []string
-	if question, err := q.questionRepo.GetByID(ctx, job.QuestionID); err == nil && question != nil {
+	if question := q.loadQuestion(ctx, job.SessionID, job.QuestionID); question != nil {
 		questionType = question.Type
 		prompt = questionPromptText(question.Type, question.ContentPayload, job.QuestionID)
 		keywords = extractContextKeywords(question.ContentPayload)
@@ -266,54 +319,57 @@ func (q *EvaluationQueue) processWritingJob(ctx context.Context, job *models.Eva
 	// it, but its absence must not lose the submission.
 	result := q.evaluator.EvaluateWriting(job.SessionID, job.QuestionID, questionType, responseText, keywords)
 	result.ID = evaluation.ID
+	result.ResponseID = evaluation.ResponseID
 	result.Provider = "practice_feedback"
 	result.EvaluatorVersion = "2026.1"
 	result.FeedbackStatus = "completed"
 	result.RetryCount = job.Attempts
 	result.CreatedAt = evaluation.CreatedAt
 
-	if evaluator, ok := q.provider.(ai.Evaluator); ok && result.Status != "EMPTY" {
-		neural, err := evaluator.Evaluate(ctx, ai.EnrichInput{
-			QuestionType: questionType,
-			Prompt:       prompt,
-			Response:     responseText,
-			RuleScore:    result.Score,
-			RuleStatus:   result.Status,
-			WordCount:    result.WordCount,
-		})
-		switch {
-		case err != nil && q.requireNeural:
-			evaluation.FeedbackStatus = "retryable_failed"
-			evaluation.LastError = err.Error()
-			_ = q.sessionRepo.UpdateEvaluation(ctx, evaluation)
-			q.fail(ctx, job, err)
-			return
-		case err != nil:
-			log.Printf("[EvaluationQueue] neural evaluation unavailable, keeping rubric result: %v", err)
-			result.LastError = err.Error()
-		default:
-			log.Printf("[EvaluationQueue] %s rubric %.2f -> model %.2f (%s)", questionType, result.Score, neural.Score, neural.Model)
-			result.Score = neural.Score
-			result.CEFRLevel = neural.CEFR
-			result.Feedback = neural.Feedback
-			result.Provider = neural.Provider
-			result.EvaluatorVersion = neural.Model
-			result.EvidenceSpans = nil
-			for _, span := range neural.Evidence {
-				result.EvidenceSpans = append(result.EvidenceSpans, models.EvidenceSpan{
-					Start: span.Start, End: span.End, Text: span.Text,
-					Label: span.Label, Suggestion: span.Suggestion,
-				})
+	if result.Status != "EMPTY" {
+		if evaluator, ok := q.provider.(ai.Evaluator); ok {
+			neural, err := evaluator.Evaluate(ctx, ai.EnrichInput{
+				QuestionType: questionType,
+				Prompt:       prompt,
+				Response:     responseText,
+				RuleScore:    result.Score,
+				RuleStatus:   result.Status,
+				WordCount:    result.WordCount,
+			})
+			switch {
+			case err != nil && q.requireNeural:
+				evaluation.FeedbackStatus = "retryable_failed"
+				evaluation.LastError = err.Error()
+				_ = q.sessionRepo.UpdateEvaluation(ctx, evaluation)
+				q.fail(ctx, job, err)
+				return
+			case err != nil:
+				log.Printf("[EvaluationQueue] neural evaluation unavailable, keeping rubric result: %v", err)
+				result.LastError = err.Error()
+			default:
+				log.Printf("[EvaluationQueue] %s rubric %.2f -> model %.2f (%s)", questionType, result.Score, neural.Score, neural.Model)
+				result.Score = neural.Score
+				result.CEFRLevel = neural.CEFR
+				result.Feedback = neural.Feedback
+				result.Provider = neural.Provider
+				result.EvaluatorVersion = neural.Model
+				result.EvidenceSpans = nil
+				for _, span := range neural.Evidence {
+					result.EvidenceSpans = append(result.EvidenceSpans, models.EvidenceSpan{
+						Start: span.Start, End: span.End, Text: span.Text,
+						Label: span.Label, Suggestion: span.Suggestion,
+					})
+				}
 			}
+		} else if q.requireNeural {
+			evaluation.Status = "INSUFFICIENT"
+			evaluation.Score = 0
+			evaluation.FeedbackStatus = "unsupported"
+			evaluation.LastError = "neural evaluator is required but not configured"
+			_ = q.sessionRepo.UpdateEvaluation(ctx, evaluation)
+			_ = q.sessionRepo.CompleteEvaluationJob(ctx, job.ID)
+			return
 		}
-	} else if q.requireNeural {
-		evaluation.Status = "INSUFFICIENT"
-		evaluation.Score = 0
-		evaluation.FeedbackStatus = "unsupported"
-		evaluation.LastError = "neural evaluator is required but not configured"
-		_ = q.sessionRepo.UpdateEvaluation(ctx, evaluation)
-		_ = q.sessionRepo.CompleteEvaluationJob(ctx, job.ID)
-		return
 	}
 
 	if err := q.sessionRepo.UpdateEvaluation(ctx, &result); err != nil {
@@ -337,7 +393,7 @@ func (q *EvaluationQueue) fail(ctx context.Context, job *models.EvaluationJob, e
 	}
 	log.Printf("[EvaluationQueue] job %s failed: %v", job.ID, err)
 	_ = q.sessionRepo.FailEvaluationJob(ctx, job.ID, time.Now().UTC().Add(backoff), err.Error())
-	if job.Attempts+1 >= job.MaxAttempts && job.EvaluationID != "" {
+	if job.Attempts >= job.MaxAttempts && job.EvaluationID != "" {
 		if evaluations, listErr := q.sessionRepo.GetSessionEvaluations(ctx, job.SessionID); listErr == nil {
 			for _, evaluation := range evaluations {
 				if evaluation.ID == job.EvaluationID {

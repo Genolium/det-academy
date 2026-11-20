@@ -41,64 +41,74 @@ func (s *CertificateService) GetByUserID(ctx context.Context, userID string) ([]
 }
 
 func (s *CertificateService) IssueCertificate(ctx context.Context, sessionID, userID string) (*models.Certificate, error) {
-	session, err := s.sessionRepo.GetByID(ctx, sessionID)
-	if err != nil {
-		return nil, errors.New("session not found")
-	}
+	var cert *models.Certificate
+	var opErr error
+	lockErr := s.sessionRepo.WithSessionLock(ctx, sessionID, func() error {
+		session, err := s.sessionRepo.GetByID(ctx, sessionID)
+		if err != nil {
+			opErr = errors.New("session not found")
+			return opErr
+		}
 
-	if session.UserID != userID {
-		return nil, errors.New("access denied: cannot issue certificate for another user's session")
-	}
+		if session.UserID != userID {
+			opErr = errors.New("access denied: cannot issue certificate for another user's session")
+			return opErr
+		}
 
-	if session.Status != "COMPLETED" || session.OverallScore == nil {
-		return nil, errors.New("cannot issue certificate for incomplete session")
-	}
-	if session.Mode != "full" {
-		return nil, errors.New("certificates are only available for full mock tests")
-	}
+		if eligible, reason := CheckCertificateEligibility(ctx, s.sessionRepo, s.theoryRepo, session); !eligible {
+			opErr = errors.New(reason)
+			return opErr
+		}
 
-	if *session.OverallScore < 105 {
-		return nil, errors.New("score must be at least 105 to receive a certificate")
-	}
+		// Check if already issued
+		existing, err := s.certRepo.GetBySessionID(ctx, sessionID)
+		if err == nil && existing != nil {
+			cert = existing
+			return nil
+		}
 
-	completedLessons, err := s.theoryRepo.GetUserProgress(ctx, session.UserID)
-	if err != nil || len(ValidCompletedLessons(completedLessons)) < TotalTheoryLessons {
-		return nil, errors.New("all 13 theory lessons must be completed to receive a certificate")
-	}
+		if session.ReadingScore == nil || session.ListeningScore == nil || session.WritingScore == nil || session.SpeakingScore == nil ||
+			session.LiteracyScore == nil || session.ComprehensionScore == nil || session.ProductionScore == nil || session.ConversationScore == nil {
+			opErr = errors.New("cannot issue certificate: session is missing one or more skill scores")
+			return opErr
+		}
+		certID := newCertificateID()
+		created := &models.Certificate{
+			ID:                 certID,
+			UserID:             session.UserID,
+			TestSessionID:      session.ID,
+			CandidateName:      session.CandidateName,
+			OverallScore:       *session.OverallScore,
+			ReadingScore:       *session.ReadingScore,
+			ListeningScore:     *session.ListeningScore,
+			WritingScore:       *session.WritingScore,
+			SpeakingScore:      *session.SpeakingScore,
+			LiteracyScore:      *session.LiteracyScore,
+			ComprehensionScore: *session.ComprehensionScore,
+			ProductionScore:    *session.ProductionScore,
+			ConversationScore:  *session.ConversationScore,
+			IssuedAt:           time.Now(),
+			PDFURL:             fmt.Sprintf("/api/v1/certificates/%s/pdf", certID),
+			IsVerified:         true,
+		}
 
-	// Check if already issued
-	existing, err := s.certRepo.GetBySessionID(ctx, sessionID)
-	if err == nil && existing != nil {
-		return existing, nil
-	}
+		if err := s.certRepo.Create(ctx, created); err != nil {
+			if existing, getErr := s.certRepo.GetBySessionID(ctx, sessionID); getErr == nil && existing != nil {
+				cert = existing
+				return nil
+			}
+			opErr = err
+			return opErr
+		}
 
-	if session.ReadingScore == nil || session.ListeningScore == nil || session.WritingScore == nil || session.SpeakingScore == nil ||
-		session.LiteracyScore == nil || session.ComprehensionScore == nil || session.ProductionScore == nil || session.ConversationScore == nil {
-		return nil, errors.New("cannot issue certificate: session is missing one or more skill scores")
+		cert = created
+		return nil
+	})
+	if lockErr != nil && opErr == nil {
+		return nil, lockErr
 	}
-	certID := newCertificateID()
-	cert := &models.Certificate{
-		ID:                 certID,
-		UserID:             session.UserID,
-		TestSessionID:      session.ID,
-		CandidateName:      session.CandidateName,
-		OverallScore:       *session.OverallScore,
-		ReadingScore:       *session.ReadingScore,
-		ListeningScore:     *session.ListeningScore,
-		WritingScore:       *session.WritingScore,
-		SpeakingScore:      *session.SpeakingScore,
-		LiteracyScore:      *session.LiteracyScore,
-		ComprehensionScore: *session.ComprehensionScore,
-		ProductionScore:    *session.ProductionScore,
-		ConversationScore:  *session.ConversationScore,
-		IssuedAt:           time.Now(),
-		PDFURL:             fmt.Sprintf("/api/v1/certificates/%s/pdf", certID),
-		IsVerified:         true,
+	if opErr != nil {
+		return nil, opErr
 	}
-
-	if err := s.certRepo.Create(ctx, cert); err != nil {
-		return nil, err
-	}
-
 	return cert, nil
 }

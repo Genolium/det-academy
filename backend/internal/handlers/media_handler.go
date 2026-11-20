@@ -1,8 +1,11 @@
 package handlers
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"math"
 	"net/http"
@@ -68,18 +71,25 @@ func (h *MediaHandler) UploadAudio(w http.ResponseWriter, r *http.Request) {
 		defer func() {
 			if limitConsumed {
 				// The request failed validation before producing a response;
-				// failed retries must not burn the learner's daily allowance.
-				h.limits.Refund(r.Context(), service.LimitScopeSpeaking, RequestIP(r), RequestDeviceHash(r))
+				// use WithoutCancel so a client disconnect does not drop the refund.
+				refundCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 3*time.Second)
+				defer cancel()
+				h.limits.Refund(refundCtx, service.LimitScopeSpeaking, RequestIP(r), RequestDeviceHash(r))
 			}
 		}()
 	}
 
-	// 25MB limit on audio upload
+	// 25MB limit on audio upload; spill payloads over 2MB to disk and clean up temp files.
 	r.Body = http.MaxBytesReader(w, r.Body, 25<<20)
-	if err := r.ParseMultipartForm(25 << 20); err != nil {
+	if err := r.ParseMultipartForm(2 << 20); err != nil {
 		RespondError(w, http.StatusBadRequest, "File size exceeds 25MB limit")
 		return
 	}
+	defer func() {
+		if r.MultipartForm != nil {
+			_ = r.MultipartForm.RemoveAll()
+		}
+	}()
 
 	file, fileHeader, err := r.FormFile("audio")
 	if err != nil {
@@ -91,11 +101,31 @@ func (h *MediaHandler) UploadAudio(w http.ResponseWriter, r *http.Request) {
 	questionID := r.FormValue("questionId")
 	transcript := strings.TrimSpace(r.FormValue("transcript"))
 	var durationSec float64
-	if durStr := r.FormValue("durationSec"); durStr != "" {
-		if d, err := strconv.ParseFloat(durStr, 64); err == nil {
-			durationSec = d
+	if durStr := strings.TrimSpace(r.FormValue("durationSec")); durStr != "" {
+		d, err := strconv.ParseFloat(durStr, 64)
+		if err != nil || math.IsNaN(d) || math.IsInf(d, 0) || d < 0 || d > 600 {
+			RespondError(w, http.StatusBadRequest, "Invalid audio duration")
+			return
 		}
+		durationSec = d
 	}
+
+	header := make([]byte, 16)
+	headerLen, readErr := io.ReadFull(file, header)
+	if readErr != nil && !errors.Is(readErr, io.ErrUnexpectedEOF) && !errors.Is(readErr, io.EOF) {
+		RespondError(w, http.StatusBadRequest, "Failed to read uploaded audio file")
+		return
+	}
+	header = header[:headerLen]
+	if headerLen == 0 {
+		RespondError(w, http.StatusBadRequest, "Uploaded audio file is empty (0 bytes)")
+		return
+	}
+	if !isSupportedAudioHeader(header) {
+		RespondError(w, http.StatusBadRequest, "Unsupported or invalid audio file format")
+		return
+	}
+	audioStream := io.MultiReader(bytes.NewReader(header), file)
 
 	// Word-level clarity feedback computed in the browser. It is display-only
 	// and must never influence the score; an invalid payload is ignored rather
@@ -124,7 +154,7 @@ func (h *MediaHandler) UploadAudio(w http.ResponseWriter, r *http.Request) {
 	// The public filename is derived only from a server-generated UUID. Never
 	// build a filesystem path from sessionID/questionID supplied by a client.
 	cleanFilename := assetID + ext
-	targetPath, writtenBytes, err := h.store.Put(cleanFilename, file)
+	targetPath, writtenBytes, err := h.store.Put(cleanFilename, audioStream)
 	if err != nil {
 		if errors.Is(err, os.ErrInvalid) {
 			RespondError(w, http.StatusBadRequest, "Uploaded audio file is empty (0 bytes)")
@@ -203,7 +233,12 @@ func (h *MediaHandler) ServeAudio(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	filePath := asset.FilePath
+	root := filepath.Clean(h.store.Root())
+	filePath := filepath.Clean(asset.FilePath)
+	if !strings.HasPrefix(filePath, root+string(os.PathSeparator)) {
+		RespondError(w, http.StatusNotFound, "Audio file not found")
+		return
+	}
 	info, err := os.Stat(filePath)
 	if err != nil || info.IsDir() {
 		RespondError(w, http.StatusNotFound, "Audio file not found")
@@ -236,6 +271,28 @@ func minF(a, b float64) float64 {
 	return math.Min(a, b)
 }
 
+func isSupportedAudioHeader(header []byte) bool {
+	if len(header) >= 4 && header[0] == 0x1A && header[1] == 0x45 && header[2] == 0xDF && header[3] == 0xA3 {
+		return true // WebM / EBML
+	}
+	if len(header) >= 4 && string(header[:4]) == "OggS" {
+		return true // Ogg / OggOpus
+	}
+	if len(header) >= 12 && string(header[:4]) == "RIFF" && string(header[8:12]) == "WAVE" {
+		return true // WAV
+	}
+	if len(header) >= 8 && string(header[4:8]) == "ftyp" {
+		return true // MP4 / M4A container
+	}
+	if len(header) >= 3 && string(header[:3]) == "ID3" {
+		return true // MP3 with ID3 tag
+	}
+	if len(header) >= 2 && header[0] == 0xFF && (header[1]&0xE0) == 0xE0 {
+		return true // MPEG ADTS / MP3 frame sync
+	}
+	return false
+}
+
 // DeleteSessionAudio removes the audio recordings of an attempt. The rows are
 // deleted first; files are removed only when they live inside the upload
 // directory, so a corrupt path can never delete an unrelated file.
@@ -253,6 +310,10 @@ func (h *MediaHandler) DeleteSessionAudio(w http.ResponseWriter, r *http.Request
 
 	paths, err := h.catService.DeleteSessionAudioAssets(r.Context(), sessionID, userID)
 	if err != nil {
+		if errors.Is(err, service.ErrSessionNotCompleted) {
+			RespondError(w, http.StatusConflict, err.Error())
+			return
+		}
 		RespondError(w, http.StatusForbidden, "Session does not belong to user")
 		return
 	}

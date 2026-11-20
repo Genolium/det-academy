@@ -348,7 +348,7 @@ func TestSpeakingAudioUploadConsumesIPLimit(t *testing.T) {
 		if err != nil {
 			t.Fatalf("create multipart file: %v", err)
 		}
-		_, _ = part.Write([]byte("fake audio bytes"))
+		_, _ = part.Write([]byte("\x1a\x45\xdf\xa3fake audio bytes"))
 		_ = writer.WriteField("questionId", questionID)
 		_ = writer.Close()
 

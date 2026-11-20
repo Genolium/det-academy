@@ -21,7 +21,7 @@ func uploadIntegrityAudio(t *testing.T, r http.Handler, token, sessionID, questi
 	if err != nil {
 		t.Fatalf("create form file: %v", err)
 	}
-	_, _ = part.Write([]byte("FAKE_WEBM_AUDIO_DATA_FOR_INTEGRITY_TEST"))
+	_, _ = part.Write([]byte("\x1a\x45\xdf\xa3FAKE_WEBM_AUDIO_DATA_FOR_INTEGRITY_TEST"))
 	_ = writer.WriteField("questionId", questionID)
 	_ = writer.WriteField("transcript", "This is a spoken answer used only for an integrity test.")
 	_ = writer.WriteField("durationSec", "5")

@@ -31,8 +31,9 @@ func firstSentence(text string) string {
 	if index := strings.IndexAny(text, ".!?"); index >= 0 && index+1 <= len(text) {
 		return strings.TrimSpace(text[:index+1])
 	}
-	if len(text) > 160 {
-		return text[:160] + "…"
+	runes := []rune(text)
+	if len(runes) > 160 {
+		return string(runes[:160]) + "…"
 	}
 	return text
 }
@@ -86,24 +87,29 @@ func BuildSpeakingRubric(result *models.EvaluationResult, transcript string) {
 		accuracy = 0.5
 	}
 
+	fluencyScore := roundRubric(fluency)
+	lexicalScore := roundRubric(lexical)
+	relevanceScore := roundRubric(relevance)
+	accuracyScore := roundRubric(accuracy)
+
 	criteria := []models.RubricCriterion{
 		{
-			Key: "fluency", Label: "Беглость и темп", Score: roundRubric(fluency), Band: rubricBand(fluency),
+			Key: "fluency", Label: "Беглость и темп", Score: fluencyScore, Band: rubricBand(fluencyScore),
 			Evidence:   fmt.Sprintf("Темп: %d сл/мин, паузы: %d%%, слов-заполнителей: %d.", int(math.Round(wpm)), int(math.Round(result.PauseRatio*100)), result.FillerCount),
 			Suggestion: "Держите темп 110–160 сл/мин и делайте паузы на границах идей, а не внутри фраз.",
 		},
 		{
-			Key: "lexical", Label: "Лексика", Score: roundRubric(lexical), Band: rubricBand(lexical),
+			Key: "lexical", Label: "Лексика", Score: lexicalScore, Band: rubricBand(lexicalScore),
 			Evidence:   fmt.Sprintf("Разнообразие: %d%%, академических слов: %d.", int(math.Round(result.LexicalDiversity*100)), len(result.AcademicWords)),
 			Suggestion: "Добавьте 2–3 точных академических слова и один синоним вместо повтора.",
 		},
 		{
-			Key: "relevance", Label: "Соответствие заданию", Score: roundRubric(relevance), Band: rubricBand(relevance),
+			Key: "relevance", Label: "Соответствие заданию", Score: relevanceScore, Band: rubricBand(relevanceScore),
 			Evidence:   quote,
 			Suggestion: "В первом предложении прямо ответьте на вопрос задания, затем приведите пример.",
 		},
 		{
-			Key: "accuracy", Label: "Точность и структура", Score: roundRubric(accuracy), Band: rubricBand(accuracy),
+			Key: "accuracy", Label: "Точность и структура", Score: accuracyScore, Band: rubricBand(accuracyScore),
 			Evidence:   quote,
 			Suggestion: "Проверьте согласование времён и добавьте один связующий маркер (however, therefore, for example).",
 		},

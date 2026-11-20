@@ -4,9 +4,23 @@ import (
 	"encoding/json"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"det-academy-backend/internal/models"
 )
+
+func normalizeSentenceText(value string) string {
+	var b strings.Builder
+	b.Grow(len(value))
+	for _, r := range strings.ToLower(value) {
+		if unicode.IsLetter(r) || unicode.IsNumber(r) || unicode.IsSpace(r) {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte(' ')
+		}
+	}
+	return strings.Join(strings.Fields(b.String()), " ")
+}
 
 // GradeClosedItem scores a selected-response item from the answer key.
 // Open-ended writing/speaking types return handled=false so the caller can
@@ -97,12 +111,12 @@ func GradeClosedItem(q *models.Question, userResponse json.RawMessage) (isCorrec
 		var userObj struct {
 			Input string `json:"input"`
 		}
-		if err := json.Unmarshal(userResponse, &userObj); err == nil && userObj.Input != "" {
+		if err := json.Unmarshal(userResponse, &userObj); err == nil {
 			userText = userObj.Input
 		} else if err := json.Unmarshal(userResponse, &userText); err != nil {
 			userText = strings.Trim(trimmedResponse, `"'`)
 		}
-		sim := StringSimilarity(userText, expected)
+		sim := StringSimilarity(normalizeSentenceText(userText), normalizeSentenceText(expected))
 		return sim >= 0.85, sim, true
 
 	case "C_TEST":
@@ -183,9 +197,18 @@ func GradeClosedItem(q *models.Question, userResponse json.RawMessage) (isCorrec
 		}
 		highlightCorrect := normalizeSentence(highlightExpected)
 		highlightUser := normalizeSentence(ur.HighlightSentence)
-		if highlightUser != "" && highlightCorrect != "" &&
-			(strings.Contains(highlightCorrect, highlightUser) || strings.Contains(highlightUser, highlightCorrect)) {
-			correct++
+		if highlightUser != "" && highlightCorrect != "" {
+			userLen := len([]rune(highlightUser))
+			correctLen := len([]rune(highlightCorrect))
+			minLen, maxLen := userLen, correctLen
+			if minLen > maxLen {
+				minLen, maxLen = maxLen, minLen
+			}
+			lengthRatio := float64(minLen) / float64(maxLen)
+			containsMatch := strings.Contains(highlightCorrect, highlightUser) || strings.Contains(highlightUser, highlightCorrect)
+			if highlightUser == highlightCorrect || (containsMatch && lengthRatio >= 0.70) {
+				correct++
+			}
 		}
 		score = float64(correct) / float64(subtaskCount)
 		return score >= 0.75, score, true

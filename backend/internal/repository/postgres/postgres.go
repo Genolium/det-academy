@@ -527,11 +527,11 @@ type SessionRepo struct{ db *sql.DB }
 func (r *SessionRepo) Create(ctx context.Context, s *models.TestSession) error {
 	query := `
 		INSERT INTO test_sessions (
-			id, user_id, candidate_name, status, current_stage, stage_name, difficulty_level,
+			id, user_id, candidate_name, status, current_stage, stage_name, difficulty_level, theta,
 			mode, reading_score, listening_score, writing_score, speaking_score,
 			deadline_at, blueprint_version, scoring_version, content_snapshot, created_at
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
 	`
 	bpVersion := s.BlueprintVersion
 	if bpVersion == "" {
@@ -546,7 +546,7 @@ func (r *SessionRepo) Create(ctx context.Context, s *models.TestSession) error {
 		snapshot = []byte(`{}`)
 	}
 	_, err := r.db.ExecContext(ctx, query,
-		s.ID, s.UserID, s.CandidateName, s.Status, s.CurrentStage, s.StageName, s.DifficultyLevel,
+		s.ID, s.UserID, s.CandidateName, s.Status, s.CurrentStage, s.StageName, s.DifficultyLevel, s.Theta,
 		envOrDefaultMode(s.Mode), s.ReadingScore, s.ListeningScore, s.WritingScore, s.SpeakingScore,
 		s.DeadlineAt, bpVersion, scVersion, snapshot, s.CreatedAt,
 	)
@@ -555,7 +555,7 @@ func (r *SessionRepo) Create(ctx context.Context, s *models.TestSession) error {
 
 func (r *SessionRepo) GetByID(ctx context.Context, id string) (*models.TestSession, error) {
 	query := `
-		SELECT id, user_id, candidate_name, status, current_stage, stage_name, difficulty_level,
+		SELECT id, user_id, candidate_name, status, current_stage, stage_name, difficulty_level, COALESCE(theta, 0.0),
 		       COALESCE(mode, 'full'),
 		       COALESCE(blueprint_version, '2026.1'),
 		       COALESCE(scoring_version, 'irt-2pl-v2'),
@@ -568,7 +568,7 @@ func (r *SessionRepo) GetByID(ctx context.Context, id string) (*models.TestSessi
 	var s models.TestSession
 	var snapshotBytes []byte
 	err := r.db.QueryRowContext(ctx, query, id).Scan(
-		&s.ID, &s.UserID, &s.CandidateName, &s.Status, &s.CurrentStage, &s.StageName, &s.DifficultyLevel,
+		&s.ID, &s.UserID, &s.CandidateName, &s.Status, &s.CurrentStage, &s.StageName, &s.DifficultyLevel, &s.Theta,
 		&s.Mode, &s.BlueprintVersion, &s.ScoringVersion, &snapshotBytes,
 		&s.OverallScore, &s.ReadingScore, &s.ListeningScore, &s.WritingScore, &s.SpeakingScore,
 		&s.LiteracyScore, &s.ComprehensionScore, &s.ProductionScore, &s.ConversationScore,
@@ -584,18 +584,18 @@ func (r *SessionRepo) GetByID(ctx context.Context, id string) (*models.TestSessi
 func (r *SessionRepo) Update(ctx context.Context, s *models.TestSession) error {
 	query := `
 		UPDATE test_sessions
-		SET status = $1, current_stage = $2, stage_name = $3, difficulty_level = $4,
-		    overall_score = $5, reading_score = $6, listening_score = $7, writing_score = $8, speaking_score = $9,
-		    literacy_score = $10, comprehension_score = $11, production_score = $12, conversation_score = $13,
-		    deadline_at = $14, content_snapshot = $15, completed_at = $16
-		WHERE id = $17
+		SET status = $1, current_stage = $2, stage_name = $3, difficulty_level = $4, theta = $5,
+		    overall_score = $6, reading_score = $7, listening_score = $8, writing_score = $9, speaking_score = $10,
+		    literacy_score = $11, comprehension_score = $12, production_score = $13, conversation_score = $14,
+		    deadline_at = $15, content_snapshot = $16, completed_at = $17
+		WHERE id = $18
 	`
 	snapshot := s.ContentSnapshot
 	if len(snapshot) == 0 {
 		snapshot = []byte(`{}`)
 	}
 	_, err := r.db.ExecContext(ctx, query,
-		s.Status, s.CurrentStage, s.StageName, s.DifficultyLevel,
+		s.Status, s.CurrentStage, s.StageName, s.DifficultyLevel, s.Theta,
 		s.OverallScore, s.ReadingScore, s.ListeningScore, s.WritingScore, s.SpeakingScore,
 		s.LiteracyScore, s.ComprehensionScore, s.ProductionScore, s.ConversationScore,
 		s.DeadlineAt, snapshot, s.CompletedAt, s.ID,
@@ -799,7 +799,7 @@ func (r *SessionRepo) GetSessionResponses(ctx context.Context, sessionID string)
 }
 
 func (r *SessionRepo) GetUserSessions(ctx context.Context, userID string) ([]models.TestSession, error) {
-	query := `SELECT id, user_id, candidate_name, status, current_stage, stage_name, difficulty_level, COALESCE(mode, 'full'), overall_score, reading_score, listening_score, writing_score, speaking_score, literacy_score, comprehension_score, production_score, conversation_score, deadline_at, created_at, completed_at FROM test_sessions WHERE user_id = $1 ORDER BY created_at DESC`
+	query := `SELECT id, user_id, candidate_name, status, current_stage, stage_name, difficulty_level, COALESCE(theta, 0.0), COALESCE(mode, 'full'), overall_score, reading_score, listening_score, writing_score, speaking_score, literacy_score, comprehension_score, production_score, conversation_score, deadline_at, created_at, completed_at FROM test_sessions WHERE user_id = $1 ORDER BY created_at DESC`
 	rows, err := r.db.QueryContext(ctx, query, userID)
 	if err != nil {
 		return nil, err
@@ -809,7 +809,7 @@ func (r *SessionRepo) GetUserSessions(ctx context.Context, userID string) ([]mod
 	var sessions []models.TestSession
 	for rows.Next() {
 		var s models.TestSession
-		if err := rows.Scan(&s.ID, &s.UserID, &s.CandidateName, &s.Status, &s.CurrentStage, &s.StageName, &s.DifficultyLevel, &s.Mode, &s.OverallScore, &s.ReadingScore, &s.ListeningScore, &s.WritingScore, &s.SpeakingScore, &s.LiteracyScore, &s.ComprehensionScore, &s.ProductionScore, &s.ConversationScore, &s.DeadlineAt, &s.CreatedAt, &s.CompletedAt); err != nil {
+		if err := rows.Scan(&s.ID, &s.UserID, &s.CandidateName, &s.Status, &s.CurrentStage, &s.StageName, &s.DifficultyLevel, &s.Theta, &s.Mode, &s.OverallScore, &s.ReadingScore, &s.ListeningScore, &s.WritingScore, &s.SpeakingScore, &s.LiteracyScore, &s.ComprehensionScore, &s.ProductionScore, &s.ConversationScore, &s.DeadlineAt, &s.CreatedAt, &s.CompletedAt); err != nil {
 			return nil, err
 		}
 		sessions = append(sessions, s)
@@ -818,7 +818,7 @@ func (r *SessionRepo) GetUserSessions(ctx context.Context, userID string) ([]mod
 }
 
 func (r *SessionRepo) ListRecent(ctx context.Context, limit int) ([]models.TestSession, error) {
-	query := `SELECT id, user_id, candidate_name, status, current_stage, stage_name, difficulty_level, COALESCE(mode, 'full'), overall_score, reading_score, listening_score, writing_score, speaking_score, literacy_score, comprehension_score, production_score, conversation_score, deadline_at, created_at, completed_at FROM test_sessions ORDER BY created_at DESC LIMIT $1`
+	query := `SELECT id, user_id, candidate_name, status, current_stage, stage_name, difficulty_level, COALESCE(theta, 0.0), COALESCE(mode, 'full'), overall_score, reading_score, listening_score, writing_score, speaking_score, literacy_score, comprehension_score, production_score, conversation_score, deadline_at, created_at, completed_at FROM test_sessions ORDER BY created_at DESC LIMIT $1`
 	rows, err := r.db.QueryContext(ctx, query, limit)
 	if err != nil {
 		return nil, err
@@ -828,12 +828,12 @@ func (r *SessionRepo) ListRecent(ctx context.Context, limit int) ([]models.TestS
 	var sessions []models.TestSession
 	for rows.Next() {
 		var s models.TestSession
-		if err := rows.Scan(&s.ID, &s.UserID, &s.CandidateName, &s.Status, &s.CurrentStage, &s.StageName, &s.DifficultyLevel, &s.Mode, &s.OverallScore, &s.ReadingScore, &s.ListeningScore, &s.WritingScore, &s.SpeakingScore, &s.LiteracyScore, &s.ComprehensionScore, &s.ProductionScore, &s.ConversationScore, &s.DeadlineAt, &s.CreatedAt, &s.CompletedAt); err != nil {
+		if err := rows.Scan(&s.ID, &s.UserID, &s.CandidateName, &s.Status, &s.CurrentStage, &s.StageName, &s.DifficultyLevel, &s.Theta, &s.Mode, &s.OverallScore, &s.ReadingScore, &s.ListeningScore, &s.WritingScore, &s.SpeakingScore, &s.LiteracyScore, &s.ComprehensionScore, &s.ProductionScore, &s.ConversationScore, &s.DeadlineAt, &s.CreatedAt, &s.CompletedAt); err != nil {
 			return nil, err
 		}
 		sessions = append(sessions, s)
 	}
-	return sessions, nil
+	return sessions, rows.Err()
 }
 
 func (r *SessionRepo) CountUserSessionsSince(ctx context.Context, userID string, since time.Time) (int, error) {
@@ -911,7 +911,7 @@ func (r *SessionRepo) SaveEvaluation(ctx context.Context, eval *models.Evaluatio
 			audio_url, transcript, transcript_source, provider, evaluator_version,
 			feedback_status, feedback, evidence_spans, retry_count, last_error,
 			speech_rate, pause_ratio, pause_count, filler_count, pronunciation_stability, pauses,
-			pronunciation, created_at
+			pronunciation, rubric, next_action, created_at
 		) VALUES (
 			$1, NULLIF($2, '')::uuid, $3, $4, $5, $6, $7,
 			$8, $9, $10, $11, $12,
@@ -919,7 +919,7 @@ func (r *SessionRepo) SaveEvaluation(ctx context.Context, eval *models.Evaluatio
 			$18, $19, $20, $21, $22,
 			$23, $24, $25, $26, $27,
 			$28, $29, $30, $31, $32, $33,
-			$34, $35
+			$34, $35, $36, $37
 		)
 		ON CONFLICT (id) DO UPDATE SET
 			status = EXCLUDED.status,
@@ -950,14 +950,41 @@ func (r *SessionRepo) SaveEvaluation(ctx context.Context, eval *models.Evaluatio
 			filler_count = EXCLUDED.filler_count,
 			pronunciation_stability = EXCLUDED.pronunciation_stability,
 			pauses = EXCLUDED.pauses,
-			pronunciation = EXCLUDED.pronunciation
+			pronunciation = EXCLUDED.pronunciation,
+			rubric = EXCLUDED.rubric,
+			next_action = EXCLUDED.next_action
 	`
-	academicJSON, _ := json.Marshal(eval.AcademicWords)
-	connectorsJSON, _ := json.Marshal(eval.Connectors)
-	recsJSON, _ := json.Marshal(eval.Recommendations)
-	evidenceJSON, _ := json.Marshal(eval.EvidenceSpans)
-	pausesJSON, _ := json.Marshal(eval.Pauses)
+	academicWords := eval.AcademicWords
+	if academicWords == nil {
+		academicWords = []string{}
+	}
+	connectors := eval.Connectors
+	if connectors == nil {
+		connectors = []string{}
+	}
+	recommendations := eval.Recommendations
+	if recommendations == nil {
+		recommendations = []string{}
+	}
+	evidenceSpans := eval.EvidenceSpans
+	if evidenceSpans == nil {
+		evidenceSpans = []models.EvidenceSpan{}
+	}
+	pauses := eval.Pauses
+	if pauses == nil {
+		pauses = []models.SpeechPause{}
+	}
+	rubric := eval.Rubric
+	if rubric == nil {
+		rubric = []models.RubricCriterion{}
+	}
+	academicJSON, _ := json.Marshal(academicWords)
+	connectorsJSON, _ := json.Marshal(connectors)
+	recsJSON, _ := json.Marshal(recommendations)
+	evidenceJSON, _ := json.Marshal(evidenceSpans)
+	pausesJSON, _ := json.Marshal(pauses)
 	pronunciationJSON, _ := json.Marshal(eval.Pronunciation)
+	rubricJSON, _ := json.Marshal(rubric)
 
 	_, err := r.db.ExecContext(ctx, query,
 		eval.ID, eval.ResponseID, eval.SessionID, eval.QuestionID, eval.QuestionType, eval.Status, eval.Score,
@@ -966,7 +993,7 @@ func (r *SessionRepo) SaveEvaluation(ctx context.Context, eval *models.Evaluatio
 		eval.AudioURL, eval.Transcript, eval.TranscriptSource, eval.Provider, eval.EvaluatorVersion,
 		eval.FeedbackStatus, eval.Feedback, evidenceJSON, eval.RetryCount, eval.LastError,
 		eval.SpeechRate, eval.PauseRatio, eval.PauseCount, eval.FillerCount, eval.PronunciationStability, pausesJSON,
-		pronunciationJSON, eval.CreatedAt,
+		pronunciationJSON, rubricJSON, eval.NextAction, eval.CreatedAt,
 	)
 	return err
 }
@@ -979,7 +1006,7 @@ func (r *SessionRepo) GetSessionEvaluations(ctx context.Context, sessionID strin
 		       audio_url, transcript, transcript_source, provider, evaluator_version,
 		       feedback_status, feedback, evidence_spans, retry_count, last_error,
 		       speech_rate, pause_ratio, pause_count, filler_count, pronunciation_stability, pauses,
-		       pronunciation, created_at
+		       pronunciation, COALESCE(rubric, '[]'::jsonb), COALESCE(next_action, ''), created_at
 		FROM evaluations WHERE session_id = $1 ORDER BY created_at ASC
 	`
 	rows, err := r.db.QueryContext(ctx, query, sessionID)
@@ -991,7 +1018,7 @@ func (r *SessionRepo) GetSessionEvaluations(ctx context.Context, sessionID strin
 	var evals []models.EvaluationResult
 	for rows.Next() {
 		var e models.EvaluationResult
-		var academicJSON, connectorsJSON, recsJSON, evidenceJSON, pausesJSON, pronunciationJSON []byte
+		var academicJSON, connectorsJSON, recsJSON, evidenceJSON, pausesJSON, pronunciationJSON, rubricJSON []byte
 		if err := rows.Scan(
 			&e.ID, &e.ResponseID, &e.SessionID, &e.QuestionID, &e.QuestionType, &e.Status, &e.Score,
 			&e.WordCount, &e.UniqueWords, &e.LexicalDiversity, &academicJSON, &connectorsJSON,
@@ -999,7 +1026,7 @@ func (r *SessionRepo) GetSessionEvaluations(ctx context.Context, sessionID strin
 			&e.AudioURL, &e.Transcript, &e.TranscriptSource, &e.Provider, &e.EvaluatorVersion,
 			&e.FeedbackStatus, &e.Feedback, &evidenceJSON, &e.RetryCount, &e.LastError,
 			&e.SpeechRate, &e.PauseRatio, &e.PauseCount, &e.FillerCount, &e.PronunciationStability, &pausesJSON,
-			&pronunciationJSON, &e.CreatedAt,
+			&pronunciationJSON, &rubricJSON, &e.NextAction, &e.CreatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1009,9 +1036,10 @@ func (r *SessionRepo) GetSessionEvaluations(ctx context.Context, sessionID strin
 		_ = json.Unmarshal(evidenceJSON, &e.EvidenceSpans)
 		_ = json.Unmarshal(pausesJSON, &e.Pauses)
 		_ = json.Unmarshal(pronunciationJSON, &e.Pronunciation)
+		_ = json.Unmarshal(rubricJSON, &e.Rubric)
 		evals = append(evals, e)
 	}
-	return evals, nil
+	return evals, rows.Err()
 }
 
 func (r *SessionRepo) UpdateEvaluation(ctx context.Context, eval *models.EvaluationResult) error {

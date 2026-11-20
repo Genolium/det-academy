@@ -3,6 +3,7 @@ package ai
 import (
 	"math"
 	"strings"
+	"unicode/utf8"
 )
 
 // maxNeuralDeviation bounds how far the model may move the score away from the
@@ -101,8 +102,8 @@ func alignEvidence(spans []Evidence, response string) []Evidence {
 			continue
 		}
 		span.Text = quote
-		span.Start = index
-		span.End = index + len(quote)
+		span.Start = utf8.RuneCountInString(response[:index])
+		span.End = span.Start + utf8.RuneCountInString(quote)
 		span.Label = strings.TrimSpace(span.Label)
 		out = append(out, span)
 		if len(out) == 5 {
@@ -136,8 +137,8 @@ func shortModelName(model string) string {
 		}
 	}
 	name = strings.TrimSuffix(name, "/latest")
-	if len(name) > 30 {
-		name = name[:30]
+	if runes := []rune(name); len(runes) > 30 {
+		name = string(runes[:30])
 	}
 	if name == "" {
 		name = "unknown"

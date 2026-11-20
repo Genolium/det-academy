@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"det-academy-backend/internal/models"
 	"github.com/google/uuid"
@@ -187,13 +188,14 @@ func SplitSentences(text string) []string {
 	return sentences
 }
 
-// EvaluateWriting assesses written responses (WRITE_PHOTO, INTERACTIVE_WRITING, WRITING_SAMPLE).
+// buildEvidenceSpans locates repeated words in learner text using rune offsets.
 func buildEvidenceSpans(text string) []models.EvidenceSpan {
 	spans := []models.EvidenceSpan{}
 	lower := strings.ToLower(text)
+	origRunes := []rune(text)
 	counts := map[string]int{}
 	for _, word := range TokenizeWords(text) {
-		if len(word) < 4 {
+		if utf8.RuneCountInString(word) < 4 {
 			continue
 		}
 		counts[strings.ToLower(word)]++
@@ -202,12 +204,17 @@ func buildEvidenceSpans(text string) []models.EvidenceSpan {
 		if count < 3 {
 			continue
 		}
-		offset := strings.Index(lower, word)
-		if offset >= 0 {
+		byteOffset := strings.Index(lower, word)
+		if byteOffset >= 0 {
+			startRune := utf8.RuneCountInString(lower[:byteOffset])
+			endRune := startRune + utf8.RuneCountInString(word)
+			if endRune > len(origRunes) {
+				continue
+			}
 			spans = append(spans, models.EvidenceSpan{
-				Start:      offset,
-				End:        offset + len(word),
-				Text:       text[offset : offset+len(word)],
+				Start:      startRune,
+				End:        endRune,
+				Text:       string(origRunes[startRune:endRune]),
 				Label:      "repeated_word",
 				Suggestion: "Разнообразьте лексику: слово повторяется несколько раз.",
 			})
@@ -465,7 +472,7 @@ func (e *Evaluator) EvaluateSpeaking(sessionID, questionID, qType string, transc
 	}
 
 	// 2. Insufficient speech check
-	if wordCount < 5 && durationSec < 10.0 {
+	if wordCount < 5 {
 		result.Status = "INSUFFICIENT"
 		result.Score = 0.05
 		result.CEFRLevel = "A1"
@@ -499,9 +506,11 @@ func (e *Evaluator) EvaluateSpeaking(sessionID, questionID, qType string, transc
 		result.LexicalDiversity = float64(result.UniqueWords) / float64(wordCount)
 	}
 
-	// Detect academic words
+	// Detect academic words (deduplicated)
+	academicFound := make(map[string]bool)
 	for _, w := range words {
-		if AcademicWordList[w] {
+		if AcademicWordList[w] && !academicFound[w] {
+			academicFound[w] = true
 			result.AcademicWords = append(result.AcademicWords, w)
 		}
 	}

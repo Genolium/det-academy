@@ -1539,7 +1539,7 @@ func TestSpeakingAudioUploadAndEvaluation(t *testing.T) {
 		t.Fatalf("failed to create form file: %v", err)
 	}
 	// Simulate recorded webm bytes
-	audioData := []byte("FAKE_WEBM_AUDIO_DATA_FOR_SPEAKING_TEST_1234567890")
+	audioData := []byte("\x1a\x45\xdf\xa3FAKE_WEBM_AUDIO_DATA_FOR_SPEAKING_TEST_1234567890")
 	_, _ = part.Write(audioData)
 
 	_ = writer.WriteField("questionId", speakingQuestionID)

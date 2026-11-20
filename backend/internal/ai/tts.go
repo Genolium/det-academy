@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // TTSProvider synthesises speech and returns the audio bytes and MIME type.
@@ -288,19 +289,23 @@ func splitText(text string, limit int) []string {
 	remaining := text
 	for len([]rune(remaining)) > limit {
 		runes := []rune(remaining)
+		window := string(runes[:limit])
 		cut := -1
-		// Prefer the last sentence end inside the window.
+		// Prefer the last sentence end inside the window (converting byte idx to rune offset).
 		for _, mark := range []string{". ", "! ", "? ", "; ", ": "} {
-			if idx := strings.LastIndex(string(runes[:limit]), mark); idx >= 0 {
-				if idx+1 > cut {
-					cut = idx + 1
+			if idx := strings.LastIndex(window, mark); idx >= 0 {
+				runeCut := utf8.RuneCountInString(window[:idx]) + 1
+				if runeCut > cut {
+					cut = runeCut
 				}
 			}
 		}
 		if cut < limit/3 {
 			// Fall back to the last word boundary.
-			if idx := strings.LastIndex(string(runes[:limit]), " "); idx >= limit/3 {
-				cut = idx
+			if idx := strings.LastIndex(window, " "); idx >= 0 {
+				if runeCut := utf8.RuneCountInString(window[:idx]); runeCut >= limit/3 {
+					cut = runeCut
+				}
 			}
 		}
 		if cut <= 0 {
