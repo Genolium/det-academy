@@ -17,7 +17,18 @@ test.describe('Wave 3G features', () => {
     });
     await mockApi(page);
 
-    const cohorts = [
+    const cohorts: Array<{
+      id: string;
+      teacherId: string;
+      name: string;
+      joinCode: string;
+      description: string;
+      createdAt: string;
+      studentCount: number;
+      activeWeekCount: number;
+      assignmentCount: number;
+      averageScore?: number;
+    }> = [
       {
         id: 'cohort-1',
         teacherId: 'user-a',
