@@ -7,6 +7,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -1691,6 +1692,49 @@ func (r *questionMemoryRepo) Delete(ctx context.Context, id string) error {
 	r.s.mu.Lock()
 	defer r.s.mu.Unlock()
 	delete(r.s.questions, id)
+	return nil
+}
+
+func (r *questionMemoryRepo) RecordItemOutcome(ctx context.Context, id string, correct bool, candidateTheta float64) error {
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	q, ok := r.s.questions[id]
+	if !ok {
+		return nil
+	}
+	q.ExposureCount++
+	if correct {
+		q.CorrectCount++
+	}
+	if q.ExposureCount >= 20 {
+		p := float64(q.CorrectCount) / float64(q.ExposureCount)
+		if p < 0.05 {
+			p = 0.05
+		} else if p > 0.95 {
+			p = 0.95
+		}
+		a := 1.2
+		if q.IrtA != nil && *q.IrtA > 0.4 {
+			a = *q.IrtA
+		}
+		priorB := 0.0
+		if q.IrtB != nil {
+			priorB = *q.IrtB
+		}
+		empB := candidateTheta - math.Log(p/(1.0-p))/(1.702*a)
+		if empB < -2.8 {
+			empB = -2.8
+		} else if empB > 2.8 {
+			empB = 2.8
+		}
+		updated := 0.9*priorB + 0.1*empB
+		if updated < -2.8 {
+			updated = -2.8
+		} else if updated > 2.8 {
+			updated = 2.8
+		}
+		q.IrtB = &updated
+	}
 	return nil
 }
 

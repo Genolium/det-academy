@@ -75,6 +75,10 @@ CREATE TABLE IF NOT EXISTS questions (
     correct_answers JSONB NOT NULL,
     time_limit_sec INT NOT NULL,
     is_active BOOLEAN DEFAULT TRUE,
+    irt_b DOUBLE PRECISION,
+    irt_a DOUBLE PRECISION DEFAULT 1.2,
+    exposure_count INT NOT NULL DEFAULT 0,
+    correct_count INT NOT NULL DEFAULT 0,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -88,6 +92,7 @@ CREATE TABLE IF NOT EXISTS test_sessions (
     stage_name VARCHAR(50) NOT NULL DEFAULT 'READ_SELECT',
     difficulty_level VARCHAR(10) NOT NULL DEFAULT 'B1',
     theta DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    theta_se DOUBLE PRECISION NOT NULL DEFAULT 1.0,
     mode VARCHAR(20) NOT NULL DEFAULT 'full',
     overall_score INT,
     reading_score INT,

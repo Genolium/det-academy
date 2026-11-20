@@ -520,8 +520,30 @@ func (r *TheoryRepo) SetProgress(ctx context.Context, userID, lessonSlug string,
 
 type QuestionRepo struct{ db *sql.DB }
 
+func scanQuestion(scanner interface {
+	Scan(dest ...interface{}) error
+}) (models.Question, error) {
+	var q models.Question
+	var payloadBytes, correctBytes []byte
+	var irtB, irtA sql.NullFloat64
+	if err := scanner.Scan(&q.ID, &q.Type, &q.DifficultyBand, &payloadBytes, &correctBytes, &q.TimeLimitSec, &q.IsActive, &irtB, &irtA, &q.ExposureCount, &q.CorrectCount, &q.CreatedAt); err != nil {
+		return q, err
+	}
+	q.ContentPayload = payloadBytes
+	q.CorrectAnswers = correctBytes
+	if irtB.Valid {
+		v := irtB.Float64
+		q.IrtB = &v
+	}
+	if irtA.Valid {
+		v := irtA.Float64
+		q.IrtA = &v
+	}
+	return q, nil
+}
+
 func (r *QuestionRepo) ListByTypeAndDifficulty(ctx context.Context, qType, difficultyBand string) ([]models.Question, error) {
-	query := `SELECT id, type, difficulty_band, content_payload, correct_answers, time_limit_sec, is_active, created_at FROM questions WHERE is_active = true`
+	query := `SELECT id, type, difficulty_band, content_payload, correct_answers, time_limit_sec, is_active, irt_b, irt_a, exposure_count, correct_count, created_at FROM questions WHERE is_active = true`
 	var args []interface{}
 	idx := 1
 
@@ -544,35 +566,26 @@ func (r *QuestionRepo) ListByTypeAndDifficulty(ctx context.Context, qType, diffi
 
 	var questions []models.Question
 	for rows.Next() {
-		var q models.Question
-		var payloadBytes, correctBytes []byte
-		if err := rows.Scan(&q.ID, &q.Type, &q.DifficultyBand, &payloadBytes, &correctBytes, &q.TimeLimitSec, &q.IsActive, &q.CreatedAt); err != nil {
+		q, err := scanQuestion(rows)
+		if err != nil {
 			return nil, err
 		}
-		q.ContentPayload = payloadBytes
-		q.CorrectAnswers = correctBytes
 		questions = append(questions, q)
 	}
 	return questions, rows.Err()
 }
 
 func (r *QuestionRepo) GetByID(ctx context.Context, id string) (*models.Question, error) {
-	query := `SELECT id, type, difficulty_band, content_payload, correct_answers, time_limit_sec, is_active, created_at FROM questions WHERE id = $1`
-	var q models.Question
-	var payloadBytes, correctBytes []byte
-	err := execer(ctx, r.db).QueryRowContext(ctx, query, id).Scan(
-		&q.ID, &q.Type, &q.DifficultyBand, &payloadBytes, &correctBytes, &q.TimeLimitSec, &q.IsActive, &q.CreatedAt,
-	)
+	query := `SELECT id, type, difficulty_band, content_payload, correct_answers, time_limit_sec, is_active, irt_b, irt_a, exposure_count, correct_count, created_at FROM questions WHERE id = $1`
+	q, err := scanQuestion(execer(ctx, r.db).QueryRowContext(ctx, query, id))
 	if err != nil {
 		return nil, err
 	}
-	q.ContentPayload = payloadBytes
-	q.CorrectAnswers = correctBytes
 	return &q, nil
 }
 
 func (r *QuestionRepo) ListAllActive(ctx context.Context) ([]models.Question, error) {
-	query := `SELECT id, type, difficulty_band, content_payload, correct_answers, time_limit_sec, is_active, created_at FROM questions ORDER BY created_at DESC`
+	query := `SELECT id, type, difficulty_band, content_payload, correct_answers, time_limit_sec, is_active, irt_b, irt_a, exposure_count, correct_count, created_at FROM questions ORDER BY created_at DESC`
 	rows, err := execer(ctx, r.db).QueryContext(ctx, query)
 	if err != nil {
 		return nil, err
@@ -581,13 +594,10 @@ func (r *QuestionRepo) ListAllActive(ctx context.Context) ([]models.Question, er
 
 	var questions []models.Question
 	for rows.Next() {
-		var q models.Question
-		var payloadBytes, correctBytes []byte
-		if err := rows.Scan(&q.ID, &q.Type, &q.DifficultyBand, &payloadBytes, &correctBytes, &q.TimeLimitSec, &q.IsActive, &q.CreatedAt); err != nil {
+		q, err := scanQuestion(rows)
+		if err != nil {
 			return nil, err
 		}
-		q.ContentPayload = payloadBytes
-		q.CorrectAnswers = correctBytes
 		questions = append(questions, q)
 	}
 	return questions, rows.Err()
@@ -597,8 +607,36 @@ func (r *QuestionRepo) Create(ctx context.Context, q *models.Question) error {
 	if q.CreatedAt.IsZero() {
 		q.CreatedAt = time.Now().UTC()
 	}
-	query := `INSERT INTO questions (id, type, difficulty_band, content_payload, correct_answers, time_limit_sec, is_active, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`
-	_, err := execer(ctx, r.db).ExecContext(ctx, query, q.ID, q.Type, q.DifficultyBand, q.ContentPayload, q.CorrectAnswers, q.TimeLimitSec, q.IsActive, q.CreatedAt)
+	query := `INSERT INTO questions (id, type, difficulty_band, content_payload, correct_answers, time_limit_sec, is_active, irt_b, irt_a, exposure_count, correct_count, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`
+	_, err := execer(ctx, r.db).ExecContext(ctx, query, q.ID, q.Type, q.DifficultyBand, q.ContentPayload, q.CorrectAnswers, q.TimeLimitSec, q.IsActive, q.IrtB, q.IrtA, q.ExposureCount, q.CorrectCount, q.CreatedAt)
+	return err
+}
+
+func (r *QuestionRepo) RecordItemOutcome(ctx context.Context, id string, correct bool, candidateTheta float64) error {
+	inc := 0
+	if correct {
+		inc = 1
+	}
+	// Smoothly nudge empirical b once exposure_count reaches calibration threshold (>= 20)
+	query := `
+		UPDATE questions
+		SET exposure_count = exposure_count + 1,
+		    correct_count = correct_count + $2,
+		    irt_b = CASE
+		        WHEN exposure_count + 1 >= 20 THEN
+		            GREATEST(-2.8, LEAST(2.8,
+		                0.9 * COALESCE(irt_b, 0.0) + 0.1 * GREATEST(-2.8, LEAST(2.8,
+		                    $3 - LN(
+		                        GREATEST(0.05, LEAST(0.95, (correct_count + $2)::double precision / (exposure_count + 1)::double precision))
+		                        / (1.0 - GREATEST(0.05, LEAST(0.95, (correct_count + $2)::double precision / (exposure_count + 1)::double precision)))
+		                    ) / (1.702 * GREATEST(0.4, COALESCE(irt_a, 1.2)))
+		                ))
+		            ))
+		        ELSE irt_b
+		    END
+		WHERE id = $1
+	`
+	_, err := execer(ctx, r.db).ExecContext(ctx, query, id, inc, candidateTheta)
 	return err
 }
 
@@ -639,11 +677,11 @@ func (r *SessionRepo) Create(ctx context.Context, s *models.TestSession) error {
 	}
 	query := `
 		INSERT INTO test_sessions (
-			id, user_id, candidate_name, status, current_stage, stage_name, difficulty_level, theta,
+			id, user_id, candidate_name, status, current_stage, stage_name, difficulty_level, theta, theta_se,
 			mode, reading_score, listening_score, writing_score, speaking_score,
 			deadline_at, blueprint_version, scoring_version, content_snapshot, created_at
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
 	`
 	bpVersion := s.BlueprintVersion
 	if bpVersion == "" {
@@ -657,8 +695,12 @@ func (r *SessionRepo) Create(ctx context.Context, s *models.TestSession) error {
 	if len(snapshot) == 0 {
 		snapshot = []byte(`{}`)
 	}
+	thetaSE := s.ThetaSE
+	if thetaSE <= 0 {
+		thetaSE = 1.0
+	}
 	_, err := execer(ctx, r.db).ExecContext(ctx, query,
-		s.ID, s.UserID, s.CandidateName, s.Status, s.CurrentStage, s.StageName, s.DifficultyLevel, s.Theta,
+		s.ID, s.UserID, s.CandidateName, s.Status, s.CurrentStage, s.StageName, s.DifficultyLevel, s.Theta, thetaSE,
 		envOrDefaultMode(s.Mode), s.ReadingScore, s.ListeningScore, s.WritingScore, s.SpeakingScore,
 		s.DeadlineAt, bpVersion, scVersion, snapshot, s.CreatedAt,
 	)
@@ -667,7 +709,7 @@ func (r *SessionRepo) Create(ctx context.Context, s *models.TestSession) error {
 
 func (r *SessionRepo) GetByID(ctx context.Context, id string) (*models.TestSession, error) {
 	query := `
-		SELECT id, user_id, candidate_name, status, current_stage, stage_name, difficulty_level, COALESCE(theta, 0.0),
+		SELECT id, user_id, candidate_name, status, current_stage, stage_name, difficulty_level, COALESCE(theta, 0.0), COALESCE(theta_se, 1.0),
 		       COALESCE(mode, 'full'),
 		       COALESCE(blueprint_version, '2026.1'),
 		       COALESCE(scoring_version, 'irt-2pl-v2'),
@@ -680,7 +722,7 @@ func (r *SessionRepo) GetByID(ctx context.Context, id string) (*models.TestSessi
 	var s models.TestSession
 	var snapshotBytes []byte
 	err := execer(ctx, r.db).QueryRowContext(ctx, query, id).Scan(
-		&s.ID, &s.UserID, &s.CandidateName, &s.Status, &s.CurrentStage, &s.StageName, &s.DifficultyLevel, &s.Theta,
+		&s.ID, &s.UserID, &s.CandidateName, &s.Status, &s.CurrentStage, &s.StageName, &s.DifficultyLevel, &s.Theta, &s.ThetaSE,
 		&s.Mode, &s.BlueprintVersion, &s.ScoringVersion, &snapshotBytes,
 		&s.OverallScore, &s.ReadingScore, &s.ListeningScore, &s.WritingScore, &s.SpeakingScore,
 		&s.LiteracyScore, &s.ComprehensionScore, &s.ProductionScore, &s.ConversationScore,
@@ -696,18 +738,22 @@ func (r *SessionRepo) GetByID(ctx context.Context, id string) (*models.TestSessi
 func (r *SessionRepo) Update(ctx context.Context, s *models.TestSession) error {
 	query := `
 		UPDATE test_sessions
-		SET status = $1, current_stage = $2, stage_name = $3, difficulty_level = $4, theta = $5,
-		    overall_score = $6, reading_score = $7, listening_score = $8, writing_score = $9, speaking_score = $10,
-		    literacy_score = $11, comprehension_score = $12, production_score = $13, conversation_score = $14,
-		    deadline_at = $15, content_snapshot = $16, completed_at = $17
-		WHERE id = $18
+		SET status = $1, current_stage = $2, stage_name = $3, difficulty_level = $4, theta = $5, theta_se = $6,
+		    overall_score = $7, reading_score = $8, listening_score = $9, writing_score = $10, speaking_score = $11,
+		    literacy_score = $12, comprehension_score = $13, production_score = $14, conversation_score = $15,
+		    deadline_at = $16, content_snapshot = $17, completed_at = $18
+		WHERE id = $19
 	`
 	snapshot := s.ContentSnapshot
 	if len(snapshot) == 0 {
 		snapshot = []byte(`{}`)
 	}
+	thetaSE := s.ThetaSE
+	if thetaSE <= 0 {
+		thetaSE = 1.0
+	}
 	_, err := execer(ctx, r.db).ExecContext(ctx, query,
-		s.Status, s.CurrentStage, s.StageName, s.DifficultyLevel, s.Theta,
+		s.Status, s.CurrentStage, s.StageName, s.DifficultyLevel, s.Theta, thetaSE,
 		s.OverallScore, s.ReadingScore, s.ListeningScore, s.WritingScore, s.SpeakingScore,
 		s.LiteracyScore, s.ComprehensionScore, s.ProductionScore, s.ConversationScore,
 		s.DeadlineAt, snapshot, s.CompletedAt, s.ID,
@@ -895,7 +941,7 @@ func (r *SessionRepo) GetSessionResponses(ctx context.Context, sessionID string)
 }
 
 func (r *SessionRepo) GetUserSessions(ctx context.Context, userID string) ([]models.TestSession, error) {
-	query := `SELECT id, user_id, candidate_name, status, current_stage, stage_name, difficulty_level, COALESCE(theta, 0.0), COALESCE(mode, 'full'), overall_score, reading_score, listening_score, writing_score, speaking_score, literacy_score, comprehension_score, production_score, conversation_score, deadline_at, created_at, completed_at FROM test_sessions WHERE user_id = $1 ORDER BY created_at DESC`
+	query := `SELECT id, user_id, candidate_name, status, current_stage, stage_name, difficulty_level, COALESCE(theta, 0.0), COALESCE(theta_se, 1.0), COALESCE(mode, 'full'), overall_score, reading_score, listening_score, writing_score, speaking_score, literacy_score, comprehension_score, production_score, conversation_score, deadline_at, created_at, completed_at FROM test_sessions WHERE user_id = $1 ORDER BY created_at DESC`
 	rows, err := execer(ctx, r.db).QueryContext(ctx, query, userID)
 	if err != nil {
 		return nil, err
@@ -905,7 +951,7 @@ func (r *SessionRepo) GetUserSessions(ctx context.Context, userID string) ([]mod
 	var sessions []models.TestSession
 	for rows.Next() {
 		var s models.TestSession
-		if err := rows.Scan(&s.ID, &s.UserID, &s.CandidateName, &s.Status, &s.CurrentStage, &s.StageName, &s.DifficultyLevel, &s.Theta, &s.Mode, &s.OverallScore, &s.ReadingScore, &s.ListeningScore, &s.WritingScore, &s.SpeakingScore, &s.LiteracyScore, &s.ComprehensionScore, &s.ProductionScore, &s.ConversationScore, &s.DeadlineAt, &s.CreatedAt, &s.CompletedAt); err != nil {
+		if err := rows.Scan(&s.ID, &s.UserID, &s.CandidateName, &s.Status, &s.CurrentStage, &s.StageName, &s.DifficultyLevel, &s.Theta, &s.ThetaSE, &s.Mode, &s.OverallScore, &s.ReadingScore, &s.ListeningScore, &s.WritingScore, &s.SpeakingScore, &s.LiteracyScore, &s.ComprehensionScore, &s.ProductionScore, &s.ConversationScore, &s.DeadlineAt, &s.CreatedAt, &s.CompletedAt); err != nil {
 			return nil, err
 		}
 		sessions = append(sessions, s)
@@ -919,7 +965,7 @@ func (r *SessionRepo) ListRecent(ctx context.Context, limit int) ([]models.TestS
 	} else if limit > 500 {
 		limit = 500
 	}
-	query := `SELECT id, user_id, candidate_name, status, current_stage, stage_name, difficulty_level, COALESCE(theta, 0.0), COALESCE(mode, 'full'), overall_score, reading_score, listening_score, writing_score, speaking_score, literacy_score, comprehension_score, production_score, conversation_score, deadline_at, created_at, completed_at FROM test_sessions ORDER BY created_at DESC LIMIT $1`
+	query := `SELECT id, user_id, candidate_name, status, current_stage, stage_name, difficulty_level, COALESCE(theta, 0.0), COALESCE(theta_se, 1.0), COALESCE(mode, 'full'), overall_score, reading_score, listening_score, writing_score, speaking_score, literacy_score, comprehension_score, production_score, conversation_score, deadline_at, created_at, completed_at FROM test_sessions ORDER BY created_at DESC LIMIT $1`
 	rows, err := execer(ctx, r.db).QueryContext(ctx, query, limit)
 	if err != nil {
 		return nil, err
@@ -929,7 +975,7 @@ func (r *SessionRepo) ListRecent(ctx context.Context, limit int) ([]models.TestS
 	var sessions []models.TestSession
 	for rows.Next() {
 		var s models.TestSession
-		if err := rows.Scan(&s.ID, &s.UserID, &s.CandidateName, &s.Status, &s.CurrentStage, &s.StageName, &s.DifficultyLevel, &s.Theta, &s.Mode, &s.OverallScore, &s.ReadingScore, &s.ListeningScore, &s.WritingScore, &s.SpeakingScore, &s.LiteracyScore, &s.ComprehensionScore, &s.ProductionScore, &s.ConversationScore, &s.DeadlineAt, &s.CreatedAt, &s.CompletedAt); err != nil {
+		if err := rows.Scan(&s.ID, &s.UserID, &s.CandidateName, &s.Status, &s.CurrentStage, &s.StageName, &s.DifficultyLevel, &s.Theta, &s.ThetaSE, &s.Mode, &s.OverallScore, &s.ReadingScore, &s.ListeningScore, &s.WritingScore, &s.SpeakingScore, &s.LiteracyScore, &s.ComprehensionScore, &s.ProductionScore, &s.ConversationScore, &s.DeadlineAt, &s.CreatedAt, &s.CompletedAt); err != nil {
 			return nil, err
 		}
 		sessions = append(sessions, s)

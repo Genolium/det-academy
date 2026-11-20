@@ -248,6 +248,7 @@ func (s *CATService) StartSession(ctx context.Context, userID, candidateName, in
 			StageName:        initialStage,
 			DifficultyLevel:  initialDifficulty,
 			Theta:            thetaForDifficultyBand(initialDifficulty),
+			ThetaSE:          1.0,
 			Mode:             mode,
 			BlueprintVersion: "2026.1",
 			ScoringVersion:   "irt-2pl-v2",
@@ -261,7 +262,7 @@ func (s *CATService) StartSession(ctx context.Context, userID, candidateName, in
 
 		// Fetch a deterministic blueprint-sized initial question set.
 		var fetchErr error
-		questions, fetchErr = s.stageQuestions(ctx, session.UserID, session.StageName, session.DifficultyLevel, session.Mode)
+		questions, fetchErr = s.stageQuestionsForTheta(ctx, session.UserID, session.StageName, session.Theta, session.DifficultyLevel, session.Mode)
 		if fetchErr != nil {
 			return fmt.Errorf("failed to fetch initial questions: %w", fetchErr)
 		}
@@ -300,6 +301,10 @@ var DiagnosticItemCount = map[string]int{
 // full type pool instead of silently shrinking the stage. When more candidates exist
 // than required, questions are pseudo-randomly sampled to avoid deterministic repetition.
 func (s *CATService) stageQuestions(ctx context.Context, userID, stageName, difficulty string, modes ...string) ([]models.Question, error) {
+	return s.stageQuestionsForTheta(ctx, userID, stageName, thetaForDifficultyBand(difficulty), difficulty, modes...)
+}
+
+func (s *CATService) stageQuestionsForTheta(ctx context.Context, userID, stageName string, theta float64, difficulty string, modes ...string) ([]models.Question, error) {
 	count := stageItemCount(stageName)
 	if len(modes) > 0 && modes[0] == "diagnostic" {
 		if diagnosticCount, ok := DiagnosticItemCount[stageName]; ok {
@@ -332,12 +337,7 @@ func (s *CATService) stageQuestions(ctx context.Context, userID, stageName, diff
 		var seed [8]byte
 		_, _ = rand.Read(seed[:])
 		rng := mathRand.New(mathRand.NewSource(int64(binary.LittleEndian.Uint64(seed[:]))))
-		shuffled := make([]models.Question, len(questions))
-		copy(shuffled, questions)
-		rng.Shuffle(len(shuffled), func(i, j int) {
-			shuffled[i], shuffled[j] = shuffled[j], shuffled[i]
-		})
-		questions = shuffled[:count]
+		questions = SelectMaxInformationQuestions(theta, questions, count, rng)
 	}
 	return questions, nil
 }
@@ -674,47 +674,60 @@ func (s *CATService) submitStageResultLocked(ctx context.Context, sessionID, use
 		}
 	}
 
-	// Derive ability solely from server-verified responses; never trust client req.Accuracy.
+	// Derive ability solely from server-verified responses via cumulative 2PL EAP;
+	// never trust client req.Accuracy.
 	theta := session.Theta
+	thetaSE := session.ThetaSE
+	if thetaSE <= 0 {
+		thetaSE = 1.0
+	}
 	if session.CurrentStage == 1 && theta == 0 && session.DifficultyLevel != "" {
 		theta = thetaForDifficultyBand(session.DifficultyLevel)
 	}
 	stageTypes := QuestionTypesForStage(session.StageName)
 	stageResponseCount := 0
 	evaluatedCount := 0
-	if len(stageTypes) > 0 {
-		if responses, err := s.sessionRepo.GetSessionResponses(ctx, sessionID); err == nil {
-			for _, response := range responses {
-				q := s.questionForResponse(ctx, sessionID, response.QuestionID)
-				qType := ""
-				itemDiff := session.DifficultyLevel
-				if q != nil {
-					qType = q.Type
-					if q.DifficultyBand != "" {
-						itemDiff = q.DifficultyBand
-					}
+	allPoints := make([]IRTResponsePoint, 0, 16)
+	coveredSkills := map[string]bool{}
+	if responses, err := s.sessionRepo.GetSessionResponses(ctx, sessionID); err == nil {
+		for _, response := range responses {
+			q := s.questionForResponse(ctx, sessionID, response.QuestionID)
+			qType := ""
+			itemDiff := session.DifficultyLevel
+			if q != nil {
+				qType = q.Type
+				if q.DifficultyBand != "" {
+					itemDiff = q.DifficultyBand
 				}
-				if qType == "" {
-					qType = s.questionTypeForResponse(ctx, sessionID, response.QuestionID)
-				}
-				inStage := false
-				for _, stageType := range stageTypes {
-					if qType == stageType {
-						inStage = true
-						break
-					}
-				}
-				if !inStage {
-					continue
-				}
-				stageResponseCount++
-				if pendingQuestions[response.QuestionID] {
-					continue
-				}
-				itemScore := math.Max(0, math.Min(1, response.RawScore))
-				theta = UpdateTheta2PL(theta, thetaForDifficultyBand(itemDiff), itemScore, DefaultDiscrimA)
-				evaluatedCount++
 			}
+			if qType == "" {
+				qType = s.questionTypeForResponse(ctx, sessionID, response.QuestionID)
+			}
+			inStage := false
+			for _, stageType := range stageTypes {
+				if qType == stageType {
+					inStage = true
+					break
+				}
+			}
+			if !pendingQuestions[response.QuestionID] {
+				if skill := MapQuestionTypeToSkill(qType); skill != "" && skill != "integrated" {
+					coveredSkills[skill] = true
+				}
+				allPoints = append(allPoints, IRTResponsePoint{
+					DifficultyB:     itemDifficultyB(q, itemDiff),
+					DiscriminationA: itemDiscriminationA(q),
+					ScoreRatio:      math.Max(0, math.Min(1, response.RawScore)),
+				})
+			}
+			if !inStage {
+				continue
+			}
+			stageResponseCount++
+			if pendingQuestions[response.QuestionID] {
+				continue
+			}
+			evaluatedCount++
 		}
 	}
 	if session.DeadlineAt != nil && time.Now().After(session.DeadlineAt.Add(10*time.Second)) {
@@ -732,13 +745,31 @@ func (s *CATService) submitStageResultLocked(ctx context.Context, sessionID, use
 		// unchanged rather than trusting client req.Accuracy.
 	} else if evaluatedCount == 0 && stageResponseCount > 0 {
 		// Preserve theta while async open-ended evaluations are still PENDING.
+	} else if len(allPoints) > 0 {
+		theta, thetaSE = EstimateThetaEAP(0.0, 1.5, allPoints)
 	}
 
 	session.Theta = math.Max(-3.0, math.Min(3.0, theta))
+	session.ThetaSE = thetaSE
 	session.DifficultyLevel = DifficultyForTheta(session.Theta)
 
+	// Adaptive diagnostic early stopping: once all 4 skills are measured (stage >= 10)
+	// and posterior SE(theta) <= 0.35, complete diagnostic without extra stages.
+	earlyDiagnosticStop := session.Mode == "diagnostic" &&
+		session.CurrentStage >= 10 &&
+		session.ThetaSE <= 0.35 &&
+		len(coveredSkills) >= 4
+
 	// Advance stage
-	if session.CurrentStage < len(StageSequence) {
+	if earlyDiagnosticStop {
+		session.StageName = "COMPLETED"
+		session.DeadlineAt = nil
+		s.recordEvent(ctx, session, "DIAGNOSTIC_EARLY_STOP", "", map[string]interface{}{
+			"stage":   session.CurrentStage,
+			"theta":   session.Theta,
+			"thetaSe": session.ThetaSE,
+		})
+	} else if session.CurrentStage < len(StageSequence) {
 		session.CurrentStage++
 		session.StageName = StageSequence[session.CurrentStage-1]
 		durationSec := StageDefaultDurations[session.StageName]
@@ -758,7 +789,7 @@ func (s *CATService) submitStageResultLocked(ctx context.Context, sessionID, use
 
 	var nextQuestions []models.Question
 	if session.StageName != "COMPLETED" {
-		nextQuestions, _ = s.stageQuestions(ctx, session.UserID, session.StageName, session.DifficultyLevel, session.Mode)
+		nextQuestions, _ = s.stageQuestionsForTheta(ctx, session.UserID, session.StageName, session.Theta, session.DifficultyLevel, session.Mode)
 		_ = s.assignSessionQuestions(ctx, session, nextQuestions)
 	}
 
@@ -2128,6 +2159,15 @@ func (s *CATService) completeSessionLocked(ctx context.Context, sessionID, userI
 
 	if err := s.sessionRepo.Update(ctx, session); err != nil {
 		return nil, fmt.Errorf("failed to update completed session: %w", err)
+	}
+
+	if s.questionRepo != nil {
+		for _, response := range responses {
+			if failedEvaluations[response.QuestionID] {
+				continue
+			}
+			_ = s.questionRepo.RecordItemOutcome(ctx, response.QuestionID, response.RawScore >= 0.5, session.Theta)
+		}
 	}
 
 	eligible, _ := CheckCertificateEligibility(ctx, s.sessionRepo, s.theoryRepo, session)

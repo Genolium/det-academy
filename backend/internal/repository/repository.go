@@ -66,6 +66,7 @@ type QuestionRepository interface {
 	// SetActive retracts (false) or restores (true) a question without
 	// deleting the history of attempts that already used it.
 	SetActive(ctx context.Context, id string, active bool) error
+	RecordItemOutcome(ctx context.Context, id string, correct bool, candidateTheta float64) error
 	Count(ctx context.Context) (int, error)
 }
 
