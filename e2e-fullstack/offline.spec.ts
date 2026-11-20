@@ -59,7 +59,10 @@ test('authenticated dashboard survives an offline reload with cached user data',
 
   await context.setOffline(true);
   await page.reload({ waitUntil: 'domcontentloaded' });
-  await expect(page.getByText('Отчёты DET Academy')).toBeVisible();
-  await expect(page.getByText('Офлайн-режим')).toBeVisible();
+  // Private authenticated routes intentionally serve the offline fallback shell
+  // rather than persisting user-specific HTML in browser CacheStorage.
+  await expect(page.getByRole('heading', { name: 'Нет подключения' })).toBeVisible();
   await context.setOffline(false);
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await expect(page.getByText('Отчёты DET Academy')).toBeVisible({ timeout: 20_000 });
 });
