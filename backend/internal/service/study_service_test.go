@@ -92,8 +92,8 @@ func TestGenerateContextVariants(t *testing.T) {
 		if v.CorrectAnswer != "moreover" {
 			t.Errorf("expected correct answer moreover, got %s", v.CorrectAnswer)
 		}
-		if !strings.Contains(v.Prompt, "moreover") && !strings.Contains(v.Prompt, "_______") {
-			t.Errorf("expected blank or target in prompt, got %s", v.Prompt)
+		if strings.Contains(strings.ToLower(v.Prompt), "moreover") || !strings.Contains(v.Prompt, "mo______") {
+			t.Errorf("expected masked target (mo______) without leaking plaintext answer, got %s", v.Prompt)
 		}
 	}
 
