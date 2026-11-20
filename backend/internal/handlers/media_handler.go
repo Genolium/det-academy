@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -63,18 +62,17 @@ func (h *MediaHandler) UploadAudio(w http.ResponseWriter, r *http.Request) {
 	// Count the upload before touching the filesystem: every audio response is
 	// a speaking evaluation, the most expensive path in the product.
 	limitConsumed := false
+	var limitWindow time.Time
 	if h.limits != nil {
-		if !CheckDailyLimit(w, r, h.limits, service.LimitScopeSpeaking) {
+		window, ok := CheckDailyLimitWindow(w, r, h.limits, service.LimitScopeSpeaking)
+		if !ok {
 			return
 		}
 		limitConsumed = true
+		limitWindow = window
 		defer func() {
 			if limitConsumed {
-				// The request failed validation before producing a response;
-				// use WithoutCancel so a client disconnect does not drop the refund.
-				refundCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 3*time.Second)
-				defer cancel()
-				h.limits.Refund(refundCtx, service.LimitScopeSpeaking, RequestIP(r), RequestDeviceHash(r))
+				RefundDailyLimit(r, h.limits, service.LimitScopeSpeaking, limitWindow)
 			}
 		}()
 	}

@@ -51,7 +51,7 @@ CREATE TABLE IF NOT EXISTS theory_lessons (
     pitfalls JSONB NOT NULL DEFAULT '[]',
     is_trackable BOOLEAN NOT NULL DEFAULT TRUE,
     publish_status VARCHAR(20) NOT NULL DEFAULT 'published',
-    version VARCHAR(20) NOT NULL DEFAULT '2026.2',
+    version VARCHAR(20) NOT NULL DEFAULT '2026.3',
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
@@ -184,6 +184,13 @@ CREATE TABLE IF NOT EXISTS evaluations (
     evidence_spans JSONB NOT NULL DEFAULT '[]',
     retry_count INT NOT NULL DEFAULT 0,
     last_error TEXT DEFAULT '',
+    speech_rate DOUBLE PRECISION NOT NULL DEFAULT 0,
+    pause_ratio DOUBLE PRECISION NOT NULL DEFAULT 0,
+    pause_count INT NOT NULL DEFAULT 0,
+    filler_count INT NOT NULL DEFAULT 0,
+    pronunciation_stability DOUBLE PRECISION NOT NULL DEFAULT 0,
+    pauses JSONB NOT NULL DEFAULT '[]',
+    pronunciation JSONB NOT NULL DEFAULT 'null'::jsonb,
     rubric JSONB NOT NULL DEFAULT '[]',
     next_action TEXT NOT NULL DEFAULT '',
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
@@ -382,6 +389,7 @@ CREATE INDEX IF NOT EXISTS idx_question_responses_session ON question_responses(
 CREATE UNIQUE INDEX IF NOT EXISTS idx_question_responses_session_question ON question_responses(session_id, question_id);
 CREATE INDEX IF NOT EXISTS idx_media_assets_session ON media_assets(session_id);
 CREATE INDEX IF NOT EXISTS idx_evaluations_session ON evaluations(session_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_evaluations_session_question ON evaluations(session_id, question_id);
 CREATE INDEX IF NOT EXISTS idx_evaluation_jobs_status ON evaluation_jobs(status, next_attempt_at);
 CREATE INDEX IF NOT EXISTS idx_evaluation_jobs_lease ON evaluation_jobs(status, updated_at);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_evaluation_jobs_active_eval ON evaluation_jobs(evaluation_id) WHERE status IN ('queued', 'processing', 'retryable_failed') AND evaluation_id IS NOT NULL;
@@ -391,6 +399,8 @@ CREATE INDEX IF NOT EXISTS idx_certificates_user ON certificates(user_id);
 CREATE INDEX IF NOT EXISTS idx_ad_banners_placement ON ad_banners(placement, is_active);
 CREATE INDEX IF NOT EXISTS idx_institutions_country ON institutions(country, min_score);
 CREATE INDEX IF NOT EXISTS idx_user_errors_user ON user_errors(user_id, mastered);
+CREATE INDEX IF NOT EXISTS idx_user_errors_category ON user_errors(user_id, error_category);
+CREATE INDEX IF NOT EXISTS idx_plan_task_completions_user_date ON study_plan_task_completions(user_id, task_date);
 CREATE INDEX IF NOT EXISTS idx_user_srs_cards_due ON user_srs_cards(user_id, due_date);
 CREATE INDEX IF NOT EXISTS idx_user_activity_user_date ON user_activity(user_id, activity_date DESC);
 CREATE INDEX IF NOT EXISTS idx_vocabulary_status_level ON vocabulary_entries(status, level, word);
@@ -440,6 +450,7 @@ CREATE INDEX IF NOT EXISTS idx_learning_events_user_type_created
 CREATE TABLE IF NOT EXISTS practice_attempts (
     id UUID PRIMARY KEY,
     user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    assignment_id VARCHAR(100),
     question_type VARCHAR(50) NOT NULL,
     question_id VARCHAR(100),
     prompt_context TEXT NOT NULL DEFAULT '',
@@ -453,19 +464,73 @@ CREATE TABLE IF NOT EXISTS practice_attempts (
 CREATE INDEX IF NOT EXISTS idx_practice_attempts_user_type
     ON practice_attempts(user_id, question_type, created_at DESC);
 
+CREATE UNIQUE INDEX IF NOT EXISTS uq_practice_attempts_assignment
+    ON practice_attempts(assignment_id)
+    WHERE assignment_id IS NOT NULL;
+
 CREATE TABLE IF NOT EXISTS practice_assignments (
     id VARCHAR(100) PRIMARY KEY,
     user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    question_id VARCHAR(100) NOT NULL REFERENCES questions(id) ON DELETE CASCADE,
+    question_id VARCHAR(100) NOT NULL,
     question_type VARCHAR(50) NOT NULL,
     difficulty_band VARCHAR(20) NOT NULL DEFAULT 'B1',
     content_payload JSONB NOT NULL DEFAULT '{}',
+    correct_answers JSONB NOT NULL DEFAULT '{}',
     time_limit_sec INT NOT NULL DEFAULT 60,
-    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
+    consumed_at TIMESTAMP WITH TIME ZONE,
+    attempt_id UUID,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+    CONSTRAINT fk_practice_assignments_question FOREIGN KEY (question_id) REFERENCES questions(id) ON DELETE RESTRICT,
+    CONSTRAINT fk_practice_assignments_attempt FOREIGN KEY (attempt_id) REFERENCES practice_attempts(id) ON DELETE SET NULL
 );
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'practice_attempts'::regclass
+          AND conname = 'fk_practice_attempts_assignment'
+    ) THEN
+        ALTER TABLE practice_attempts
+            ADD CONSTRAINT fk_practice_attempts_assignment
+            FOREIGN KEY (assignment_id) REFERENCES practice_assignments(id) ON DELETE SET NULL;
+    END IF;
+END $$;
 
 CREATE INDEX IF NOT EXISTS idx_practice_assignments_user_created
     ON practice_assignments(user_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS email_preferences (
+    user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    digest_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS calibration_consents (
+    user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    consent_version VARCHAR(20) NOT NULL,
+    granted_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+    revoked_at TIMESTAMP WITH TIME ZONE
+);
+
+CREATE TABLE IF NOT EXISTS admin_audit (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    actor_id UUID REFERENCES users(id) ON DELETE SET NULL,
+    action VARCHAR(50) NOT NULL,
+    target_id UUID,
+    ip VARCHAR(64) NOT NULL DEFAULT '',
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_admin_audit_created_at ON admin_audit(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS password_reset_tokens (
+    token_hash VARCHAR(128) PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    expires_at TIMESTAMP WITH TIME ZONE NOT NULL,
+    used_at TIMESTAMP WITH TIME ZONE,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_password_reset_user ON password_reset_tokens (user_id, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS typing_attempts (
     id UUID PRIMARY KEY,

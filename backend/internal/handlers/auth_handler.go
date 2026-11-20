@@ -34,20 +34,20 @@ func NewAuthHandler(authService *service.AuthService, secureCookie ...bool) *Aut
 	return handler
 }
 
-func (h *AuthHandler) setAuthCookies(w http.ResponseWriter, r *http.Request, userID, token string) {
+func (h *AuthHandler) setSessionCookies(w http.ResponseWriter, accessToken, refreshToken string) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     "det_token",
-		Value:    token,
+		Value:    accessToken,
 		Path:     "/",
 		Expires:  time.Now().Add(24 * time.Hour),
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
 		Secure:   h.secureCookie,
 	})
-	if refresh, err := h.authService.IssueRefreshToken(r.Context(), userID); err == nil && refresh != "" {
+	if refreshToken != "" {
 		http.SetCookie(w, &http.Cookie{
 			Name:     "det_refresh",
-			Value:    refresh,
+			Value:    refreshToken,
 			Path:     "/",
 			Expires:  time.Now().Add(30 * 24 * time.Hour),
 			HttpOnly: true,
@@ -56,6 +56,11 @@ func (h *AuthHandler) setAuthCookies(w http.ResponseWriter, r *http.Request, use
 		})
 	}
 	h.setCSRFCookie(w)
+}
+
+func (h *AuthHandler) setAuthCookies(w http.ResponseWriter, r *http.Request, userID, token string) {
+	refresh, _ := h.authService.IssueRefreshToken(r.Context(), userID)
+	h.setSessionCookies(w, token, refresh)
 }
 
 func (h *AuthHandler) setCSRFCookie(w http.ResponseWriter) {
@@ -252,14 +257,7 @@ func (h *AuthHandler) Refresh(w http.ResponseWriter, r *http.Request) {
 		RespondError(w, http.StatusUnauthorized, "refresh token is invalid or expired")
 		return
 	}
-	h.setAuthCookies(w, r, user.ID, access)
-	if refreshToken != "" {
-		http.SetCookie(w, &http.Cookie{
-			Name: "det_refresh", Value: refreshToken, Path: "/",
-			Expires: time.Now().Add(30 * 24 * time.Hour), HttpOnly: true,
-			SameSite: http.SameSiteLaxMode, Secure: h.secureCookie,
-		})
-	}
+	h.setSessionCookies(w, access, refreshToken)
 	RespondJSON(w, http.StatusOK, models.AuthResponse{Token: access, User: *user})
 }
 

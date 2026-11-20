@@ -134,7 +134,7 @@ func TestPostgresMockQuotaIsAtomicUnderConcurrency(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			err := store.Sessions().WithUserLock(ctx, userID, func() error {
+			err := store.Sessions().WithUserLock(ctx, userID, func(ctx context.Context) error {
 				used, err := store.Sessions().CountUserSessionsSince(ctx, userID, dayStart)
 				if err != nil {
 					return err

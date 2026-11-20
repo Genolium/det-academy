@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -465,14 +466,17 @@ func (h *StudyHandler) RecordPracticeAttempt(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	limitConsumed := false
-	if service.IsSpeakingQuestionType(asgn.QuestionType) {
-		if !CheckDailyLimit(w, r, h.limits, service.LimitScopeSpeaking) {
+	var limitWindow time.Time
+	if service.IsSpeakingQuestionType(asgn.QuestionType) && h.limits != nil {
+		window, ok := CheckDailyLimitWindow(w, r, h.limits, service.LimitScopeSpeaking)
+		if !ok {
 			return
 		}
 		limitConsumed = true
+		limitWindow = window
 		defer func() {
 			if limitConsumed {
-				h.limits.Refund(r.Context(), service.LimitScopeSpeaking, RequestIP(r), RequestDeviceHash(r))
+				RefundDailyLimit(r, h.limits, service.LimitScopeSpeaking, limitWindow)
 			}
 		}()
 	}

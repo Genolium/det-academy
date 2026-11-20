@@ -76,15 +76,26 @@ func (r *analyticsMemoryRepo) AnalyticsOverview(ctx context.Context, from, to, n
 	}
 
 	for _, session := range r.s.sessions {
+		if !isStudent(session.UserID) {
+			continue
+		}
 		if !session.CreatedAt.Before(from) && session.CreatedAt.Before(to) {
 			out.Sessions++
 		}
-		if session.Status == "COMPLETED" && session.Mode == "full" && session.CompletedAt != nil && activeSince(*session.CompletedAt) {
+		mode := session.Mode
+		if mode == "" {
+			mode = "full"
+		}
+		if session.Status == "COMPLETED" && mode == "full" && session.CompletedAt != nil && activeSince(*session.CompletedAt) {
 			out.CompletedMocks++
 		}
 	}
 
-	for _, evals := range r.s.evaluations {
+	for sessionID, evals := range r.s.evaluations {
+		sess := r.s.sessions[sessionID]
+		if sess == nil || !isStudent(sess.UserID) {
+			continue
+		}
 		for _, evaluation := range evals {
 			if !activeSince(evaluation.CreatedAt) {
 				continue
@@ -121,7 +132,7 @@ func (r *analyticsMemoryRepo) AnalyticsOverview(ctx context.Context, from, to, n
 			switch {
 			case strings.Contains(questionType, "SPEAK"):
 				out.SpeakingCount++
-			case strings.Contains(questionType, "WRITE"):
+			case strings.Contains(questionType, "WRIT"):
 				out.WritingCount++
 			}
 		}
@@ -133,7 +144,10 @@ func (r *analyticsMemoryRepo) AnalyticsOverview(ctx context.Context, from, to, n
 		}
 	}
 
-	for _, ledger := range r.s.xpEvents {
+	for userID, ledger := range r.s.xpEvents {
+		if !isStudent(userID) {
+			continue
+		}
 		for _, event := range ledger {
 			if activeSince(event.CreatedAt) {
 				out.XPAwarded += event.XP
@@ -141,13 +155,17 @@ func (r *analyticsMemoryRepo) AnalyticsOverview(ctx context.Context, from, to, n
 		}
 	}
 
-	for _, events := range r.s.events {
+	for sessionID, events := range r.s.events {
+		sess := r.s.sessions[sessionID]
+		if sess == nil || !isStudent(sess.UserID) {
+			continue
+		}
 		for _, event := range events {
 			if !activeSince(event.CreatedAt) {
 				continue
 			}
 			switch event.EventType {
-			case "ANSWER_REJECTED_DEADLINE":
+			case "ANSWER_REJECTED_DEADLINE", "AUDIO_REJECTED_DEADLINE":
 				out.ErrorBreakdown.DeadlineRejections++
 			case "STAGE_TIMEOUT":
 				out.ErrorBreakdown.StageTimeouts++
@@ -189,7 +207,7 @@ func (r *analyticsMemoryRepo) AnalyticsTimeseries(ctx context.Context, metric st
 	case "active":
 		if bucket == "day" {
 			fromDate := utcDate(from)
-			toDate := utcDate(to)
+			toDate := utcDate(to.Add(-time.Nanosecond))
 			for userID, dates := range r.s.activity {
 				if !isStudent(userID) {
 					continue
@@ -237,13 +255,24 @@ func (r *analyticsMemoryRepo) AnalyticsTimeseries(ctx context.Context, metric st
 		}
 	case "mocks":
 		for _, session := range r.s.sessions {
-			if session.Status != "COMPLETED" || session.CompletedAt == nil {
+			if !isStudent(session.UserID) {
+				continue
+			}
+			mode := session.Mode
+			if mode == "" {
+				mode = "full"
+			}
+			if session.Status != "COMPLETED" || mode != "full" || session.CompletedAt == nil {
 				continue
 			}
 			add(*session.CompletedAt)
 		}
 	case "evaluations":
-		for _, evals := range r.s.evaluations {
+		for sessionID, evals := range r.s.evaluations {
+			sess := r.s.sessions[sessionID]
+			if sess == nil || !isStudent(sess.UserID) {
+				continue
+			}
 			for _, evaluation := range evals {
 				add(evaluation.CreatedAt)
 			}
@@ -390,6 +419,7 @@ func (r *analyticsMemoryRepo) AnalyticsRetention(ctx context.Context, from, to, 
 		if activity == nil {
 			continue
 		}
+		hitD1, hitD7, hitD30 := false, false, false
 		for date := range activity {
 			day, err := time.Parse("2006-01-02", date)
 			if err != nil {
@@ -400,17 +430,24 @@ func (r *analyticsMemoryRepo) AnalyticsRetention(ctx context.Context, from, to, 
 				continue
 			}
 			offset := int(day.Sub(created).Hours() / 24)
-			switch {
-			case offset >= 30:
-				row.d30++
-				row.d7++
-				row.d1++
-			case offset >= 7:
-				row.d7++
-				row.d1++
-			case offset >= 1:
-				row.d1++
+			if offset >= 30 {
+				hitD30 = true
 			}
+			if offset >= 7 {
+				hitD7 = true
+			}
+			if offset >= 1 {
+				hitD1 = true
+			}
+		}
+		if hitD30 {
+			row.d30++
+		}
+		if hitD7 {
+			row.d7++
+		}
+		if hitD1 {
+			row.d1++
 		}
 	}
 

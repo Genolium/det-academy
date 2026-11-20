@@ -119,6 +119,71 @@ func (s *PostgresStorage) Limits() repository.LimitRepository { return s.limits 
 func (s *PostgresStorage) Ping(ctx context.Context) error     { return s.db.PingContext(ctx) }
 func (s *PostgresStorage) Close() error                       { return s.db.Close() }
 
+type dbExecutor interface {
+	ExecContext(ctx context.Context, query string, args ...interface{}) (sql.Result, error)
+	QueryContext(ctx context.Context, query string, args ...interface{}) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...interface{}) *sql.Row
+}
+
+type txContextKey struct{}
+
+func withTx(ctx context.Context, tx *sql.Tx) context.Context {
+	return context.WithValue(ctx, txContextKey{}, tx)
+}
+
+func txFromContext(ctx context.Context) *sql.Tx {
+	if ctx == nil {
+		return nil
+	}
+	tx, _ := ctx.Value(txContextKey{}).(*sql.Tx)
+	return tx
+}
+
+func execer(ctx context.Context, db *sql.DB) dbExecutor {
+	if tx := txFromContext(ctx); tx != nil {
+		return tx
+	}
+	return db
+}
+
+func runInTx(ctx context.Context, db *sql.DB, fn func(ctx context.Context) error) error {
+	if txFromContext(ctx) != nil {
+		return fn(ctx)
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := fn(withTx(ctx, tx)); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func runWithAdvisoryLock(ctx context.Context, db *sql.DB, lockKey string, fn func(ctx context.Context) error) error {
+	return runInTx(ctx, db, func(txCtx context.Context) error {
+		if _, err := execer(txCtx, db).ExecContext(txCtx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, lockKey); err != nil {
+			return err
+		}
+		return fn(txCtx)
+	})
+}
+
+func marshalJSONSlice(v interface{}, emptyLen int) ([]byte, error) {
+	if emptyLen == 0 {
+		return []byte(`[]`), nil
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	if len(b) == 0 || string(b) == "null" {
+		return []byte(`[]`), nil
+	}
+	return b, nil
+}
+
 // --- Users ---
 
 type UserRepo struct{ db *sql.DB }
@@ -129,22 +194,32 @@ func (r *UserRepo) Create(ctx context.Context, u *models.User) error {
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 	`
 	now := time.Now().UTC()
-	u.CreatedAt = now
-	u.UpdatedAt = now
+	if u.CreatedAt.IsZero() {
+		u.CreatedAt = now
+	}
+	if u.UpdatedAt.IsZero() {
+		u.UpdatedAt = u.CreatedAt
+	}
 	role := u.Role
 	if role == "" {
 		role = "student"
 	}
 	u.Email = strings.ToLower(strings.TrimSpace(u.Email))
-	_, err := r.db.ExecContext(ctx, query, u.ID, u.Email, u.PasswordHash, u.Name, role, u.AvatarURL, u.Locale, u.TokenVersion, u.EmailVerified, u.CreatedAt, u.UpdatedAt)
+	_, err := execer(ctx, r.db).ExecContext(ctx, query, u.ID, u.Email, u.PasswordHash, u.Name, role, u.AvatarURL, u.Locale, u.TokenVersion, u.EmailVerified, u.CreatedAt, u.UpdatedAt)
 	return err
 }
 
 func (r *UserRepo) GetByID(ctx context.Context, id string) (*models.User, error) {
-	query := `SELECT id, email, password_hash, name, COALESCE(role, 'student'), avatar_url, locale, token_version, email_verified, created_at, updated_at FROM users WHERE id = $1`
+	query := `
+		SELECT id, email, password_hash, name, COALESCE(role, 'student'),
+		       COALESCE(avatar_url, ''), COALESCE(locale, 'ru'),
+		       token_version, email_verified, email_verification_expires, created_at, updated_at
+		FROM users WHERE id = $1
+	`
 	var u models.User
-	err := r.db.QueryRowContext(ctx, query, id).Scan(
-		&u.ID, &u.Email, &u.PasswordHash, &u.Name, &u.Role, &u.AvatarURL, &u.Locale, &u.TokenVersion, &u.EmailVerified, &u.CreatedAt, &u.UpdatedAt,
+	err := execer(ctx, r.db).QueryRowContext(ctx, query, id).Scan(
+		&u.ID, &u.Email, &u.PasswordHash, &u.Name, &u.Role, &u.AvatarURL, &u.Locale,
+		&u.TokenVersion, &u.EmailVerified, &u.EmailVerificationExpires, &u.CreatedAt, &u.UpdatedAt,
 	)
 	if err != nil {
 		return nil, err
@@ -155,10 +230,16 @@ func (r *UserRepo) GetByID(ctx context.Context, id string) (*models.User, error)
 func (r *UserRepo) GetByEmail(ctx context.Context, email string) (*models.User, error) {
 	// ORDER BY keeps the lookup deterministic when legacy rows still differ
 	// only by letter case and the case-insensitive index could not be built.
-	query := `SELECT id, email, password_hash, name, COALESCE(role, 'student'), avatar_url, locale, token_version, email_verified, created_at, updated_at FROM users WHERE LOWER(email) = LOWER($1) ORDER BY created_at ASC, id ASC LIMIT 1`
+	query := `
+		SELECT id, email, password_hash, name, COALESCE(role, 'student'),
+		       COALESCE(avatar_url, ''), COALESCE(locale, 'ru'),
+		       token_version, email_verified, email_verification_expires, created_at, updated_at
+		FROM users WHERE LOWER(email) = LOWER($1) ORDER BY created_at ASC, id ASC LIMIT 1
+	`
 	var u models.User
-	err := r.db.QueryRowContext(ctx, query, email).Scan(
-		&u.ID, &u.Email, &u.PasswordHash, &u.Name, &u.Role, &u.AvatarURL, &u.Locale, &u.TokenVersion, &u.EmailVerified, &u.CreatedAt, &u.UpdatedAt,
+	err := execer(ctx, r.db).QueryRowContext(ctx, query, email).Scan(
+		&u.ID, &u.Email, &u.PasswordHash, &u.Name, &u.Role, &u.AvatarURL, &u.Locale,
+		&u.TokenVersion, &u.EmailVerified, &u.EmailVerificationExpires, &u.CreatedAt, &u.UpdatedAt,
 	)
 	if err != nil {
 		return nil, err
@@ -170,29 +251,29 @@ func (r *UserRepo) Update(ctx context.Context, u *models.User) error {
 	query := `UPDATE users SET email = $1, name = $2, avatar_url = $3, locale = $4, updated_at = $5 WHERE id = $6`
 	u.Email = strings.ToLower(strings.TrimSpace(u.Email))
 	u.UpdatedAt = time.Now().UTC()
-	_, err := r.db.ExecContext(ctx, query, u.Email, u.Name, u.AvatarURL, u.Locale, u.UpdatedAt, u.ID)
+	_, err := execer(ctx, r.db).ExecContext(ctx, query, u.Email, u.Name, u.AvatarURL, u.Locale, u.UpdatedAt, u.ID)
 	return err
 }
 
 func (r *UserRepo) UpdatePassword(ctx context.Context, id, passwordHash string) error {
 	query := `UPDATE users SET password_hash = $1, updated_at = $2, token_version = token_version + 1 WHERE id = $3`
-	_, err := r.db.ExecContext(ctx, query, passwordHash, time.Now().UTC(), id)
+	_, err := execer(ctx, r.db).ExecContext(ctx, query, passwordHash, time.Now().UTC(), id)
 	return err
 }
 
 func (r *UserRepo) UpdateRole(ctx context.Context, id, role string) error {
 	query := `UPDATE users SET role = $1, updated_at = $2, token_version = token_version + 1 WHERE id = $3`
-	_, err := r.db.ExecContext(ctx, query, role, time.Now().UTC(), id)
+	_, err := execer(ctx, r.db).ExecContext(ctx, query, role, time.Now().UTC(), id)
 	return err
 }
 
 func (r *UserRepo) IncrementTokenVersion(ctx context.Context, id string) error {
-	_, err := r.db.ExecContext(ctx, `UPDATE users SET token_version = token_version + 1, updated_at = NOW() WHERE id = $1`, id)
+	_, err := execer(ctx, r.db).ExecContext(ctx, `UPDATE users SET token_version = token_version + 1, updated_at = NOW() WHERE id = $1`, id)
 	return err
 }
 
 func (r *UserRepo) SetEmailVerification(ctx context.Context, userID, tokenHash string, expiresAt time.Time) error {
-	_, err := r.db.ExecContext(ctx, `
+	_, err := execer(ctx, r.db).ExecContext(ctx, `
 		UPDATE users
 		SET email_verification_token_hash = $1, email_verification_expires = $2, updated_at = NOW()
 		WHERE id = $3
@@ -205,12 +286,14 @@ func (r *UserRepo) MarkEmailVerified(ctx context.Context, tokenHash string) (*mo
 		UPDATE users
 		SET email_verified = TRUE, email_verification_token_hash = '', email_verification_expires = NULL, updated_at = NOW()
 		WHERE email_verification_token_hash = $1 AND email_verification_expires > NOW()
-		RETURNING id, email, password_hash, name, COALESCE(role, 'student'), avatar_url, locale, token_version, email_verified, created_at, updated_at
+		RETURNING id, email, password_hash, name, COALESCE(role, 'student'),
+		          COALESCE(avatar_url, ''), COALESCE(locale, 'ru'),
+		          token_version, email_verified, email_verification_expires, created_at, updated_at
 	`
 	var u models.User
-	if err := r.db.QueryRowContext(ctx, query, tokenHash).Scan(
+	if err := execer(ctx, r.db).QueryRowContext(ctx, query, tokenHash).Scan(
 		&u.ID, &u.Email, &u.PasswordHash, &u.Name, &u.Role, &u.AvatarURL, &u.Locale,
-		&u.TokenVersion, &u.EmailVerified, &u.CreatedAt, &u.UpdatedAt,
+		&u.TokenVersion, &u.EmailVerified, &u.EmailVerificationExpires, &u.CreatedAt, &u.UpdatedAt,
 	); err != nil {
 		return nil, err
 	}
@@ -218,30 +301,29 @@ func (r *UserRepo) MarkEmailVerified(ctx context.Context, tokenHash string) (*mo
 }
 
 func (r *UserRepo) CreatePasswordReset(ctx context.Context, token *models.PasswordResetToken) error {
-	tx, err := r.db.BeginTx(ctx, nil)
-	if err != nil {
+	return runInTx(ctx, r.db, func(txCtx context.Context) error {
+		db := execer(txCtx, r.db)
+		if _, err := db.ExecContext(txCtx, `
+			UPDATE password_reset_tokens
+			SET used_at = NOW()
+			WHERE user_id = $1 AND used_at IS NULL
+		`, token.UserID); err != nil {
+			return err
+		}
+		if token.CreatedAt.IsZero() {
+			token.CreatedAt = time.Now().UTC()
+		}
+		_, err := db.ExecContext(txCtx, `
+			INSERT INTO password_reset_tokens (token_hash, user_id, expires_at, created_at)
+			VALUES ($1, $2, $3, $4)
+		`, token.TokenHash, token.UserID, token.ExpiresAt, token.CreatedAt)
 		return err
-	}
-	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE password_reset_tokens
-		SET used_at = NOW()
-		WHERE user_id = $1 AND used_at IS NULL
-	`, token.UserID); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO password_reset_tokens (token_hash, user_id, expires_at, created_at)
-		VALUES ($1, $2, $3, $4)
-	`, token.TokenHash, token.UserID, token.ExpiresAt, token.CreatedAt); err != nil {
-		return err
-	}
-	return tx.Commit()
+	})
 }
 
 func (r *UserRepo) ConsumePasswordReset(ctx context.Context, tokenHash string) (*models.PasswordResetToken, error) {
 	var token models.PasswordResetToken
-	err := r.db.QueryRowContext(ctx, `
+	err := execer(ctx, r.db).QueryRowContext(ctx, `
 		UPDATE password_reset_tokens
 		SET used_at = NOW()
 		WHERE token_hash = $1 AND used_at IS NULL AND expires_at > NOW()
@@ -255,13 +337,30 @@ func (r *UserRepo) ConsumePasswordReset(ctx context.Context, tokenHash string) (
 
 func (r *UserRepo) Delete(ctx context.Context, id string) error {
 	query := `DELETE FROM users WHERE id = $1`
-	_, err := r.db.ExecContext(ctx, query, id)
+	_, err := execer(ctx, r.db).ExecContext(ctx, query, id)
 	return err
+}
+
+func (r *UserRepo) WithTx(ctx context.Context, fn func(ctx context.Context) error) error {
+	return runInTx(ctx, r.db, fn)
+}
+
+func (r *UserRepo) WithUserLock(ctx context.Context, userID string, fn func(ctx context.Context) error) error {
+	return runWithAdvisoryLock(ctx, r.db, "user:"+userID, fn)
+}
+
+func (r *UserRepo) CountByRoles(ctx context.Context, roles []string) (int, error) {
+	if len(roles) == 0 {
+		return 0, nil
+	}
+	var count int
+	err := execer(ctx, r.db).QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE role = ANY($1)`, pq.Array(roles)).Scan(&count)
+	return count, err
 }
 
 func (r *UserRepo) GetSocialAccounts(ctx context.Context, userID string) ([]models.SocialAccount, error) {
 	query := `SELECT id, user_id, provider, provider_user_id, COALESCE(email, ''), created_at FROM user_social_accounts WHERE user_id = $1 ORDER BY created_at ASC`
-	rows, err := r.db.QueryContext(ctx, query, userID)
+	rows, err := execer(ctx, r.db).QueryContext(ctx, query, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -275,13 +374,13 @@ func (r *UserRepo) GetSocialAccounts(ctx context.Context, userID string) ([]mode
 		}
 		accounts = append(accounts, sa)
 	}
-	return accounts, nil
+	return accounts, rows.Err()
 }
 
 func (r *UserRepo) GetSocialAccountByProviderUID(ctx context.Context, provider, providerUID string) (*models.SocialAccount, error) {
 	query := `SELECT id, user_id, provider, provider_user_id, COALESCE(email, ''), created_at FROM user_social_accounts WHERE provider = $1 AND provider_user_id = $2`
 	var sa models.SocialAccount
-	err := r.db.QueryRowContext(ctx, query, provider, providerUID).Scan(&sa.ID, &sa.UserID, &sa.Provider, &sa.ProviderUserID, &sa.Email, &sa.CreatedAt)
+	err := execer(ctx, r.db).QueryRowContext(ctx, query, provider, providerUID).Scan(&sa.ID, &sa.UserID, &sa.Provider, &sa.ProviderUserID, &sa.Email, &sa.CreatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -292,26 +391,24 @@ func (r *UserRepo) LinkSocialAccount(ctx context.Context, sa *models.SocialAccou
 	if sa.ID == "" {
 		sa.ID = uuid.New().String()
 	}
-	sa.CreatedAt = time.Now().UTC()
+	if sa.CreatedAt.IsZero() {
+		sa.CreatedAt = time.Now().UTC()
+	}
 
-	// Delete any conflicting record for (provider, provider_user_id) belonging to another user
-	// to avoid violating uq_provider_user_id unique constraint
-	delQuery := `DELETE FROM user_social_accounts WHERE provider = $1 AND provider_user_id = $2 AND user_id != $3`
-	_, _ = r.db.ExecContext(ctx, delQuery, sa.Provider, sa.ProviderUserID, sa.UserID)
-
+	// Do not delete another user's identity link; uq_provider_user_id enforces exclusive ownership.
 	query := `INSERT INTO user_social_accounts (id, user_id, provider, provider_user_id, email, created_at)
 		VALUES ($1, $2, $3, $4, $5, $6)
 		ON CONFLICT (user_id, provider) DO UPDATE SET 
 			provider_user_id = EXCLUDED.provider_user_id, 
 			email = CASE WHEN EXCLUDED.email != '' THEN EXCLUDED.email ELSE user_social_accounts.email END,
 			created_at = EXCLUDED.created_at`
-	_, err := r.db.ExecContext(ctx, query, sa.ID, sa.UserID, sa.Provider, sa.ProviderUserID, sa.Email, sa.CreatedAt)
+	_, err := execer(ctx, r.db).ExecContext(ctx, query, sa.ID, sa.UserID, sa.Provider, sa.ProviderUserID, sa.Email, sa.CreatedAt)
 	return err
 }
 
 func (r *UserRepo) UnlinkSocialAccount(ctx context.Context, userID, provider string) error {
 	query := `DELETE FROM user_social_accounts WHERE user_id = $1 AND provider = $2`
-	_, err := r.db.ExecContext(ctx, query, userID, provider)
+	_, err := execer(ctx, r.db).ExecContext(ctx, query, userID, provider)
 	return err
 }
 
@@ -338,7 +435,7 @@ func (r *UserRepo) ListAll(ctx context.Context, page, limit int, search, role st
 
 	countQuery := fmt.Sprintf("SELECT COUNT(*) FROM users WHERE %s", whereSQL)
 	var total int
-	if err := r.db.QueryRowContext(ctx, countQuery, args...).Scan(&total); err != nil {
+	if err := execer(ctx, r.db).QueryRowContext(ctx, countQuery, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 
@@ -348,9 +445,14 @@ func (r *UserRepo) ListAll(ctx context.Context, page, limit int, search, role st
 	if limit < 1 || limit > 100 {
 		limit = 50
 	}
-	query := fmt.Sprintf("SELECT id, email, password_hash, name, COALESCE(role, 'student'), avatar_url, locale, token_version, email_verified, created_at, updated_at FROM users WHERE %s ORDER BY created_at DESC LIMIT $%d OFFSET $%d", whereSQL, argIdx, argIdx+1)
+	query := fmt.Sprintf(`
+		SELECT id, email, password_hash, name, COALESCE(role, 'student'),
+		       COALESCE(avatar_url, ''), COALESCE(locale, 'ru'),
+		       token_version, email_verified, email_verification_expires, created_at, updated_at
+		FROM users WHERE %s ORDER BY created_at DESC LIMIT $%d OFFSET $%d
+	`, whereSQL, argIdx, argIdx+1)
 	args = append(args, limit, (page-1)*limit)
-	rows, err := r.db.QueryContext(ctx, query, args...)
+	rows, err := execer(ctx, r.db).QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -358,13 +460,13 @@ func (r *UserRepo) ListAll(ctx context.Context, page, limit int, search, role st
 
 	for rows.Next() {
 		var u models.User
-		if err := rows.Scan(&u.ID, &u.Email, &u.PasswordHash, &u.Name, &u.Role, &u.AvatarURL, &u.Locale, &u.TokenVersion, &u.EmailVerified, &u.CreatedAt, &u.UpdatedAt); err != nil {
+		if err := rows.Scan(&u.ID, &u.Email, &u.PasswordHash, &u.Name, &u.Role, &u.AvatarURL, &u.Locale, &u.TokenVersion, &u.EmailVerified, &u.EmailVerificationExpires, &u.CreatedAt, &u.UpdatedAt); err != nil {
 			return nil, 0, err
 		}
 		users = append(users, u)
 	}
 
-	return users, total, nil
+	return users, total, rows.Err()
 }
 
 // --- Theory ---
@@ -373,7 +475,7 @@ type TheoryRepo struct{ db *sql.DB }
 
 func (r *TheoryRepo) GetUserProgress(ctx context.Context, userID string) ([]string, error) {
 	query := `SELECT lesson_slug FROM theory_progress WHERE user_id = $1 AND is_completed = true`
-	rows, err := r.db.QueryContext(ctx, query, userID)
+	rows, err := execer(ctx, r.db).QueryContext(ctx, query, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -399,7 +501,7 @@ func (r *TheoryRepo) ToggleProgress(ctx context.Context, userID, lessonSlug stri
 		RETURNING is_completed
 	`
 	var isCompleted bool
-	err := r.db.QueryRowContext(ctx, query, userID, lessonSlug).Scan(&isCompleted)
+	err := execer(ctx, r.db).QueryRowContext(ctx, query, userID, lessonSlug).Scan(&isCompleted)
 	return isCompleted, err
 }
 
@@ -410,7 +512,7 @@ func (r *TheoryRepo) SetProgress(ctx context.Context, userID, lessonSlug string,
 		ON CONFLICT (user_id, lesson_slug)
 		DO UPDATE SET is_completed = $3, updated_at = CURRENT_TIMESTAMP
 	`
-	_, err := r.db.ExecContext(ctx, query, userID, lessonSlug, completed)
+	_, err := execer(ctx, r.db).ExecContext(ctx, query, userID, lessonSlug, completed)
 	return err
 }
 
@@ -434,7 +536,7 @@ func (r *QuestionRepo) ListByTypeAndDifficulty(ctx context.Context, qType, diffi
 	}
 	query += " ORDER BY id"
 
-	rows, err := r.db.QueryContext(ctx, query, args...)
+	rows, err := execer(ctx, r.db).QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -451,14 +553,14 @@ func (r *QuestionRepo) ListByTypeAndDifficulty(ctx context.Context, qType, diffi
 		q.CorrectAnswers = correctBytes
 		questions = append(questions, q)
 	}
-	return questions, nil
+	return questions, rows.Err()
 }
 
 func (r *QuestionRepo) GetByID(ctx context.Context, id string) (*models.Question, error) {
 	query := `SELECT id, type, difficulty_band, content_payload, correct_answers, time_limit_sec, is_active, created_at FROM questions WHERE id = $1`
 	var q models.Question
 	var payloadBytes, correctBytes []byte
-	err := r.db.QueryRowContext(ctx, query, id).Scan(
+	err := execer(ctx, r.db).QueryRowContext(ctx, query, id).Scan(
 		&q.ID, &q.Type, &q.DifficultyBand, &payloadBytes, &correctBytes, &q.TimeLimitSec, &q.IsActive, &q.CreatedAt,
 	)
 	if err != nil {
@@ -471,7 +573,7 @@ func (r *QuestionRepo) GetByID(ctx context.Context, id string) (*models.Question
 
 func (r *QuestionRepo) ListAllActive(ctx context.Context) ([]models.Question, error) {
 	query := `SELECT id, type, difficulty_band, content_payload, correct_answers, time_limit_sec, is_active, created_at FROM questions ORDER BY created_at DESC`
-	rows, err := r.db.QueryContext(ctx, query)
+	rows, err := execer(ctx, r.db).QueryContext(ctx, query)
 	if err != nil {
 		return nil, err
 	}
@@ -492,17 +594,24 @@ func (r *QuestionRepo) ListAllActive(ctx context.Context) ([]models.Question, er
 }
 
 func (r *QuestionRepo) Create(ctx context.Context, q *models.Question) error {
+	if q.CreatedAt.IsZero() {
+		q.CreatedAt = time.Now().UTC()
+	}
 	query := `INSERT INTO questions (id, type, difficulty_band, content_payload, correct_answers, time_limit_sec, is_active, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`
-	_, err := r.db.ExecContext(ctx, query, q.ID, q.Type, q.DifficultyBand, q.ContentPayload, q.CorrectAnswers, q.TimeLimitSec, q.IsActive, q.CreatedAt)
+	_, err := execer(ctx, r.db).ExecContext(ctx, query, q.ID, q.Type, q.DifficultyBand, q.ContentPayload, q.CorrectAnswers, q.TimeLimitSec, q.IsActive, q.CreatedAt)
 	return err
 }
 
 func (r *QuestionRepo) SetActive(ctx context.Context, id string, active bool) error {
-	result, err := r.db.ExecContext(ctx, `UPDATE questions SET is_active = $2 WHERE id = $1`, id, active)
+	result, err := execer(ctx, r.db).ExecContext(ctx, `UPDATE questions SET is_active = $2 WHERE id = $1`, id, active)
 	if err != nil {
 		return err
 	}
-	if affected, _ := result.RowsAffected(); affected == 0 {
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
 		return fmt.Errorf("question %s not found", id)
 	}
 	return nil
@@ -510,13 +619,13 @@ func (r *QuestionRepo) SetActive(ctx context.Context, id string, active bool) er
 
 func (r *QuestionRepo) Delete(ctx context.Context, id string) error {
 	query := `DELETE FROM questions WHERE id = $1`
-	_, err := r.db.ExecContext(ctx, query, id)
+	_, err := execer(ctx, r.db).ExecContext(ctx, query, id)
 	return err
 }
 
 func (r *QuestionRepo) Count(ctx context.Context) (int, error) {
 	var count int
-	err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM questions`).Scan(&count)
+	err := execer(ctx, r.db).QueryRowContext(ctx, `SELECT COUNT(*) FROM questions`).Scan(&count)
 	return count, err
 }
 
@@ -525,6 +634,9 @@ func (r *QuestionRepo) Count(ctx context.Context) (int, error) {
 type SessionRepo struct{ db *sql.DB }
 
 func (r *SessionRepo) Create(ctx context.Context, s *models.TestSession) error {
+	if s.CreatedAt.IsZero() {
+		s.CreatedAt = time.Now().UTC()
+	}
 	query := `
 		INSERT INTO test_sessions (
 			id, user_id, candidate_name, status, current_stage, stage_name, difficulty_level, theta,
@@ -545,7 +657,7 @@ func (r *SessionRepo) Create(ctx context.Context, s *models.TestSession) error {
 	if len(snapshot) == 0 {
 		snapshot = []byte(`{}`)
 	}
-	_, err := r.db.ExecContext(ctx, query,
+	_, err := execer(ctx, r.db).ExecContext(ctx, query,
 		s.ID, s.UserID, s.CandidateName, s.Status, s.CurrentStage, s.StageName, s.DifficultyLevel, s.Theta,
 		envOrDefaultMode(s.Mode), s.ReadingScore, s.ListeningScore, s.WritingScore, s.SpeakingScore,
 		s.DeadlineAt, bpVersion, scVersion, snapshot, s.CreatedAt,
@@ -567,7 +679,7 @@ func (r *SessionRepo) GetByID(ctx context.Context, id string) (*models.TestSessi
 	`
 	var s models.TestSession
 	var snapshotBytes []byte
-	err := r.db.QueryRowContext(ctx, query, id).Scan(
+	err := execer(ctx, r.db).QueryRowContext(ctx, query, id).Scan(
 		&s.ID, &s.UserID, &s.CandidateName, &s.Status, &s.CurrentStage, &s.StageName, &s.DifficultyLevel, &s.Theta,
 		&s.Mode, &s.BlueprintVersion, &s.ScoringVersion, &snapshotBytes,
 		&s.OverallScore, &s.ReadingScore, &s.ListeningScore, &s.WritingScore, &s.SpeakingScore,
@@ -594,7 +706,7 @@ func (r *SessionRepo) Update(ctx context.Context, s *models.TestSession) error {
 	if len(snapshot) == 0 {
 		snapshot = []byte(`{}`)
 	}
-	_, err := r.db.ExecContext(ctx, query,
+	_, err := execer(ctx, r.db).ExecContext(ctx, query,
 		s.Status, s.CurrentStage, s.StageName, s.DifficultyLevel, s.Theta,
 		s.OverallScore, s.ReadingScore, s.ListeningScore, s.WritingScore, s.SpeakingScore,
 		s.LiteracyScore, s.ComprehensionScore, s.ProductionScore, s.ConversationScore,
@@ -613,12 +725,13 @@ func (r *SessionRepo) AssignQuestions(ctx context.Context, assignments []models.
 		ON CONFLICT (session_id, question_id) DO UPDATE SET
 			question_snapshot = CASE WHEN EXCLUDED.question_snapshot != '{}'::jsonb THEN EXCLUDED.question_snapshot ELSE session_questions.question_snapshot END
 	`
+	db := execer(ctx, r.db)
 	for _, assignment := range assignments {
 		snapshot := assignment.QuestionSnapshot
 		if len(snapshot) == 0 {
 			snapshot = []byte(`{}`)
 		}
-		if _, err := r.db.ExecContext(ctx, query,
+		if _, err := db.ExecContext(ctx, query,
 			assignment.SessionID, assignment.QuestionID, assignment.StageName,
 			assignment.Position, assignment.IssuedAt, assignment.DeadlineAt, snapshot,
 		); err != nil {
@@ -641,7 +754,7 @@ func (r *SessionRepo) GetAssignedQuestions(ctx context.Context, sessionID, stage
 	}
 	query += " ORDER BY position ASC, question_id ASC"
 
-	rows, err := r.db.QueryContext(ctx, query, args...)
+	rows, err := execer(ctx, r.db).QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -672,7 +785,7 @@ func (r *SessionRepo) GetAssignedQuestion(ctx context.Context, sessionID, questi
 		WHERE session_id = $1 AND question_id = $2
 	`
 	var assignment models.SessionQuestion
-	if err := r.db.QueryRowContext(ctx, query, sessionID, questionID).Scan(
+	if err := execer(ctx, r.db).QueryRowContext(ctx, query, sessionID, questionID).Scan(
 		&assignment.SessionID, &assignment.QuestionID, &assignment.StageName,
 		&assignment.Position, &assignment.IssuedAt, &assignment.DeadlineAt,
 		&assignment.QuestionSnapshot,
@@ -683,6 +796,9 @@ func (r *SessionRepo) GetAssignedQuestion(ctx context.Context, sessionID, questi
 }
 
 func (r *SessionRepo) RecordEvent(ctx context.Context, event *models.SessionEvent) error {
+	if event.CreatedAt.IsZero() {
+		event.CreatedAt = time.Now().UTC()
+	}
 	query := `
 		INSERT INTO session_events (id, session_id, event_type, stage_name, question_id, payload, created_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7)
@@ -691,7 +807,7 @@ func (r *SessionRepo) RecordEvent(ctx context.Context, event *models.SessionEven
 	if len(payload) == 0 {
 		payload = []byte(`{}`)
 	}
-	_, err := r.db.ExecContext(ctx, query, event.ID, event.SessionID, event.EventType, event.StageName, event.QuestionID, payload, event.CreatedAt)
+	_, err := execer(ctx, r.db).ExecContext(ctx, query, event.ID, event.SessionID, event.EventType, event.StageName, event.QuestionID, payload, event.CreatedAt)
 	return err
 }
 
@@ -702,7 +818,7 @@ func (r *SessionRepo) GetSessionEvents(ctx context.Context, sessionID string) ([
 		WHERE session_id = $1
 		ORDER BY created_at ASC
 	`
-	rows, err := r.db.QueryContext(ctx, query, sessionID)
+	rows, err := execer(ctx, r.db).QueryContext(ctx, query, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -720,42 +836,22 @@ func (r *SessionRepo) GetSessionEvents(ctx context.Context, sessionID string) ([
 	return events, rows.Err()
 }
 
-func (r *SessionRepo) WithSessionLock(ctx context.Context, sessionID string, fn func() error) error {
-	conn, err := r.db.Conn(ctx)
-	if err != nil {
-		return err
-	}
-	defer conn.Close()
-
-	if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_lock(hashtext($1))`, sessionID); err != nil {
-		return err
-	}
-	defer func() {
-		_, _ = conn.ExecContext(context.Background(), `SELECT pg_advisory_unlock(hashtext($1))`, sessionID)
-	}()
-
-	return fn()
+func (r *SessionRepo) WithSessionLock(ctx context.Context, sessionID string, fn func(ctx context.Context) error) error {
+	return runWithAdvisoryLock(ctx, r.db, "session:"+sessionID, fn)
 }
 
-func (r *SessionRepo) WithUserLock(ctx context.Context, userID string, fn func() error) error {
-	conn, err := r.db.Conn(ctx)
-	if err != nil {
-		return err
-	}
-	defer conn.Close()
+func (r *SessionRepo) WithUserLock(ctx context.Context, userID string, fn func(ctx context.Context) error) error {
+	return runWithAdvisoryLock(ctx, r.db, "user:"+userID, fn)
+}
 
-	key := "user:" + userID
-	if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_lock(hashtext($1))`, key); err != nil {
-		return err
-	}
-	defer func() {
-		_, _ = conn.ExecContext(context.Background(), `SELECT pg_advisory_unlock(hashtext($1))`, key)
-	}()
-
-	return fn()
+func (r *SessionRepo) WithTx(ctx context.Context, fn func(ctx context.Context) error) error {
+	return runInTx(ctx, r.db, fn)
 }
 
 func (r *SessionRepo) RecordResponse(ctx context.Context, resp *models.QuestionResponse) error {
+	if resp.CreatedAt.IsZero() {
+		resp.CreatedAt = time.Now().UTC()
+	}
 	query := `
 		INSERT INTO question_responses (id, session_id, question_id, user_response, is_correct, raw_score, time_spent_sec, created_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
@@ -765,12 +861,12 @@ func (r *SessionRepo) RecordResponse(ctx context.Context, resp *models.QuestionR
 			raw_score = EXCLUDED.raw_score,
 			time_spent_sec = EXCLUDED.time_spent_sec
 	`
-	_, err := r.db.ExecContext(ctx, query, resp.ID, resp.SessionID, resp.QuestionID, resp.UserResponse, resp.IsCorrect, resp.RawScore, resp.TimeSpentSec, resp.CreatedAt)
+	_, err := execer(ctx, r.db).ExecContext(ctx, query, resp.ID, resp.SessionID, resp.QuestionID, resp.UserResponse, resp.IsCorrect, resp.RawScore, resp.TimeSpentSec, resp.CreatedAt)
 	return err
 }
 
 func (r *SessionRepo) UpdateResponseScore(ctx context.Context, sessionID, questionID string, rawScore float64, isCorrect bool) error {
-	_, err := r.db.ExecContext(ctx, `
+	_, err := execer(ctx, r.db).ExecContext(ctx, `
 		UPDATE question_responses SET raw_score = $1, is_correct = $2
 		WHERE session_id = $3 AND question_id = $4
 	`, rawScore, isCorrect, sessionID, questionID)
@@ -779,7 +875,7 @@ func (r *SessionRepo) UpdateResponseScore(ctx context.Context, sessionID, questi
 
 func (r *SessionRepo) GetSessionResponses(ctx context.Context, sessionID string) ([]models.QuestionResponse, error) {
 	query := `SELECT id, session_id, question_id, user_response, is_correct, raw_score, time_spent_sec, created_at FROM question_responses WHERE session_id = $1`
-	rows, err := r.db.QueryContext(ctx, query, sessionID)
+	rows, err := execer(ctx, r.db).QueryContext(ctx, query, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -800,7 +896,7 @@ func (r *SessionRepo) GetSessionResponses(ctx context.Context, sessionID string)
 
 func (r *SessionRepo) GetUserSessions(ctx context.Context, userID string) ([]models.TestSession, error) {
 	query := `SELECT id, user_id, candidate_name, status, current_stage, stage_name, difficulty_level, COALESCE(theta, 0.0), COALESCE(mode, 'full'), overall_score, reading_score, listening_score, writing_score, speaking_score, literacy_score, comprehension_score, production_score, conversation_score, deadline_at, created_at, completed_at FROM test_sessions WHERE user_id = $1 ORDER BY created_at DESC`
-	rows, err := r.db.QueryContext(ctx, query, userID)
+	rows, err := execer(ctx, r.db).QueryContext(ctx, query, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -818,8 +914,13 @@ func (r *SessionRepo) GetUserSessions(ctx context.Context, userID string) ([]mod
 }
 
 func (r *SessionRepo) ListRecent(ctx context.Context, limit int) ([]models.TestSession, error) {
+	if limit <= 0 {
+		limit = 50
+	} else if limit > 500 {
+		limit = 500
+	}
 	query := `SELECT id, user_id, candidate_name, status, current_stage, stage_name, difficulty_level, COALESCE(theta, 0.0), COALESCE(mode, 'full'), overall_score, reading_score, listening_score, writing_score, speaking_score, literacy_score, comprehension_score, production_score, conversation_score, deadline_at, created_at, completed_at FROM test_sessions ORDER BY created_at DESC LIMIT $1`
-	rows, err := r.db.QueryContext(ctx, query, limit)
+	rows, err := execer(ctx, r.db).QueryContext(ctx, query, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -838,48 +939,38 @@ func (r *SessionRepo) ListRecent(ctx context.Context, limit int) ([]models.TestS
 
 func (r *SessionRepo) CountUserSessionsSince(ctx context.Context, userID string, since time.Time) (int, error) {
 	var count int
-	err := r.db.QueryRowContext(ctx, `
+	err := execer(ctx, r.db).QueryRowContext(ctx, `
 		SELECT COUNT(*) FROM test_sessions ts
 		WHERE ts.user_id = $1 AND ts.created_at >= $2
 		  AND COALESCE(ts.mode, 'full') = 'full'
-		  AND (ts.status = 'COMPLETED' OR EXISTS (
-		      SELECT 1 FROM question_responses qr WHERE qr.session_id = ts.id
-		  ))
 	`, userID, since).Scan(&count)
 	return count, err
 }
 
 func (r *SessionRepo) GetStats(ctx context.Context) (int, int, float64, map[string]int, error) {
-	var total, completed int
+	var total, completed, b1, b2, b3, b4 int
 	var avgScore sql.NullFloat64
 
-	_ = r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM test_sessions`).Scan(&total)
-	_ = r.db.QueryRowContext(ctx, `SELECT COUNT(*), AVG(overall_score) FROM test_sessions WHERE status = 'COMPLETED'`).Scan(&completed, &avgScore)
-
-	scoreDist := map[string]int{
-		"10-60 (A2)":    0,
-		"65-95 (B1)":    0,
-		"100-125 (B2)":  0,
-		"130-160 (C1+)": 0,
+	err := execer(ctx, r.db).QueryRowContext(ctx, `
+		SELECT
+			COUNT(*)::int,
+			COUNT(*) FILTER (WHERE status = 'COMPLETED')::int,
+			AVG(overall_score) FILTER (WHERE status = 'COMPLETED' AND overall_score > 0),
+			COUNT(*) FILTER (WHERE status = 'COMPLETED' AND overall_score > 0 AND overall_score < 65)::int,
+			COUNT(*) FILTER (WHERE status = 'COMPLETED' AND overall_score >= 65 AND overall_score < 100)::int,
+			COUNT(*) FILTER (WHERE status = 'COMPLETED' AND overall_score >= 100 AND overall_score < 130)::int,
+			COUNT(*) FILTER (WHERE status = 'COMPLETED' AND overall_score >= 130)::int
+		FROM test_sessions
+	`).Scan(&total, &completed, &avgScore, &b1, &b2, &b3, &b4)
+	if err != nil {
+		return 0, 0, 0, nil, err
 	}
 
-	rows, err := r.db.QueryContext(ctx, `SELECT overall_score FROM test_sessions WHERE status = 'COMPLETED' AND overall_score IS NOT NULL`)
-	if err == nil {
-		defer rows.Close()
-		for rows.Next() {
-			var sc int
-			if err := rows.Scan(&sc); err == nil {
-				if sc < 65 {
-					scoreDist["10-60 (A2)"]++
-				} else if sc < 100 {
-					scoreDist["65-95 (B1)"]++
-				} else if sc < 130 {
-					scoreDist["100-125 (B2)"]++
-				} else {
-					scoreDist["130-160 (C1+)"]++
-				}
-			}
-		}
+	scoreDist := map[string]int{
+		"10-60 (A2)":    b1,
+		"65-95 (B1)":    b2,
+		"100-125 (B2)":  b3,
+		"130-160 (C1+)": b4,
 	}
 
 	avg := 0.0
@@ -891,18 +982,21 @@ func (r *SessionRepo) GetStats(ctx context.Context) (int, int, float64, map[stri
 }
 
 func (r *SessionRepo) DeleteEvaluation(ctx context.Context, evaluationID string) error {
-	_, err := r.db.ExecContext(ctx, `DELETE FROM evaluations WHERE id = $1`, evaluationID)
+	_, err := execer(ctx, r.db).ExecContext(ctx, `DELETE FROM evaluations WHERE id = $1`, evaluationID)
 	return err
 }
 
 func (r *SessionRepo) SetEvaluationResponseID(ctx context.Context, evaluationID, responseID string) error {
-	_, err := r.db.ExecContext(ctx,
+	_, err := execer(ctx, r.db).ExecContext(ctx,
 		`UPDATE evaluations SET response_id = $2 WHERE id = $1 AND response_id IS NULL`,
 		evaluationID, responseID)
 	return err
 }
 
 func (r *SessionRepo) SaveEvaluation(ctx context.Context, eval *models.EvaluationResult) error {
+	if eval.CreatedAt.IsZero() {
+		eval.CreatedAt = time.Now().UTC()
+	}
 	query := `
 		INSERT INTO evaluations (
 			id, response_id, session_id, question_id, question_type, status, score,
@@ -921,7 +1015,9 @@ func (r *SessionRepo) SaveEvaluation(ctx context.Context, eval *models.Evaluatio
 			$28, $29, $30, $31, $32, $33,
 			$34, $35, $36, $37
 		)
-		ON CONFLICT (id) DO UPDATE SET
+		ON CONFLICT (session_id, question_id) DO UPDATE SET
+			response_id = COALESCE(evaluations.response_id, EXCLUDED.response_id),
+			question_type = EXCLUDED.question_type,
 			status = EXCLUDED.status,
 			score = EXCLUDED.score,
 			word_count = EXCLUDED.word_count,
@@ -953,40 +1049,38 @@ func (r *SessionRepo) SaveEvaluation(ctx context.Context, eval *models.Evaluatio
 			pronunciation = EXCLUDED.pronunciation,
 			rubric = EXCLUDED.rubric,
 			next_action = EXCLUDED.next_action
+		RETURNING id
 	`
-	academicWords := eval.AcademicWords
-	if academicWords == nil {
-		academicWords = []string{}
+	academicJSON, err := marshalJSONSlice(eval.AcademicWords, len(eval.AcademicWords))
+	if err != nil {
+		return err
 	}
-	connectors := eval.Connectors
-	if connectors == nil {
-		connectors = []string{}
+	connectorsJSON, err := marshalJSONSlice(eval.Connectors, len(eval.Connectors))
+	if err != nil {
+		return err
 	}
-	recommendations := eval.Recommendations
-	if recommendations == nil {
-		recommendations = []string{}
+	recsJSON, err := marshalJSONSlice(eval.Recommendations, len(eval.Recommendations))
+	if err != nil {
+		return err
 	}
-	evidenceSpans := eval.EvidenceSpans
-	if evidenceSpans == nil {
-		evidenceSpans = []models.EvidenceSpan{}
+	evidenceJSON, err := marshalJSONSlice(eval.EvidenceSpans, len(eval.EvidenceSpans))
+	if err != nil {
+		return err
 	}
-	pauses := eval.Pauses
-	if pauses == nil {
-		pauses = []models.SpeechPause{}
+	pausesJSON, err := marshalJSONSlice(eval.Pauses, len(eval.Pauses))
+	if err != nil {
+		return err
 	}
-	rubric := eval.Rubric
-	if rubric == nil {
-		rubric = []models.RubricCriterion{}
+	rubricJSON, err := marshalJSONSlice(eval.Rubric, len(eval.Rubric))
+	if err != nil {
+		return err
 	}
-	academicJSON, _ := json.Marshal(academicWords)
-	connectorsJSON, _ := json.Marshal(connectors)
-	recsJSON, _ := json.Marshal(recommendations)
-	evidenceJSON, _ := json.Marshal(evidenceSpans)
-	pausesJSON, _ := json.Marshal(pauses)
-	pronunciationJSON, _ := json.Marshal(eval.Pronunciation)
-	rubricJSON, _ := json.Marshal(rubric)
+	pronunciationJSON, err := json.Marshal(eval.Pronunciation)
+	if err != nil {
+		return err
+	}
 
-	_, err := r.db.ExecContext(ctx, query,
+	return execer(ctx, r.db).QueryRowContext(ctx, query,
 		eval.ID, eval.ResponseID, eval.SessionID, eval.QuestionID, eval.QuestionType, eval.Status, eval.Score,
 		eval.WordCount, eval.UniqueWords, eval.LexicalDiversity, academicJSON, connectorsJSON,
 		eval.RelevanceScore, eval.CEFRLevel, eval.SpeakingDuration, eval.WPM, recsJSON,
@@ -994,22 +1088,26 @@ func (r *SessionRepo) SaveEvaluation(ctx context.Context, eval *models.Evaluatio
 		eval.FeedbackStatus, eval.Feedback, evidenceJSON, eval.RetryCount, eval.LastError,
 		eval.SpeechRate, eval.PauseRatio, eval.PauseCount, eval.FillerCount, eval.PronunciationStability, pausesJSON,
 		pronunciationJSON, rubricJSON, eval.NextAction, eval.CreatedAt,
-	)
-	return err
+	).Scan(&eval.ID)
 }
 
 func (r *SessionRepo) GetSessionEvaluations(ctx context.Context, sessionID string) ([]models.EvaluationResult, error) {
 	query := `
 		SELECT id, COALESCE(response_id::text, ''), session_id, question_id, question_type, status, score,
-		       word_count, unique_words, lexical_diversity, academic_words, connectors,
-		       relevance_score, cefr_level, speaking_duration, wpm, recommendations,
-		       audio_url, transcript, transcript_source, provider, evaluator_version,
-		       feedback_status, feedback, evidence_spans, retry_count, last_error,
-		       speech_rate, pause_ratio, pause_count, filler_count, pronunciation_stability, pauses,
-		       pronunciation, COALESCE(rubric, '[]'::jsonb), COALESCE(next_action, ''), created_at
+		       word_count, unique_words, lexical_diversity,
+		       COALESCE(academic_words, '[]'::jsonb), COALESCE(connectors, '[]'::jsonb),
+		       relevance_score, COALESCE(cefr_level, ''), speaking_duration, wpm,
+		       COALESCE(recommendations, '[]'::jsonb),
+		       COALESCE(audio_url, ''), COALESCE(transcript, ''), COALESCE(transcript_source, 'none'),
+		       COALESCE(provider, ''), COALESCE(evaluator_version, ''),
+		       COALESCE(feedback_status, 'completed'), COALESCE(feedback, ''),
+		       COALESCE(evidence_spans, '[]'::jsonb), retry_count, COALESCE(last_error, ''),
+		       speech_rate, pause_ratio, pause_count, filler_count, pronunciation_stability,
+		       COALESCE(pauses, '[]'::jsonb),
+		       COALESCE(pronunciation, 'null'::jsonb), COALESCE(rubric, '[]'::jsonb), COALESCE(next_action, ''), created_at
 		FROM evaluations WHERE session_id = $1 ORDER BY created_at ASC
 	`
-	rows, err := r.db.QueryContext(ctx, query, sessionID)
+	rows, err := execer(ctx, r.db).QueryContext(ctx, query, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -1047,13 +1145,20 @@ func (r *SessionRepo) UpdateEvaluation(ctx context.Context, eval *models.Evaluat
 }
 
 func (r *SessionRepo) CreateEvaluationJob(ctx context.Context, job *models.EvaluationJob) error {
+	now := time.Now().UTC()
+	if job.CreatedAt.IsZero() {
+		job.CreatedAt = now
+	}
+	if job.UpdatedAt.IsZero() {
+		job.UpdatedAt = job.CreatedAt
+	}
 	query := `
 		INSERT INTO evaluation_jobs
 			(id, session_id, question_id, evaluation_id, audio_path, audio_mime, client_transcript, mode,
 			 status, attempts, max_attempts, next_attempt_at, last_error, created_at, updated_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
 	`
-	_, err := r.db.ExecContext(ctx, query,
+	_, err := execer(ctx, r.db).ExecContext(ctx, query,
 		job.ID, job.SessionID, job.QuestionID, job.EvaluationID, job.AudioPath, job.AudioMIME,
 		job.ClientTranscript, job.Mode, job.Status, job.Attempts, job.MaxAttempts, job.NextAttemptAt,
 		job.LastError, job.CreatedAt, job.UpdatedAt,
@@ -1077,12 +1182,13 @@ func (r *SessionRepo) ClaimEvaluationJob(ctx context.Context) (*models.Evaluatio
 		SET status = 'processing', attempts = attempts + 1, updated_at = NOW()
 		FROM claimed
 		WHERE j.id = claimed.id
-		RETURNING j.id, j.session_id, j.question_id, j.evaluation_id, j.audio_path, j.audio_mime,
-		          j.client_transcript, j.mode, j.status, j.attempts, j.max_attempts,
-		          j.next_attempt_at, j.last_error, j.created_at, j.updated_at
+		RETURNING j.id, j.session_id, j.question_id, j.evaluation_id,
+		          COALESCE(j.audio_path, ''), COALESCE(j.audio_mime, ''),
+		          COALESCE(j.client_transcript, ''), j.mode, j.status, j.attempts, j.max_attempts,
+		          COALESCE(j.next_attempt_at, NOW()), COALESCE(j.last_error, ''), j.created_at, j.updated_at
 	`
 	var job models.EvaluationJob
-	err := r.db.QueryRowContext(ctx, query).Scan(
+	err := execer(ctx, r.db).QueryRowContext(ctx, query).Scan(
 		&job.ID, &job.SessionID, &job.QuestionID, &job.EvaluationID, &job.AudioPath,
 		&job.AudioMIME, &job.ClientTranscript, &job.Mode, &job.Status, &job.Attempts, &job.MaxAttempts,
 		&job.NextAttemptAt, &job.LastError, &job.CreatedAt, &job.UpdatedAt,
@@ -1094,7 +1200,7 @@ func (r *SessionRepo) ClaimEvaluationJob(ctx context.Context) (*models.Evaluatio
 }
 
 func (r *SessionRepo) CompleteEvaluationJob(ctx context.Context, jobID string) error {
-	_, err := r.db.ExecContext(ctx, `UPDATE evaluation_jobs SET status = 'completed', updated_at = NOW() WHERE id = $1`, jobID)
+	_, err := execer(ctx, r.db).ExecContext(ctx, `UPDATE evaluation_jobs SET status = 'completed', updated_at = NOW() WHERE id = $1`, jobID)
 	return err
 }
 
@@ -1119,17 +1225,17 @@ func (r *SessionRepo) FailEvaluationJob(ctx context.Context, jobID string, retry
 		)
 		SELECT 1
 	`
-	_, err := r.db.ExecContext(ctx, query, jobID, retryAt, lastError)
+	_, err := execer(ctx, r.db).ExecContext(ctx, query, jobID, retryAt, lastError)
 	return err
 }
 
 func (r *SessionRepo) ReapStaleEvaluationJobs(ctx context.Context) (int, error) {
 	var count int
-	err := r.db.QueryRowContext(ctx, `
+	err := execer(ctx, r.db).QueryRowContext(ctx, `
 		WITH reaped AS (
 			UPDATE evaluation_jobs
 			SET status = 'permanently_failed',
-			    last_error = CASE WHEN last_error = '' THEN 'processing lease expired after max attempts' ELSE last_error END,
+			    last_error = CASE WHEN COALESCE(last_error, '') = '' THEN 'processing lease expired after max attempts' ELSE last_error END,
 			    updated_at = NOW()
 			WHERE status = 'processing'
 			  AND attempts >= max_attempts
@@ -1150,7 +1256,7 @@ func (r *SessionRepo) ReapStaleEvaluationJobs(ctx context.Context) (int, error) 
 
 func (r *SessionRepo) EvaluationQueueStats(ctx context.Context) (*models.EvaluationQueueStats, error) {
 	var stats models.EvaluationQueueStats
-	err := r.db.QueryRowContext(ctx, `
+	err := execer(ctx, r.db).QueryRowContext(ctx, `
 		SELECT
 			COUNT(*) FILTER (WHERE status = 'queued'),
 			COUNT(*) FILTER (WHERE status = 'processing'),
@@ -1158,6 +1264,7 @@ func (r *SessionRepo) EvaluationQueueStats(ctx context.Context) (*models.Evaluat
 			COUNT(*) FILTER (WHERE status = 'permanently_failed'),
 			COALESCE(EXTRACT(EPOCH FROM (NOW() - MIN(created_at) FILTER (WHERE status = 'processing'))), 0)::bigint
 		FROM evaluation_jobs
+		WHERE status IN ('queued', 'processing', 'retryable_failed', 'permanently_failed')
 	`).Scan(&stats.Queued, &stats.Processing, &stats.RetryableFailed, &stats.PermanentlyFailed, &stats.OldestProcessingAgeSec)
 	if err != nil {
 		return nil, err
@@ -1167,7 +1274,7 @@ func (r *SessionRepo) EvaluationQueueStats(ctx context.Context) (*models.Evaluat
 
 func (r *SessionRepo) CountPendingEvaluationJobs(ctx context.Context, sessionID string) (int, error) {
 	var count int
-	err := r.db.QueryRowContext(ctx, `
+	err := execer(ctx, r.db).QueryRowContext(ctx, `
 		SELECT COUNT(*) FROM evaluation_jobs
 		WHERE session_id = $1 AND status IN ('queued', 'processing', 'retryable_failed')
 	`, sessionID).Scan(&count)
@@ -1175,11 +1282,14 @@ func (r *SessionRepo) CountPendingEvaluationJobs(ctx context.Context, sessionID 
 }
 
 func (r *SessionRepo) DeleteMediaAsset(ctx context.Context, assetID string) error {
-	_, err := r.db.ExecContext(ctx, `DELETE FROM media_assets WHERE id = $1`, assetID)
+	_, err := execer(ctx, r.db).ExecContext(ctx, `DELETE FROM media_assets WHERE id = $1`, assetID)
 	return err
 }
 
 func (r *SessionRepo) SaveMediaAsset(ctx context.Context, asset *models.MediaAsset) error {
+	if asset.CreatedAt.IsZero() {
+		asset.CreatedAt = time.Now().UTC()
+	}
 	query := `
 		INSERT INTO media_assets (
 			id, user_id, session_id, question_id, file_type, file_path, url, file_size, duration_sec, created_at
@@ -1187,14 +1297,14 @@ func (r *SessionRepo) SaveMediaAsset(ctx context.Context, asset *models.MediaAss
 			$1, $2, NULLIF($3, '')::uuid, $4, $5, $6, $7, $8, $9, $10
 		)
 	`
-	_, err := r.db.ExecContext(ctx, query,
+	_, err := execer(ctx, r.db).ExecContext(ctx, query,
 		asset.ID, asset.UserID, asset.SessionID, asset.QuestionID, asset.FileType, asset.FilePath, asset.URL, asset.FileSize, asset.DurationSec, asset.CreatedAt,
 	)
 	return err
 }
 
 func (r *SessionRepo) DeleteMediaAssetsBySession(ctx context.Context, sessionID string) ([]string, error) {
-	rows, err := r.db.QueryContext(ctx, `DELETE FROM media_assets WHERE session_id = $1 RETURNING file_path`, sessionID)
+	rows, err := execer(ctx, r.db).QueryContext(ctx, `DELETE FROM media_assets WHERE session_id = $1 RETURNING file_path`, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -1215,11 +1325,11 @@ func (r *SessionRepo) DeleteMediaAssetsBySession(ctx context.Context, sessionID 
 
 func (r *SessionRepo) GetMediaAssetByID(ctx context.Context, id string) (*models.MediaAsset, error) {
 	query := `
-		SELECT id, user_id, COALESCE(session_id::text, ''), question_id, file_type, file_path, url, file_size, duration_sec, created_at
+		SELECT id, user_id, COALESCE(session_id::text, ''), COALESCE(question_id, ''), file_type, file_path, url, file_size, duration_sec, created_at
 		FROM media_assets WHERE id = $1
 	`
 	var a models.MediaAsset
-	err := r.db.QueryRowContext(ctx, query, id).Scan(
+	err := execer(ctx, r.db).QueryRowContext(ctx, query, id).Scan(
 		&a.ID, &a.UserID, &a.SessionID, &a.QuestionID, &a.FileType, &a.FilePath, &a.URL, &a.FileSize, &a.DurationSec, &a.CreatedAt,
 	)
 	if err != nil {
@@ -1233,18 +1343,28 @@ func (r *SessionRepo) GetMediaAssetByID(ctx context.Context, id string) (*models
 type CertRepo struct{ db *sql.DB }
 
 func (r *CertRepo) Create(ctx context.Context, c *models.Certificate) error {
+	if c.IssuedAt.IsZero() {
+		c.IssuedAt = time.Now().UTC()
+	}
 	query := `
 		INSERT INTO certificates (id, user_id, test_session_id, candidate_name, overall_score, reading_score, listening_score, writing_score, speaking_score, literacy_score, comprehension_score, production_score, conversation_score, issued_at, pdf_url)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+		ON CONFLICT (test_session_id) DO NOTHING
 	`
-	_, err := r.db.ExecContext(ctx, query, c.ID, c.UserID, c.TestSessionID, c.CandidateName, c.OverallScore, c.ReadingScore, c.ListeningScore, c.WritingScore, c.SpeakingScore, c.LiteracyScore, c.ComprehensionScore, c.ProductionScore, c.ConversationScore, c.IssuedAt, c.PDFURL)
-	return err
+	res, err := execer(ctx, r.db).ExecContext(ctx, query, c.ID, c.UserID, c.TestSessionID, c.CandidateName, c.OverallScore, c.ReadingScore, c.ListeningScore, c.WritingScore, c.SpeakingScore, c.LiteracyScore, c.ComprehensionScore, c.ProductionScore, c.ConversationScore, c.IssuedAt, c.PDFURL)
+	if err != nil {
+		return err
+	}
+	if affected, err := res.RowsAffected(); err == nil && affected == 0 {
+		return repository.ErrCertificateExists
+	}
+	return nil
 }
 
 func (r *CertRepo) GetByID(ctx context.Context, id string) (*models.Certificate, error) {
-	query := `SELECT id, user_id, test_session_id, candidate_name, overall_score, reading_score, listening_score, writing_score, speaking_score, literacy_score, comprehension_score, production_score, conversation_score, issued_at, pdf_url FROM certificates WHERE id = $1`
+	query := `SELECT id, user_id, test_session_id, candidate_name, overall_score, COALESCE(reading_score, 0), COALESCE(listening_score, 0), COALESCE(writing_score, 0), COALESCE(speaking_score, 0), literacy_score, comprehension_score, production_score, conversation_score, issued_at, COALESCE(pdf_url, '') FROM certificates WHERE id = $1`
 	var c models.Certificate
-	err := r.db.QueryRowContext(ctx, query, id).Scan(
+	err := execer(ctx, r.db).QueryRowContext(ctx, query, id).Scan(
 		&c.ID, &c.UserID, &c.TestSessionID, &c.CandidateName, &c.OverallScore, &c.ReadingScore, &c.ListeningScore, &c.WritingScore, &c.SpeakingScore, &c.LiteracyScore, &c.ComprehensionScore, &c.ProductionScore, &c.ConversationScore, &c.IssuedAt, &c.PDFURL,
 	)
 	if err != nil {
@@ -1255,8 +1375,8 @@ func (r *CertRepo) GetByID(ctx context.Context, id string) (*models.Certificate,
 }
 
 func (r *CertRepo) GetByUserID(ctx context.Context, userID string) ([]models.Certificate, error) {
-	query := `SELECT id, user_id, test_session_id, candidate_name, overall_score, reading_score, listening_score, writing_score, speaking_score, literacy_score, comprehension_score, production_score, conversation_score, issued_at, pdf_url FROM certificates WHERE user_id = $1 ORDER BY issued_at DESC`
-	rows, err := r.db.QueryContext(ctx, query, userID)
+	query := `SELECT id, user_id, test_session_id, candidate_name, overall_score, COALESCE(reading_score, 0), COALESCE(listening_score, 0), COALESCE(writing_score, 0), COALESCE(speaking_score, 0), literacy_score, comprehension_score, production_score, conversation_score, issued_at, COALESCE(pdf_url, '') FROM certificates WHERE user_id = $1 ORDER BY issued_at DESC`
+	rows, err := execer(ctx, r.db).QueryContext(ctx, query, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -1271,13 +1391,13 @@ func (r *CertRepo) GetByUserID(ctx context.Context, userID string) ([]models.Cer
 		c.IsVerified = true
 		certs = append(certs, c)
 	}
-	return certs, nil
+	return certs, rows.Err()
 }
 
 func (r *CertRepo) GetBySessionID(ctx context.Context, sessionID string) (*models.Certificate, error) {
-	query := `SELECT id, user_id, test_session_id, candidate_name, overall_score, reading_score, listening_score, writing_score, speaking_score, literacy_score, comprehension_score, production_score, conversation_score, issued_at, pdf_url FROM certificates WHERE test_session_id = $1`
+	query := `SELECT id, user_id, test_session_id, candidate_name, overall_score, COALESCE(reading_score, 0), COALESCE(listening_score, 0), COALESCE(writing_score, 0), COALESCE(speaking_score, 0), literacy_score, comprehension_score, production_score, conversation_score, issued_at, COALESCE(pdf_url, '') FROM certificates WHERE test_session_id = $1`
 	var c models.Certificate
-	err := r.db.QueryRowContext(ctx, query, sessionID).Scan(
+	err := execer(ctx, r.db).QueryRowContext(ctx, query, sessionID).Scan(
 		&c.ID, &c.UserID, &c.TestSessionID, &c.CandidateName, &c.OverallScore, &c.ReadingScore, &c.ListeningScore, &c.WritingScore, &c.SpeakingScore, &c.LiteracyScore, &c.ComprehensionScore, &c.ProductionScore, &c.ConversationScore, &c.IssuedAt, &c.PDFURL,
 	)
 	if err != nil {
@@ -1289,7 +1409,7 @@ func (r *CertRepo) GetBySessionID(ctx context.Context, sessionID string) (*model
 
 func (r *CertRepo) Count(ctx context.Context) (int, error) {
 	var count int
-	err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM certificates`).Scan(&count)
+	err := execer(ctx, r.db).QueryRowContext(ctx, `SELECT COUNT(*) FROM certificates`).Scan(&count)
 	return count, err
 }
 
@@ -1298,14 +1418,14 @@ func (r *CertRepo) Count(ctx context.Context) (int, error) {
 type BannerRepo struct{ db *sql.DB }
 
 func (r *BannerRepo) GetActiveByPlacement(ctx context.Context, placement string) ([]models.AdBanner, error) {
-	query := `SELECT id, placement, image_url, target_url, alt_text, is_active, impressions, clicks, created_at FROM ad_banners WHERE is_active = true`
+	query := `SELECT id, placement, COALESCE(image_url, ''), target_url, alt_text, COALESCE(is_active, true), COALESCE(impressions, 0), COALESCE(clicks, 0), created_at FROM ad_banners WHERE is_active = true`
 	var args []interface{}
 	if placement != "" {
 		query += " AND placement = $1"
 		args = append(args, placement)
 	}
 
-	rows, err := r.db.QueryContext(ctx, query, args...)
+	rows, err := execer(ctx, r.db).QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -1319,12 +1439,12 @@ func (r *BannerRepo) GetActiveByPlacement(ctx context.Context, placement string)
 		}
 		banners = append(banners, b)
 	}
-	return banners, nil
+	return banners, rows.Err()
 }
 
 func (r *BannerRepo) ListAll(ctx context.Context) ([]models.AdBanner, error) {
-	query := `SELECT id, placement, image_url, target_url, alt_text, is_active, impressions, clicks, created_at FROM ad_banners ORDER BY created_at DESC`
-	rows, err := r.db.QueryContext(ctx, query)
+	query := `SELECT id, placement, COALESCE(image_url, ''), target_url, alt_text, COALESCE(is_active, true), COALESCE(impressions, 0), COALESCE(clicks, 0), created_at FROM ad_banners ORDER BY created_at DESC`
+	rows, err := execer(ctx, r.db).QueryContext(ctx, query)
 	if err != nil {
 		return nil, err
 	}
@@ -1338,43 +1458,52 @@ func (r *BannerRepo) ListAll(ctx context.Context) ([]models.AdBanner, error) {
 		}
 		banners = append(banners, b)
 	}
-	return banners, nil
+	return banners, rows.Err()
 }
 
 func (r *BannerRepo) Create(ctx context.Context, b *models.AdBanner) error {
+	if b.CreatedAt.IsZero() {
+		b.CreatedAt = time.Now().UTC()
+	}
 	query := `INSERT INTO ad_banners (id, placement, image_url, target_url, alt_text, is_active, impressions, clicks, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`
-	_, err := r.db.ExecContext(ctx, query, b.ID, b.Placement, b.ImageURL, b.TargetURL, b.AltText, b.IsActive, b.Impressions, b.Clicks, b.CreatedAt)
+	_, err := execer(ctx, r.db).ExecContext(ctx, query, b.ID, b.Placement, b.ImageURL, b.TargetURL, b.AltText, b.IsActive, b.Impressions, b.Clicks, b.CreatedAt)
 	return err
 }
 
 func (r *BannerRepo) Update(ctx context.Context, b *models.AdBanner) error {
 	query := `UPDATE ad_banners SET placement = $1, image_url = $2, target_url = $3, alt_text = $4, is_active = $5 WHERE id = $6`
-	_, err := r.db.ExecContext(ctx, query, b.Placement, b.ImageURL, b.TargetURL, b.AltText, b.IsActive, b.ID)
+	_, err := execer(ctx, r.db).ExecContext(ctx, query, b.Placement, b.ImageURL, b.TargetURL, b.AltText, b.IsActive, b.ID)
 	return err
 }
 
 func (r *BannerRepo) Delete(ctx context.Context, id string) error {
 	query := `DELETE FROM ad_banners WHERE id = $1`
-	_, err := r.db.ExecContext(ctx, query, id)
+	_, err := execer(ctx, r.db).ExecContext(ctx, query, id)
 	return err
 }
 
 func (r *BannerRepo) RecordClick(ctx context.Context, id string) error {
 	query := `UPDATE ad_banners SET clicks = clicks + 1 WHERE id = $1`
-	_, err := r.db.ExecContext(ctx, query, id)
+	_, err := execer(ctx, r.db).ExecContext(ctx, query, id)
 	return err
 }
 
 func (r *BannerRepo) RecordImpression(ctx context.Context, id string) error {
 	query := `UPDATE ad_banners SET impressions = impressions + 1 WHERE id = $1`
-	_, err := r.db.ExecContext(ctx, query, id)
+	_, err := execer(ctx, r.db).ExecContext(ctx, query, id)
 	return err
 }
 
 func (r *BannerRepo) GetStats(ctx context.Context) (int, int, error) {
 	var active, clicks int
-	_ = r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM ad_banners WHERE is_active = true`).Scan(&active)
-	_ = r.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(clicks), 0) FROM ad_banners`).Scan(&clicks)
+	if err := execer(ctx, r.db).QueryRowContext(ctx, `
+		SELECT
+			COUNT(*) FILTER (WHERE is_active = true)::int,
+			COALESCE(SUM(clicks), 0)::int
+		FROM ad_banners
+	`).Scan(&active, &clicks); err != nil {
+		return 0, 0, err
+	}
 	return active, clicks, nil
 }
 
@@ -1383,7 +1512,7 @@ func (r *BannerRepo) GetStats(ctx context.Context) (int, int, error) {
 type InstitutionRepo struct{ db *sql.DB }
 
 func (r *InstitutionRepo) List(ctx context.Context, search, country string, minScore int, category string) ([]models.Institution, error) {
-	query := `SELECT id, name, country, city, state, min_score, subscore_reqs, latitude, longitude, website_url, logo_url, category, acceptance_rate, programs, created_at FROM institutions WHERE 1=1`
+	query := `SELECT id, name, country, city, COALESCE(state, ''), min_score, COALESCE(subscore_reqs, ''), latitude, longitude, website_url, COALESCE(logo_url, ''), COALESCE(category, ''), COALESCE(acceptance_rate, ''), COALESCE(programs, '{}'), created_at FROM institutions WHERE 1=1`
 	var args []interface{}
 	idx := 1
 
@@ -1398,7 +1527,7 @@ func (r *InstitutionRepo) List(ctx context.Context, search, country string, minS
 		idx++
 	}
 	if category != "" {
-		query += fmt.Sprintf(" AND LOWER(category) LIKE $%d", idx)
+		query += fmt.Sprintf(" AND LOWER(COALESCE(category, '')) LIKE $%d", idx)
 		args = append(args, "%"+strings.ToLower(category)+"%")
 		idx++
 	}
@@ -1410,7 +1539,7 @@ func (r *InstitutionRepo) List(ctx context.Context, search, country string, minS
 
 	query += " ORDER BY min_score DESC, name ASC"
 
-	rows, err := r.db.QueryContext(ctx, query, args...)
+	rows, err := execer(ctx, r.db).QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -1432,14 +1561,14 @@ func (r *InstitutionRepo) List(ctx context.Context, search, country string, minS
 		list = append(list, inst)
 	}
 
-	return list, nil
+	return list, rows.Err()
 }
 
 func (r *InstitutionRepo) GetByID(ctx context.Context, id string) (*models.Institution, error) {
-	query := `SELECT id, name, country, city, state, min_score, subscore_reqs, latitude, longitude, website_url, logo_url, category, acceptance_rate, programs, created_at FROM institutions WHERE id = $1`
+	query := `SELECT id, name, country, city, COALESCE(state, ''), min_score, COALESCE(subscore_reqs, ''), latitude, longitude, website_url, COALESCE(logo_url, ''), COALESCE(category, ''), COALESCE(acceptance_rate, ''), COALESCE(programs, '{}'), created_at FROM institutions WHERE id = $1`
 	var inst models.Institution
 	var programs pq.StringArray
-	err := r.db.QueryRowContext(ctx, query, id).Scan(
+	err := execer(ctx, r.db).QueryRowContext(ctx, query, id).Scan(
 		&inst.ID, &inst.Name, &inst.Country, &inst.City, &inst.State,
 		&inst.MinScore, &inst.SubscoreReqs, &inst.Latitude, &inst.Longitude,
 		&inst.WebsiteURL, &inst.LogoURL, &inst.Category, &inst.AcceptanceRate,
@@ -1453,11 +1582,14 @@ func (r *InstitutionRepo) GetByID(ctx context.Context, id string) (*models.Insti
 }
 
 func (r *InstitutionRepo) Create(ctx context.Context, inst *models.Institution) error {
+	if inst.CreatedAt.IsZero() {
+		inst.CreatedAt = time.Now().UTC()
+	}
 	query := `
 		INSERT INTO institutions (id, name, country, city, state, min_score, subscore_reqs, latitude, longitude, website_url, logo_url, category, acceptance_rate, programs, created_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
 	`
-	_, err := r.db.ExecContext(ctx, query,
+	_, err := execer(ctx, r.db).ExecContext(ctx, query,
 		inst.ID, inst.Name, inst.Country, inst.City, inst.State,
 		inst.MinScore, inst.SubscoreReqs, inst.Latitude, inst.Longitude,
 		inst.WebsiteURL, inst.LogoURL, inst.Category, inst.AcceptanceRate,
@@ -1474,7 +1606,7 @@ func (r *InstitutionRepo) Update(ctx context.Context, inst *models.Institution) 
 		    logo_url = $10, category = $11, acceptance_rate = $12, programs = $13
 		WHERE id = $14
 	`
-	_, err := r.db.ExecContext(ctx, query,
+	_, err := execer(ctx, r.db).ExecContext(ctx, query,
 		inst.Name, inst.Country, inst.City, inst.State, inst.MinScore,
 		inst.SubscoreReqs, inst.Latitude, inst.Longitude, inst.WebsiteURL,
 		inst.LogoURL, inst.Category, inst.AcceptanceRate, pq.Array(inst.Programs), inst.ID,
@@ -1484,13 +1616,13 @@ func (r *InstitutionRepo) Update(ctx context.Context, inst *models.Institution) 
 
 func (r *InstitutionRepo) Delete(ctx context.Context, id string) error {
 	query := `DELETE FROM institutions WHERE id = $1`
-	_, err := r.db.ExecContext(ctx, query, id)
+	_, err := execer(ctx, r.db).ExecContext(ctx, query, id)
 	return err
 }
 
 func (r *InstitutionRepo) Count(ctx context.Context) (int, error) {
 	var count int
-	err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM institutions`).Scan(&count)
+	err := execer(ctx, r.db).QueryRowContext(ctx, `SELECT COUNT(*) FROM institutions`).Scan(&count)
 	return count, err
 }
 
@@ -1505,7 +1637,7 @@ func (r *StudyRepo) GetGoals(ctx context.Context, userID string) (*models.UserGo
 		WHERE user_id = $1
 	`
 	var g models.UserGoal
-	err := r.db.QueryRowContext(ctx, query, userID).Scan(
+	err := execer(ctx, r.db).QueryRowContext(ctx, query, userID).Scan(
 		&g.UserID, &g.TargetScore, &g.TargetDate, &g.DailyMinutes, &g.TargetUniversityID, &g.UpdatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -1529,7 +1661,7 @@ func (r *StudyRepo) UpsertGoals(ctx context.Context, goal *models.UserGoal) erro
 			target_university_id = EXCLUDED.target_university_id,
 			updated_at = NOW()
 	`
-	_, err := r.db.ExecContext(ctx, query,
+	_, err := execer(ctx, r.db).ExecContext(ctx, query,
 		goal.UserID, goal.TargetScore, goal.TargetDate, goal.DailyMinutes, goal.TargetUniversityID,
 	)
 	return err
@@ -1548,7 +1680,7 @@ func (r *StudyRepo) GetErrors(ctx context.Context, userID string) ([]models.User
 		WHERE user_id = $1
 		ORDER BY created_at DESC
 	`
-	rows, err := r.db.QueryContext(ctx, query, userID)
+	rows, err := execer(ctx, r.db).QueryContext(ctx, query, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -1589,7 +1721,7 @@ func (r *StudyRepo) GetErrorByID(ctx context.Context, userID, errorID string) (*
 	`
 	var item models.UserErrorItem
 	var variantsBytes []byte
-	err := r.db.QueryRowContext(ctx, query, userID, errorID).Scan(
+	err := execer(ctx, r.db).QueryRowContext(ctx, query, userID, errorID).Scan(
 		&item.ID, &item.UserID, &item.QuestionType, &item.Prompt, &item.UserAnswer, &item.CorrectAnswer,
 		&item.Explanation, &item.ErrorCategory, &item.ErrorRule, &variantsBytes,
 		&item.ConsecutiveSuccesses, &item.AttemptsCount,
@@ -1603,9 +1735,12 @@ func (r *StudyRepo) GetErrorByID(ctx context.Context, userID, errorID string) (*
 }
 
 func (r *StudyRepo) SaveError(ctx context.Context, item *models.UserErrorItem) error {
-	variantsBytes, _ := json.Marshal(item.ContextVariants)
-	if len(variantsBytes) == 0 {
-		variantsBytes = []byte(`[]`)
+	if item.CreatedAt.IsZero() {
+		item.CreatedAt = time.Now().UTC()
+	}
+	variantsBytes, err := marshalJSONSlice(item.ContextVariants, len(item.ContextVariants))
+	if err != nil {
+		return err
 	}
 	category := item.ErrorCategory
 	if category == "" {
@@ -1626,8 +1761,9 @@ func (r *StudyRepo) SaveError(ctx context.Context, item *models.UserErrorItem) e
 			error_rule = EXCLUDED.error_rule,
 			context_variants = EXCLUDED.context_variants,
 			last_reviewed_at = EXCLUDED.last_reviewed_at
+		WHERE user_errors.user_id = EXCLUDED.user_id
 	`
-	_, err := r.db.ExecContext(ctx, query,
+	_, err = execer(ctx, r.db).ExecContext(ctx, query,
 		item.ID, item.UserID, item.QuestionType, item.Prompt, item.UserAnswer, item.CorrectAnswer,
 		item.Explanation, category, item.ErrorRule, variantsBytes,
 		item.ConsecutiveSuccesses, item.AttemptsCount, item.Mastered, item.LastReviewedAt, item.CreatedAt,
@@ -1637,7 +1773,7 @@ func (r *StudyRepo) SaveError(ctx context.Context, item *models.UserErrorItem) e
 
 func (r *StudyRepo) DeleteError(ctx context.Context, userID, errorID string) error {
 	query := `DELETE FROM user_errors WHERE user_id = $1 AND id = $2`
-	_, err := r.db.ExecContext(ctx, query, userID, errorID)
+	_, err := execer(ctx, r.db).ExecContext(ctx, query, userID, errorID)
 	return err
 }
 
@@ -1647,12 +1783,12 @@ func (r *StudyRepo) RecordActivity(ctx context.Context, userID, activityDate, so
 		VALUES ($1, $2, $3)
 		ON CONFLICT (user_id, activity_date) DO UPDATE SET source = EXCLUDED.source
 	`
-	_, err := r.db.ExecContext(ctx, query, userID, activityDate, source)
+	_, err := execer(ctx, r.db).ExecContext(ctx, query, userID, activityDate, source)
 	return err
 }
 
 func (r *StudyRepo) RecordAIUsage(ctx context.Context, event *models.AIUsageEvent) error {
-	_, err := r.db.ExecContext(ctx, `
+	_, err := execer(ctx, r.db).ExecContext(ctx, `
 		INSERT INTO ai_usage_events (id, kind, model, prompt_tokens, completion_tokens, created_at)
 		VALUES ($1, $2, $3, $4, $5, NOW())
 	`, event.ID, event.Kind, event.Model, event.PromptTokens, event.CompletionTokens)
@@ -1660,7 +1796,7 @@ func (r *StudyRepo) RecordAIUsage(ctx context.Context, event *models.AIUsageEven
 }
 
 func (r *StudyRepo) AIUsageSummary(ctx context.Context, since time.Time) ([]models.AIUsageRow, error) {
-	rows, err := r.db.QueryContext(ctx, `
+	rows, err := execer(ctx, r.db).QueryContext(ctx, `
 		SELECT to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day, model, kind,
 		       COUNT(*)::int, COALESCE(SUM(prompt_tokens), 0)::int, COALESCE(SUM(completion_tokens), 0)::int
 		FROM ai_usage_events
@@ -1689,7 +1825,7 @@ func (r *StudyRepo) AwardXP(ctx context.Context, event *models.XPEvent) (bool, e
 	if len(metadata) == 0 {
 		metadata = []byte(`{}`)
 	}
-	result, err := r.db.ExecContext(ctx, `
+	result, err := execer(ctx, r.db).ExecContext(ctx, `
 		INSERT INTO xp_events (id, user_id, event_type, idempotency_key, xp, metadata, created_at)
 		VALUES ($1, $2, $3, $4, $5, $6, NOW())
 		ON CONFLICT (user_id, idempotency_key) DO NOTHING
@@ -1706,13 +1842,13 @@ func (r *StudyRepo) AwardXP(ctx context.Context, event *models.XPEvent) (bool, e
 
 func (r *StudyRepo) XPTotal(ctx context.Context, userID string) (int, error) {
 	var total int
-	err := r.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(xp), 0) FROM xp_events WHERE user_id = $1`, userID).Scan(&total)
+	err := execer(ctx, r.db).QueryRowContext(ctx, `SELECT COALESCE(SUM(xp), 0) FROM xp_events WHERE user_id = $1`, userID).Scan(&total)
 	return total, err
 }
 
 func (r *StudyRepo) XPBetween(ctx context.Context, userID string, from, to time.Time) (int, error) {
 	var total int
-	err := r.db.QueryRowContext(ctx, `
+	err := execer(ctx, r.db).QueryRowContext(ctx, `
 		SELECT COALESCE(SUM(xp), 0) FROM xp_events
 		WHERE user_id = $1 AND created_at >= $2 AND created_at < $3
 	`, userID, from, to).Scan(&total)
@@ -1723,7 +1859,7 @@ func (r *StudyRepo) XPHistory(ctx context.Context, userID string, limit int) ([]
 	if limit <= 0 {
 		limit = 20
 	}
-	rows, err := r.db.QueryContext(ctx, `
+	rows, err := execer(ctx, r.db).QueryContext(ctx, `
 		SELECT id, user_id, event_type, idempotency_key, xp, metadata, created_at
 		FROM xp_events WHERE user_id = $1
 		ORDER BY created_at DESC LIMIT $2
@@ -1745,6 +1881,9 @@ func (r *StudyRepo) XPHistory(ctx context.Context, userID string, limit int) ([]
 }
 
 func (r *StudyRepo) GetActivityDates(ctx context.Context, userID string, limit int) ([]string, error) {
+	if limit <= 0 {
+		limit = 90
+	}
 	query := `
 		SELECT activity_date::text
 		FROM user_activity
@@ -1752,7 +1891,7 @@ func (r *StudyRepo) GetActivityDates(ctx context.Context, userID string, limit i
 		ORDER BY activity_date DESC
 		LIMIT $2
 	`
-	rows, err := r.db.QueryContext(ctx, query, userID, limit)
+	rows, err := execer(ctx, r.db).QueryContext(ctx, query, userID, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -1776,13 +1915,13 @@ func (r *StudyRepo) CompletePlanTask(ctx context.Context, userID, taskID, taskDa
 			source = EXCLUDED.source,
 			completed_at = EXCLUDED.completed_at
 	`
-	_, err := r.db.ExecContext(ctx, query, userID, taskID, taskDate, source)
+	_, err := execer(ctx, r.db).ExecContext(ctx, query, userID, taskID, taskDate, source)
 	return err
 }
 
 func (r *StudyRepo) GetPlanTaskCompletions(ctx context.Context, userID, taskDate string) (map[string]time.Time, error) {
 	query := `SELECT task_id, completed_at FROM study_plan_task_completions WHERE user_id = $1 AND task_date = $2`
-	rows, err := r.db.QueryContext(ctx, query, userID, taskDate)
+	rows, err := execer(ctx, r.db).QueryContext(ctx, query, userID, taskDate)
 	if err != nil {
 		return nil, err
 	}
@@ -1806,7 +1945,7 @@ func (r *StudyRepo) GetSRSStats(ctx context.Context, userID string) (*models.SRS
 		WHERE user_id = $1
 	`
 	var stats models.SRSStats
-	err := r.db.QueryRowContext(ctx, query, userID).Scan(
+	err := execer(ctx, r.db).QueryRowContext(ctx, query, userID).Scan(
 		&stats.StreakDays, &stats.LastStudiedDate, &stats.TotalReviewed,
 	)
 	if err != nil {
@@ -1828,7 +1967,7 @@ func (r *StudyRepo) SaveSRSStats(ctx context.Context, userID string, stats *mode
 			total_reviewed = EXCLUDED.total_reviewed,
 			updated_at = NOW()
 	`
-	_, err := r.db.ExecContext(ctx, query,
+	_, err := execer(ctx, r.db).ExecContext(ctx, query,
 		userID, stats.StreakDays, stats.LastStudiedDate, stats.TotalReviewed,
 	)
 	return err
@@ -1840,7 +1979,7 @@ func (r *StudyRepo) GetSRSCards(ctx context.Context, userID string) (map[string]
 		FROM user_srs_cards
 		WHERE user_id = $1
 	`
-	rows, err := r.db.QueryContext(ctx, query, userID)
+	rows, err := execer(ctx, r.db).QueryContext(ctx, query, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -1870,7 +2009,7 @@ func (r *StudyRepo) SaveSRSCard(ctx context.Context, userID string, card *models
 			due_date = EXCLUDED.due_date,
 			last_reviewed_at = EXCLUDED.last_reviewed_at
 	`
-	_, err := r.db.ExecContext(ctx, query,
+	_, err := execer(ctx, r.db).ExecContext(ctx, query,
 		userID, card.CardID, card.IntervalDays, card.Repetitions, card.EasinessFactor, card.DueDate, card.LastReviewedAt,
 	)
 	return err
@@ -1881,7 +2020,7 @@ func (r *StudyRepo) RecordLearningEvent(ctx context.Context, event *models.Learn
 	if len(payload) == 0 {
 		payload = []byte(`{}`)
 	}
-	result, err := r.db.ExecContext(ctx, `
+	result, err := execer(ctx, r.db).ExecContext(ctx, `
 		INSERT INTO learning_events (id, user_id, event_type, payload, idempotency_key, created_at)
 		VALUES ($1, $2, $3, $4, $5, NOW())
 		ON CONFLICT (user_id, idempotency_key) DO NOTHING
@@ -1900,7 +2039,7 @@ func (r *StudyRepo) ListLearningEvents(ctx context.Context, userID string, limit
 	if limit <= 0 {
 		limit = 50
 	}
-	rows, err := r.db.QueryContext(ctx, `
+	rows, err := execer(ctx, r.db).QueryContext(ctx, `
 		SELECT id, user_id, event_type, payload, idempotency_key, created_at
 		FROM learning_events
 		WHERE user_id = $1
@@ -1934,7 +2073,7 @@ func (r *StudyRepo) CreatePracticeAssignment(ctx context.Context, assignment *mo
 	if len(answers) == 0 {
 		answers = []byte(`{}`)
 	}
-	_, err := r.db.ExecContext(ctx, `
+	_, err := execer(ctx, r.db).ExecContext(ctx, `
 		INSERT INTO practice_assignments (id, user_id, question_id, question_type, difficulty_band, content_payload, correct_answers, time_limit_sec, created_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())
 	`, assignment.AssignmentID, assignment.UserID, assignment.QuestionID, assignment.QuestionType, assignment.DifficultyBand, payload, answers, assignment.TimeLimitSec)
@@ -1942,8 +2081,8 @@ func (r *StudyRepo) CreatePracticeAssignment(ctx context.Context, assignment *mo
 }
 
 func (r *StudyRepo) GetPracticeAssignment(ctx context.Context, userID, assignmentID string) (*models.PracticeAssignment, error) {
-	row := r.db.QueryRowContext(ctx, `
-		SELECT id, user_id, question_id, question_type, difficulty_band, content_payload, correct_answers, time_limit_sec, created_at, consumed_at, COALESCE(attempt_id, '')
+	row := execer(ctx, r.db).QueryRowContext(ctx, `
+		SELECT id, user_id, question_id, question_type, difficulty_band, content_payload, correct_answers, time_limit_sec, created_at, consumed_at, COALESCE(attempt_id::text, '')
 		FROM practice_assignments
 		WHERE id = $1 AND user_id = $2 AND consumed_at IS NULL
 	`, assignmentID, userID)
@@ -1960,43 +2099,39 @@ func (r *StudyRepo) GetPracticeAssignment(ctx context.Context, userID, assignmen
 }
 
 func (r *StudyRepo) SubmitPracticeAssignment(ctx context.Context, userID, assignmentID string, attempt *models.PracticeAttempt) error {
-	tx, err := r.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
+	return runInTx(ctx, r.db, func(txCtx context.Context) error {
+		db := execer(txCtx, r.db)
+		var consumedAt *time.Time
+		err := db.QueryRowContext(txCtx, `
+			SELECT consumed_at FROM practice_assignments
+			WHERE id = $1 AND user_id = $2
+			FOR UPDATE
+		`, assignmentID, userID).Scan(&consumedAt)
+		if errors.Is(err, sql.ErrNoRows) || consumedAt != nil {
+			return repository.ErrPracticeAssignmentUnavailable
+		}
+		if err != nil {
+			return err
+		}
 
-	var consumedAt *time.Time
-	err = tx.QueryRowContext(ctx, `
-		SELECT consumed_at FROM practice_assignments
-		WHERE id = $1 AND user_id = $2
-		FOR UPDATE
-	`, assignmentID, userID).Scan(&consumedAt)
-	if errors.Is(err, sql.ErrNoRows) || consumedAt != nil {
-		return repository.ErrPracticeAssignmentUnavailable
-	}
-	if err != nil {
-		return err
-	}
-
-	userResp := attempt.UserResponse
-	if len(userResp) == 0 {
-		userResp = []byte(`{}`)
-	}
-	_, err = tx.ExecContext(ctx, `
-		INSERT INTO practice_attempts (id, user_id, assignment_id, question_type, question_id, prompt_context, user_response, is_correct, score, time_spent_sec, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW())
-	`, attempt.ID, attempt.UserID, assignmentID, attempt.QuestionType, attempt.QuestionID, attempt.PromptContext, userResp, attempt.IsCorrect, attempt.Score, attempt.TimeSpentSec)
-	if err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE practice_assignments SET consumed_at = NOW(), attempt_id = $3
-		WHERE id = $1 AND user_id = $2 AND consumed_at IS NULL
-	`, assignmentID, userID, attempt.ID); err != nil {
-		return err
-	}
-	return tx.Commit()
+		userResp := attempt.UserResponse
+		if len(userResp) == 0 {
+			userResp = []byte(`{}`)
+		}
+		if _, err := db.ExecContext(txCtx, `
+			INSERT INTO practice_attempts (id, user_id, assignment_id, question_type, question_id, prompt_context, user_response, is_correct, score, time_spent_sec, created_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW())
+		`, attempt.ID, attempt.UserID, assignmentID, attempt.QuestionType, attempt.QuestionID, attempt.PromptContext, userResp, attempt.IsCorrect, attempt.Score, attempt.TimeSpentSec); err != nil {
+			return err
+		}
+		if _, err := db.ExecContext(txCtx, `
+			UPDATE practice_assignments SET consumed_at = NOW(), attempt_id = NULLIF($3, '')::uuid
+			WHERE id = $1 AND user_id = $2 AND consumed_at IS NULL
+		`, assignmentID, userID, attempt.ID); err != nil {
+			return err
+		}
+		return nil
+	})
 }
 
 func (r *StudyRepo) RecordPracticeAttempt(ctx context.Context, attempt *models.PracticeAttempt) error {
@@ -2004,10 +2139,10 @@ func (r *StudyRepo) RecordPracticeAttempt(ctx context.Context, attempt *models.P
 	if len(userResp) == 0 {
 		userResp = []byte(`{}`)
 	}
-	_, err := r.db.ExecContext(ctx, `
-		INSERT INTO practice_attempts (id, user_id, question_type, question_id, prompt_context, user_response, is_correct, score, time_spent_sec, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW())
-	`, attempt.ID, attempt.UserID, attempt.QuestionType, attempt.QuestionID, attempt.PromptContext, userResp, attempt.IsCorrect, attempt.Score, attempt.TimeSpentSec)
+	_, err := execer(ctx, r.db).ExecContext(ctx, `
+		INSERT INTO practice_attempts (id, user_id, assignment_id, question_type, question_id, prompt_context, user_response, is_correct, score, time_spent_sec, created_at)
+		VALUES ($1, $2, NULLIF($3, ''), $4, $5, $6, $7, $8, $9, $10, NOW())
+	`, attempt.ID, attempt.UserID, attempt.AssignmentID, attempt.QuestionType, attempt.QuestionID, attempt.PromptContext, userResp, attempt.IsCorrect, attempt.Score, attempt.TimeSpentSec)
 	return err
 }
 
@@ -2019,7 +2154,7 @@ func (r *StudyRepo) CountPracticeAttemptsSince(ctx context.Context, userID strin
 		args = append(args, pq.Array(questionTypes))
 	}
 	var count int
-	err := r.db.QueryRowContext(ctx, query, args...).Scan(&count)
+	err := execer(ctx, r.db).QueryRowContext(ctx, query, args...).Scan(&count)
 	return count, err
 }
 
@@ -2028,7 +2163,7 @@ func (r *StudyRepo) GetPracticeAttempts(ctx context.Context, userID, questionTyp
 		limit = 50
 	}
 	query := `
-		SELECT id, user_id, question_type, COALESCE(question_id, ''), prompt_context, user_response, is_correct, score, time_spent_sec, created_at
+		SELECT id, user_id, COALESCE(assignment_id, ''), question_type, COALESCE(question_id, ''), prompt_context, user_response, is_correct, score, time_spent_sec, created_at
 		FROM practice_attempts
 		WHERE user_id = $1
 	`
@@ -2042,7 +2177,7 @@ func (r *StudyRepo) GetPracticeAttempts(ctx context.Context, userID, questionTyp
 	}
 	args = append(args, limit)
 
-	rows, err := r.db.QueryContext(ctx, query, args...)
+	rows, err := execer(ctx, r.db).QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -2052,7 +2187,7 @@ func (r *StudyRepo) GetPracticeAttempts(ctx context.Context, userID, questionTyp
 	for rows.Next() {
 		var att models.PracticeAttempt
 		if err := rows.Scan(
-			&att.ID, &att.UserID, &att.QuestionType, &att.QuestionID, &att.PromptContext,
+			&att.ID, &att.UserID, &att.AssignmentID, &att.QuestionType, &att.QuestionID, &att.PromptContext,
 			&att.UserResponse, &att.IsCorrect, &att.Score, &att.TimeSpentSec, &att.CreatedAt,
 		); err != nil {
 			return nil, err
@@ -2063,7 +2198,7 @@ func (r *StudyRepo) GetPracticeAttempts(ctx context.Context, userID, questionTyp
 }
 
 func (r *StudyRepo) RecordTypingAttempt(ctx context.Context, attempt *models.TypingAttempt) error {
-	_, err := r.db.ExecContext(ctx, `
+	_, err := execer(ctx, r.db).ExecContext(ctx, `
 		INSERT INTO typing_attempts (id, user_id, wpm, accuracy, mode, duration_sec, created_at)
 		VALUES ($1, $2, $3, $4, $5, $6, NOW())
 	`, attempt.ID, attempt.UserID, attempt.WPM, attempt.Accuracy, attempt.Mode, attempt.DurationSec)
@@ -2074,7 +2209,7 @@ func (r *StudyRepo) GetTypingAttempts(ctx context.Context, userID string, limit 
 	if limit <= 0 {
 		limit = 20
 	}
-	rows, err := r.db.QueryContext(ctx, `
+	rows, err := execer(ctx, r.db).QueryContext(ctx, `
 		SELECT id, user_id, wpm, accuracy, mode, duration_sec, created_at
 		FROM typing_attempts
 		WHERE user_id = $1
@@ -2099,7 +2234,7 @@ func (r *StudyRepo) GetTypingAttempts(ctx context.Context, userID string, limit 
 
 func (r *StudyRepo) GetBestTypingWPM(ctx context.Context, userID string) (int, error) {
 	var best int
-	err := r.db.QueryRowContext(ctx, `
+	err := execer(ctx, r.db).QueryRowContext(ctx, `
 		SELECT COALESCE(MAX(wpm), 0) FROM typing_attempts WHERE user_id = $1
 	`, userID).Scan(&best)
 	return best, err
@@ -2114,12 +2249,12 @@ func (r *StudyRepo) UpdateSkillMastery(ctx context.Context, userID, skill string
 			attempts_count = user_skill_mastery.attempts_count + 1,
 			updated_at = NOW()
 	`
-	_, err := r.db.ExecContext(ctx, query, userID, skill, score)
+	_, err := execer(ctx, r.db).ExecContext(ctx, query, userID, skill, score)
 	return err
 }
 
 func (r *StudyRepo) GetSkillMastery(ctx context.Context, userID string) (map[string]models.UserSkillMastery, error) {
-	rows, err := r.db.QueryContext(ctx, `
+	rows, err := execer(ctx, r.db).QueryContext(ctx, `
 		SELECT user_id, skill, mastery_score, attempts_count, updated_at
 		FROM user_skill_mastery
 		WHERE user_id = $1
@@ -2145,10 +2280,18 @@ func (r *StudyRepo) GetSkillMastery(ctx context.Context, userID string) (map[str
 type VocabularyRepo struct{ db *sql.DB }
 
 func (r *VocabularyRepo) List(ctx context.Context, search, level, source string, limit, offset int) ([]models.VocabularyEntry, error) {
+	if limit <= 0 {
+		limit = 50
+	} else if limit > 500 {
+		limit = 500
+	}
+	if offset < 0 {
+		offset = 0
+	}
 	query := `
-		SELECT id, word, COALESCE(ipa, ''), COALESCE(pos, ''), level, meaning_ru,
-		       definition_en, COALESCE(example, ''), collocations, source,
-		       COALESCE(source_url, ''), status, version, reviewed_at
+		SELECT id, word, COALESCE(ipa, ''), COALESCE(pos, ''), COALESCE(level, ''), meaning_ru,
+		       definition_en, COALESCE(example, ''), COALESCE(collocations, '[]'::jsonb), COALESCE(source, ''),
+		       COALESCE(source_url, ''), status, COALESCE(version, ''), reviewed_at
 		FROM vocabulary_entries
 		WHERE status = 'published'
 	`
@@ -2174,7 +2317,7 @@ func (r *VocabularyRepo) List(ctx context.Context, search, level, source string,
 	query += fmt.Sprintf(" LIMIT $%d OFFSET $%d", idx, idx+1)
 	args = append(args, limit, offset)
 
-	rows, err := r.db.QueryContext(ctx, query, args...)
+	rows, err := execer(ctx, r.db).QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -2184,12 +2327,16 @@ func (r *VocabularyRepo) List(ctx context.Context, search, level, source string,
 	for rows.Next() {
 		var entry models.VocabularyEntry
 		var collocations []byte
+		var reviewedAt sql.NullTime
 		if err := rows.Scan(
 			&entry.ID, &entry.Word, &entry.IPA, &entry.PartOfSpeech, &entry.Level,
 			&entry.MeaningRu, &entry.DefinitionEn, &entry.Example, &collocations,
-			&entry.Source, &entry.SourceURL, &entry.Status, &entry.Version, &entry.ReviewedAt,
+			&entry.Source, &entry.SourceURL, &entry.Status, &entry.Version, &reviewedAt,
 		); err != nil {
 			return nil, err
+		}
+		if reviewedAt.Valid {
+			entry.ReviewedAt = reviewedAt.Time
 		}
 		_ = json.Unmarshal(collocations, &entry.Collocations)
 		entries = append(entries, entry)
@@ -2199,20 +2346,24 @@ func (r *VocabularyRepo) List(ctx context.Context, search, level, source string,
 
 func (r *VocabularyRepo) GetByID(ctx context.Context, id string) (*models.VocabularyEntry, error) {
 	query := `
-		SELECT id, word, COALESCE(ipa, ''), COALESCE(pos, ''), level, meaning_ru,
-		       definition_en, COALESCE(example, ''), collocations, source,
-		       COALESCE(source_url, ''), status, version, reviewed_at
+		SELECT id, word, COALESCE(ipa, ''), COALESCE(pos, ''), COALESCE(level, ''), meaning_ru,
+		       definition_en, COALESCE(example, ''), COALESCE(collocations, '[]'::jsonb), COALESCE(source, ''),
+		       COALESCE(source_url, ''), status, COALESCE(version, ''), reviewed_at
 		FROM vocabulary_entries
 		WHERE id = $1 AND status = 'published'
 	`
 	var entry models.VocabularyEntry
 	var collocations []byte
-	if err := r.db.QueryRowContext(ctx, query, id).Scan(
+	var reviewedAt sql.NullTime
+	if err := execer(ctx, r.db).QueryRowContext(ctx, query, id).Scan(
 		&entry.ID, &entry.Word, &entry.IPA, &entry.PartOfSpeech, &entry.Level,
 		&entry.MeaningRu, &entry.DefinitionEn, &entry.Example, &collocations,
-		&entry.Source, &entry.SourceURL, &entry.Status, &entry.Version, &entry.ReviewedAt,
+		&entry.Source, &entry.SourceURL, &entry.Status, &entry.Version, &reviewedAt,
 	); err != nil {
 		return nil, err
+	}
+	if reviewedAt.Valid {
+		entry.ReviewedAt = reviewedAt.Time
 	}
 	_ = json.Unmarshal(collocations, &entry.Collocations)
 	return &entry, nil
@@ -2220,13 +2371,13 @@ func (r *VocabularyRepo) GetByID(ctx context.Context, id string) (*models.Vocabu
 
 func (r *VocabularyRepo) ListAll(ctx context.Context) ([]models.VocabularyEntry, error) {
 	query := `
-		SELECT id, word, COALESCE(ipa, ''), COALESCE(pos, ''), level, meaning_ru,
-		       definition_en, COALESCE(example, ''), collocations, source,
-		       COALESCE(source_url, ''), status, version, reviewed_at
+		SELECT id, word, COALESCE(ipa, ''), COALESCE(pos, ''), COALESCE(level, ''), meaning_ru,
+		       definition_en, COALESCE(example, ''), COALESCE(collocations, '[]'::jsonb), COALESCE(source, ''),
+		       COALESCE(source_url, ''), status, COALESCE(version, ''), reviewed_at
 		FROM vocabulary_entries
 		ORDER BY status ASC, word ASC
 	`
-	rows, err := r.db.QueryContext(ctx, query)
+	rows, err := execer(ctx, r.db).QueryContext(ctx, query)
 	if err != nil {
 		return nil, err
 	}
@@ -2235,10 +2386,14 @@ func (r *VocabularyRepo) ListAll(ctx context.Context) ([]models.VocabularyEntry,
 	for rows.Next() {
 		var entry models.VocabularyEntry
 		var collocations []byte
+		var reviewedAt sql.NullTime
 		if err := rows.Scan(&entry.ID, &entry.Word, &entry.IPA, &entry.PartOfSpeech, &entry.Level,
 			&entry.MeaningRu, &entry.DefinitionEn, &entry.Example, &collocations,
-			&entry.Source, &entry.SourceURL, &entry.Status, &entry.Version, &entry.ReviewedAt); err != nil {
+			&entry.Source, &entry.SourceURL, &entry.Status, &entry.Version, &reviewedAt); err != nil {
 			return nil, err
+		}
+		if reviewedAt.Valid {
+			entry.ReviewedAt = reviewedAt.Time
 		}
 		_ = json.Unmarshal(collocations, &entry.Collocations)
 		entries = append(entries, entry)
@@ -2247,7 +2402,7 @@ func (r *VocabularyRepo) ListAll(ctx context.Context) ([]models.VocabularyEntry,
 }
 
 func (r *VocabularyRepo) UpdateStatus(ctx context.Context, id, status string) error {
-	_, err := r.db.ExecContext(ctx, `UPDATE vocabulary_entries SET status = $1, reviewed_at = NOW() WHERE id = $2`, status, id)
+	_, err := execer(ctx, r.db).ExecContext(ctx, `UPDATE vocabulary_entries SET status = $1, reviewed_at = NOW() WHERE id = $2`, status, id)
 	return err
 }
 
@@ -2271,7 +2426,7 @@ func (r *VocabularyRepo) CountFiltered(ctx context.Context, search, level, sourc
 		idx++
 	}
 	var count int
-	err := r.db.QueryRowContext(ctx, query, args...).Scan(&count)
+	err := execer(ctx, r.db).QueryRowContext(ctx, query, args...).Scan(&count)
 	return count, err
 }
 
@@ -2298,7 +2453,7 @@ func (r *OAuthTransactionRepo) Create(ctx context.Context, transaction *models.O
 			(id, state_hash, nonce, pkce_verifier, provider, action, redirect_uri, user_id, expires_at, created_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, '')::uuid, $9, $10)
 	`
-	_, err := r.db.ExecContext(ctx, query,
+	_, err := execer(ctx, r.db).ExecContext(ctx, query,
 		transaction.ID, transaction.StateHash, transaction.Nonce, transaction.PKCEVerifier,
 		transaction.Provider, transaction.Action, transaction.RedirectURI, transaction.UserID,
 		transaction.ExpiresAt, transaction.CreatedAt,
@@ -2318,7 +2473,7 @@ func (r *OAuthTransactionRepo) Consume(ctx context.Context, stateHash, provider 
 		          COALESCE(user_id::text, ''), expires_at, consumed_at, created_at
 	`
 	var transaction models.OAuthTransaction
-	err := r.db.QueryRowContext(ctx, query, stateHash, provider).Scan(
+	err := execer(ctx, r.db).QueryRowContext(ctx, query, stateHash, provider).Scan(
 		&transaction.ID, &transaction.StateHash, &transaction.Nonce, &transaction.PKCEVerifier,
 		&transaction.Provider, &transaction.Action, &transaction.RedirectURI,
 		&transaction.UserID, &transaction.ExpiresAt, &transaction.ConsumedAt, &transaction.CreatedAt,
@@ -2346,7 +2501,10 @@ func envOrDefaultMode(mode string) string {
 type RefreshTokenRepo struct{ db *sql.DB }
 
 func (r *RefreshTokenRepo) Create(ctx context.Context, token *models.RefreshToken) error {
-	_, err := r.db.ExecContext(ctx, `
+	if token.CreatedAt.IsZero() {
+		token.CreatedAt = time.Now().UTC()
+	}
+	_, err := execer(ctx, r.db).ExecContext(ctx, `
 		INSERT INTO refresh_tokens (id, user_id, token_hash, expires_at, created_at)
 		VALUES ($1, $2, $3, $4, $5)
 	`, token.ID, token.UserID, token.TokenHash, token.ExpiresAt, token.CreatedAt)
@@ -2355,7 +2513,7 @@ func (r *RefreshTokenRepo) Create(ctx context.Context, token *models.RefreshToke
 
 func (r *RefreshTokenRepo) GetActiveByHash(ctx context.Context, tokenHash string) (*models.RefreshToken, error) {
 	var token models.RefreshToken
-	err := r.db.QueryRowContext(ctx, `
+	err := execer(ctx, r.db).QueryRowContext(ctx, `
 		SELECT id, user_id, token_hash, expires_at, revoked_at, created_at
 		FROM refresh_tokens
 		WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > NOW()
@@ -2368,7 +2526,7 @@ func (r *RefreshTokenRepo) GetActiveByHash(ctx context.Context, tokenHash string
 
 func (r *RefreshTokenRepo) GetByHash(ctx context.Context, tokenHash string) (*models.RefreshToken, error) {
 	var token models.RefreshToken
-	err := r.db.QueryRowContext(ctx, `
+	err := execer(ctx, r.db).QueryRowContext(ctx, `
 		SELECT id, user_id, token_hash, expires_at, revoked_at, created_at
 		FROM refresh_tokens WHERE token_hash = $1
 	`, tokenHash).Scan(&token.ID, &token.UserID, &token.TokenHash, &token.ExpiresAt, &token.RevokedAt, &token.CreatedAt)
@@ -2380,7 +2538,7 @@ func (r *RefreshTokenRepo) GetByHash(ctx context.Context, tokenHash string) (*mo
 
 func (r *RefreshTokenRepo) Claim(ctx context.Context, tokenHash string) (*models.RefreshToken, error) {
 	var token models.RefreshToken
-	err := r.db.QueryRowContext(ctx, `
+	err := execer(ctx, r.db).QueryRowContext(ctx, `
 		UPDATE refresh_tokens
 		SET revoked_at = NOW()
 		WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > NOW()
@@ -2393,12 +2551,12 @@ func (r *RefreshTokenRepo) Claim(ctx context.Context, tokenHash string) (*models
 }
 
 func (r *RefreshTokenRepo) Revoke(ctx context.Context, tokenHash string) error {
-	_, err := r.db.ExecContext(ctx, `UPDATE refresh_tokens SET revoked_at = NOW() WHERE token_hash = $1`, tokenHash)
+	_, err := execer(ctx, r.db).ExecContext(ctx, `UPDATE refresh_tokens SET revoked_at = COALESCE(revoked_at, NOW()) WHERE token_hash = $1`, tokenHash)
 	return err
 }
 
 func (r *RefreshTokenRepo) RevokeAllForUser(ctx context.Context, userID string) error {
-	_, err := r.db.ExecContext(ctx, `UPDATE refresh_tokens SET revoked_at = NOW() WHERE user_id = $1 AND revoked_at IS NULL`, userID)
+	_, err := execer(ctx, r.db).ExecContext(ctx, `UPDATE refresh_tokens SET revoked_at = NOW() WHERE user_id = $1 AND revoked_at IS NULL`, userID)
 	return err
 }
 
@@ -2421,7 +2579,7 @@ func (r *LimitRepo) ConsumeDaily(ctx context.Context, scope, subject string, win
 	day := windowStart.UTC().Format("2006-01-02")
 
 	var used int
-	err := r.db.QueryRowContext(ctx, `
+	err := execer(ctx, r.db).QueryRowContext(ctx, `
 		INSERT INTO daily_limit_counters (scope, subject, window_start, used, updated_at)
 		VALUES ($1, $2, $3::date, 1, NOW())
 		ON CONFLICT (scope, subject, window_start) DO UPDATE
@@ -2431,10 +2589,12 @@ func (r *LimitRepo) ConsumeDaily(ctx context.Context, scope, subject string, win
 	`, scope, subject, day, limit).Scan(&used)
 	if errors.Is(err, sql.ErrNoRows) {
 		// The WHERE clause rejected the increment: the daily cap is reached.
-		_ = r.db.QueryRowContext(ctx, `
+		if selErr := execer(ctx, r.db).QueryRowContext(ctx, `
 			SELECT used FROM daily_limit_counters
 			WHERE scope = $1 AND subject = $2 AND window_start = $3::date
-		`, scope, subject, day).Scan(&used)
+		`, scope, subject, day).Scan(&used); selErr != nil && !errors.Is(selErr, sql.ErrNoRows) {
+			return 0, false, selErr
+		}
 		r.purgeIfDue()
 		return used, false, nil
 	}
@@ -2450,7 +2610,7 @@ func (r *LimitRepo) RefundDaily(ctx context.Context, scope, subject string, wind
 		return nil
 	}
 	day := windowStart.UTC().Format("2006-01-02")
-	_, err := r.db.ExecContext(ctx, `
+	_, err := execer(ctx, r.db).ExecContext(ctx, `
 		UPDATE daily_limit_counters
 		SET used = GREATEST(0, used - 1), updated_at = NOW()
 		WHERE scope = $1 AND subject = $2 AND window_start = $3::date
@@ -2463,7 +2623,7 @@ func (r *LimitRepo) ConsumeWindow(ctx context.Context, bucket, subject string, w
 		return 0, true, nil
 	}
 	var used int
-	err := r.db.QueryRowContext(ctx, `
+	err := execer(ctx, r.db).QueryRowContext(ctx, `
 		INSERT INTO rate_limit_counters (bucket, subject, window_start, used, updated_at)
 		VALUES ($1, $2, $3, 1, NOW())
 		ON CONFLICT (bucket, subject, window_start) DO UPDATE
@@ -2472,10 +2632,12 @@ func (r *LimitRepo) ConsumeWindow(ctx context.Context, bucket, subject string, w
 		RETURNING used
 	`, bucket, subject, windowStart.UTC(), limit).Scan(&used)
 	if errors.Is(err, sql.ErrNoRows) {
-		_ = r.db.QueryRowContext(ctx, `
+		if selErr := execer(ctx, r.db).QueryRowContext(ctx, `
 			SELECT used FROM rate_limit_counters
 			WHERE bucket = $1 AND subject = $2 AND window_start = $3
-		`, bucket, subject, windowStart.UTC()).Scan(&used)
+		`, bucket, subject, windowStart.UTC()).Scan(&used); selErr != nil && !errors.Is(selErr, sql.ErrNoRows) {
+			return 0, false, selErr
+		}
 		return used, false, nil
 	}
 	if err != nil {
@@ -2485,7 +2647,7 @@ func (r *LimitRepo) ConsumeWindow(ctx context.Context, bucket, subject string, w
 }
 
 func (r *LimitRepo) PurgeDailyBefore(ctx context.Context, before time.Time) error {
-	_, err := r.db.ExecContext(ctx, `DELETE FROM daily_limit_counters WHERE window_start < $1::date`, before.UTC().Format("2006-01-02"))
+	_, err := execer(ctx, r.db).ExecContext(ctx, `DELETE FROM daily_limit_counters WHERE window_start < $1::date`, before.UTC().Format("2006-01-02"))
 	return err
 }
 
@@ -2504,7 +2666,7 @@ func (r *LimitRepo) purgeIfDue() {
 
 func (r *UserRepo) GetEmailDigestEnabled(ctx context.Context, userID string) (bool, error) {
 	var enabled bool
-	err := r.db.QueryRowContext(ctx, `SELECT digest_enabled FROM email_preferences WHERE user_id = $1`, userID).Scan(&enabled)
+	err := execer(ctx, r.db).QueryRowContext(ctx, `SELECT digest_enabled FROM email_preferences WHERE user_id = $1`, userID).Scan(&enabled)
 	if errors.Is(err, sql.ErrNoRows) {
 		return true, nil
 	}
@@ -2515,7 +2677,7 @@ func (r *UserRepo) GetEmailDigestEnabled(ctx context.Context, userID string) (bo
 }
 
 func (r *UserRepo) SetEmailDigestEnabled(ctx context.Context, userID string, enabled bool) error {
-	_, err := r.db.ExecContext(ctx, `
+	_, err := execer(ctx, r.db).ExecContext(ctx, `
 		INSERT INTO email_preferences (user_id, digest_enabled, updated_at)
 		VALUES ($1, $2, NOW())
 		ON CONFLICT (user_id) DO UPDATE SET digest_enabled = EXCLUDED.digest_enabled, updated_at = NOW()
@@ -2524,7 +2686,7 @@ func (r *UserRepo) SetEmailDigestEnabled(ctx context.Context, userID string, ena
 }
 
 func (r *TheoryRepo) ListCatalog(ctx context.Context) ([]models.TheoryCatalogLesson, error) {
-	rows, err := r.db.QueryContext(ctx, `
+	rows, err := execer(ctx, r.db).QueryContext(ctx, `
 		SELECT id, number, slug, title_ru, title_en, category, category_label_ru,
 		       category_label_en, format, scoring, time_limit, rules, strategy_steps,
 		       COALESCE(formula, ''), examples, pitfalls, is_trackable,
@@ -2556,7 +2718,7 @@ func (r *TheoryRepo) ListCatalog(ctx context.Context) ([]models.TheoryCatalogLes
 
 func (r *UserRepo) GetCalibrationConsent(ctx context.Context, userID string) (*models.CalibrationConsent, error) {
 	var consent models.CalibrationConsent
-	err := r.db.QueryRowContext(ctx, `
+	err := execer(ctx, r.db).QueryRowContext(ctx, `
 		SELECT user_id, consent_version, granted_at, revoked_at
 		FROM calibration_consents WHERE user_id = $1
 	`, userID).Scan(&consent.UserID, &consent.ConsentVersion, &consent.GrantedAt, &consent.RevokedAt)
@@ -2571,7 +2733,7 @@ func (r *UserRepo) GetCalibrationConsent(ctx context.Context, userID string) (*m
 
 func (r *UserRepo) SetCalibrationConsent(ctx context.Context, userID string, enabled bool, version string) error {
 	if enabled {
-		_, err := r.db.ExecContext(ctx, `
+		_, err := execer(ctx, r.db).ExecContext(ctx, `
 			INSERT INTO calibration_consents (user_id, consent_version, granted_at, revoked_at)
 			VALUES ($1, $2, NOW(), NULL)
 			ON CONFLICT (user_id) DO UPDATE SET consent_version = EXCLUDED.consent_version,
@@ -2579,7 +2741,7 @@ func (r *UserRepo) SetCalibrationConsent(ctx context.Context, userID string, ena
 		`, userID, version)
 		return err
 	}
-	_, err := r.db.ExecContext(ctx, `
+	_, err := execer(ctx, r.db).ExecContext(ctx, `
 		INSERT INTO calibration_consents (user_id, consent_version, granted_at, revoked_at)
 		VALUES ($1, $2, NOW(), NOW())
 		ON CONFLICT (user_id) DO UPDATE SET revoked_at = NOW(), consent_version = EXCLUDED.consent_version
@@ -2588,7 +2750,7 @@ func (r *UserRepo) SetCalibrationConsent(ctx context.Context, userID string, ena
 }
 
 func (r *UserRepo) RecordAdminAudit(ctx context.Context, actorID, action, targetID, ip string) error {
-	_, err := r.db.ExecContext(ctx, `
+	_, err := execer(ctx, r.db).ExecContext(ctx, `
 		INSERT INTO admin_audit (actor_id, action, target_id, ip)
 		VALUES (NULLIF($1, '')::uuid, $2, NULLIF($3, '')::uuid, $4)
 	`, actorID, action, targetID, ip)

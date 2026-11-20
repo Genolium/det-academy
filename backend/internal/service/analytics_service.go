@@ -32,19 +32,27 @@ type analyticsCacheEntry struct {
 	payload any
 }
 
+type analyticsFlight struct {
+	wg      sync.WaitGroup
+	payload any
+	err     error
+}
+
 type AnalyticsService struct {
 	repo      repository.AnalyticsRepository
 	mu        sync.Mutex
 	cache     map[string]analyticsCacheEntry
+	inflight  map[string]*analyticsFlight
 	now       func() time.Time
 	lastSweep time.Time
 }
 
 func NewAnalyticsService(repo repository.AnalyticsRepository) *AnalyticsService {
 	return &AnalyticsService{
-		repo:  repo,
-		cache: map[string]analyticsCacheEntry{},
-		now:   func() time.Time { return time.Now().UTC() },
+		repo:     repo,
+		cache:    map[string]analyticsCacheEntry{},
+		inflight: map[string]*analyticsFlight{},
+		now:      func() time.Time { return time.Now().UTC() },
 	}
 }
 
@@ -101,25 +109,40 @@ func (s *AnalyticsService) cached(key string, load func() (any, error)) (any, er
 		s.mu.Unlock()
 		return entry.payload, nil
 	}
+	if s.inflight == nil {
+		s.inflight = map[string]*analyticsFlight{}
+	}
+	if fl, ok := s.inflight[key]; ok {
+		s.mu.Unlock()
+		fl.wg.Wait()
+		return fl.payload, fl.err
+	}
+	fl := &analyticsFlight{}
+	fl.wg.Add(1)
+	s.inflight[key] = fl
 	s.mu.Unlock()
 
 	payload, err := load()
-	if err != nil {
-		return nil, err
-	}
 
 	s.mu.Lock()
-	s.cache[key] = analyticsCacheEntry{expires: now.Add(AnalyticsCacheTTL), payload: payload}
-	if now.Sub(s.lastSweep) > time.Minute {
-		for k, entry := range s.cache {
-			if entry.expires.Before(now) {
-				delete(s.cache, k)
+	fl.payload = payload
+	fl.err = err
+	if err == nil {
+		completedAt := s.now()
+		s.cache[key] = analyticsCacheEntry{expires: completedAt.Add(AnalyticsCacheTTL), payload: payload}
+		if completedAt.Sub(s.lastSweep) > time.Minute {
+			for k, entry := range s.cache {
+				if entry.expires.Before(completedAt) {
+					delete(s.cache, k)
+				}
 			}
+			s.lastSweep = completedAt
 		}
-		s.lastSweep = now
 	}
+	delete(s.inflight, key)
 	s.mu.Unlock()
-	return payload, nil
+	fl.wg.Done()
+	return payload, err
 }
 
 func (s *AnalyticsService) Overview(ctx context.Context, window models.AnalyticsWindow) (*models.AnalyticsOverview, error) {
@@ -198,6 +221,18 @@ func (s *AnalyticsService) loadTimeseries(ctx context.Context, window models.Ana
 		}
 		series.Total = overview.TotalUsers
 		series.Cumulative = true
+	case "active":
+		// Avoid summing per-bucket active users (which counts daily learners multiple times).
+		if overview, err := s.Overview(ctx, window); err == nil {
+			switch window.Range {
+			case "24h":
+				series.Total = overview.Active.DAU
+			case "7d":
+				series.Total = overview.Active.WAU
+			default:
+				series.Total = overview.Active.MAU
+			}
+		}
 	default:
 		total := 0
 		for _, point := range series.Points {

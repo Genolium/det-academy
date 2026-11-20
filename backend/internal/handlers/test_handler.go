@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -38,10 +39,20 @@ func (h *TestHandler) StartSession(w http.ResponseWriter, r *http.Request) {
 
 	// Diagnostics are short and unlimited (see CATService.StartSession); every
 	// other mode is a full mock and consumes the IP/device allowance.
-	if strings.TrimSpace(req.Mode) != "diagnostic" {
-		if !CheckDailyLimit(w, r, h.limits, service.LimitScopeMock) {
+	limitConsumed := false
+	var limitWindow time.Time
+	if strings.TrimSpace(req.Mode) != "diagnostic" && h.limits != nil {
+		window, ok := CheckDailyLimitWindow(w, r, h.limits, service.LimitScopeMock)
+		if !ok {
 			return
 		}
+		limitConsumed = true
+		limitWindow = window
+		defer func() {
+			if limitConsumed {
+				RefundDailyLimit(r, h.limits, service.LimitScopeMock, limitWindow)
+			}
+		}()
 	}
 
 	session, questions, err := h.catService.StartSession(r.Context(), userID, req.CandidateName, req.DifficultyLevel, req.Mode)
@@ -54,6 +65,7 @@ func (h *TestHandler) StartSession(w http.ResponseWriter, r *http.Request) {
 		RespondError(w, http.StatusInternalServerError, "failed to start test session")
 		return
 	}
+	limitConsumed = false
 
 	RespondJSON(w, http.StatusCreated, map[string]interface{}{
 		"session":   session,

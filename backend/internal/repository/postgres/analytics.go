@@ -23,10 +23,12 @@ func (r *AnalyticsRepo) AnalyticsOverview(ctx context.Context, from, to, now tim
 		Generated: now.UTC(),
 	}
 
-	if err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE role = 'student'`).Scan(&out.TotalUsers); err != nil {
-		return nil, err
-	}
-	if err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE role = 'student' AND created_at >= $1 AND created_at < $2`, from, to).Scan(&out.NewUsers); err != nil {
+	if err := r.db.QueryRowContext(ctx, `
+		SELECT
+			COUNT(*)::int,
+			COUNT(*) FILTER (WHERE created_at >= $1 AND created_at < $2)::int
+		FROM users WHERE role = 'student'
+	`, from, to).Scan(&out.TotalUsers, &out.NewUsers); err != nil {
 		return nil, err
 	}
 
@@ -45,14 +47,16 @@ func (r *AnalyticsRepo) AnalyticsOverview(ctx context.Context, from, to, now tim
 		return nil, err
 	}
 
-	if err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM test_sessions WHERE created_at >= $1 AND created_at < $2`, from, to).Scan(&out.Sessions); err != nil {
-		return nil, err
-	}
 	if err := r.db.QueryRowContext(ctx, `
-		SELECT COUNT(*) FROM test_sessions
-		WHERE status = 'COMPLETED' AND mode = 'full'
-		  AND completed_at IS NOT NULL AND completed_at >= $1 AND completed_at < $2
-	`, from, to).Scan(&out.CompletedMocks); err != nil {
+		SELECT
+			COUNT(*) FILTER (WHERE ts.created_at >= $1 AND ts.created_at < $2)::int,
+			COUNT(*) FILTER (WHERE ts.status = 'COMPLETED' AND ts.mode = 'full'
+				AND ts.completed_at IS NOT NULL AND ts.completed_at >= $1 AND ts.completed_at < $2)::int
+		FROM test_sessions ts
+		JOIN users u ON u.id = ts.user_id AND u.role = 'student'
+		WHERE (ts.created_at >= $1 AND ts.created_at < $2)
+		   OR (ts.completed_at >= $1 AND ts.completed_at < $2)
+	`, from, to).Scan(&out.Sessions, &out.CompletedMocks); err != nil {
 		return nil, err
 	}
 
@@ -64,9 +68,31 @@ func (r *AnalyticsRepo) AnalyticsOverview(ctx context.Context, from, to, now tim
 			COUNT(*) FILTER (WHERE status = 'EMPTY')::int,
 			COUNT(*) FILTER (WHERE status = 'INSUFFICIENT')::int,
 			COUNT(*) FILTER (WHERE UPPER(question_type) LIKE '%SPEAK%')::int,
-			COUNT(*) FILTER (WHERE UPPER(question_type) LIKE '%WRITE%')::int
-		FROM evaluations
-		WHERE created_at >= $1 AND created_at < $2
+			COUNT(*) FILTER (WHERE UPPER(question_type) LIKE '%WRIT%')::int,
+			COUNT(*) FILTER (WHERE err_bucket = 'empty_rec')::int,
+			COUNT(*) FILTER (WHERE err_bucket = 'too_long')::int,
+			COUNT(*) FILTER (WHERE err_bucket = 'auth')::int,
+			COUNT(*) FILTER (WHERE err_bucket = 'too_large')::int,
+			COUNT(*) FILTER (WHERE err_bucket = 'corrupt')::int,
+			COUNT(*) FILTER (WHERE err_bucket = 'other')::int
+		FROM (
+			SELECT
+				e.status,
+				e.question_type,
+				CASE
+					WHEN e.status <> 'FAILED' THEN ''
+					WHEN COALESCE(e.last_error, '') ILIKE '%empty recognition%' THEN 'empty_rec'
+					WHEN COALESCE(e.last_error, '') ILIKE '%less than 30s%' THEN 'too_long'
+					WHEN COALESCE(e.last_error, '') ILIKE '%less than 1 mb%' THEN 'too_large'
+					WHEN COALESCE(e.last_error, '') ILIKE '%unauthorized%' OR COALESCE(e.last_error, '') ILIKE '%permissiondenied%' THEN 'auth'
+					WHEN COALESCE(e.last_error, '') ILIKE '%ffmpeg%' OR COALESCE(e.last_error, '') ILIKE '%ebml%' OR COALESCE(e.last_error, '') ILIKE '%invalid data%' THEN 'corrupt'
+					ELSE 'other'
+				END AS err_bucket
+			FROM evaluations e
+			JOIN test_sessions ts ON ts.id = e.session_id
+			JOIN users u ON u.id = ts.user_id AND u.role = 'student'
+			WHERE e.created_at >= $1 AND e.created_at < $2
+		) scoped
 	`, from, to).Scan(
 		&out.Evaluations,
 		&out.CompletedEvaluations,
@@ -75,6 +101,12 @@ func (r *AnalyticsRepo) AnalyticsOverview(ctx context.Context, from, to, now tim
 		&out.InsufficientEvaluations,
 		&out.SpeakingCount,
 		&out.WritingCount,
+		&out.ErrorBreakdown.EmptyRecognition,
+		&out.ErrorBreakdown.AudioTooLong,
+		&out.ErrorBreakdown.SpeechkitAuth,
+		&out.ErrorBreakdown.AudioTooLarge,
+		&out.ErrorBreakdown.CorruptAudio,
+		&out.ErrorBreakdown.OtherFailed,
 	); err != nil {
 		return nil, err
 	}
@@ -87,48 +119,24 @@ func (r *AnalyticsRepo) AnalyticsOverview(ctx context.Context, from, to, now tim
 	}
 
 	if err := r.db.QueryRowContext(ctx, `
-		SELECT COALESCE(SUM(xp), 0)::int FROM xp_events
-		WHERE created_at >= $1 AND created_at < $2
+		SELECT COALESCE(SUM(x.xp), 0)::int
+		FROM xp_events x
+		JOIN users u ON u.id = x.user_id AND u.role = 'student'
+		WHERE x.created_at >= $1 AND x.created_at < $2
 	`, from, to).Scan(&out.XPAwarded); err != nil {
 		return nil, err
 	}
 
 	if err := r.db.QueryRowContext(ctx, `
 		SELECT
-			COUNT(*) FILTER (WHERE COALESCE(last_error, '') ILIKE '%empty recognition%')::int,
-			COUNT(*) FILTER (WHERE COALESCE(last_error, '') ILIKE '%less than 30s%')::int,
-			COUNT(*) FILTER (WHERE COALESCE(last_error, '') ILIKE '%unauthorized%'
-				OR COALESCE(last_error, '') ILIKE '%permissiondenied%')::int,
-			COUNT(*) FILTER (WHERE COALESCE(last_error, '') ILIKE '%less than 1 mb%')::int,
-			COUNT(*) FILTER (WHERE COALESCE(last_error, '') ILIKE '%ffmpeg%'
-				OR COALESCE(last_error, '') ILIKE '%ebml%'
-				OR COALESCE(last_error, '') ILIKE '%invalid data%')::int
-		FROM evaluations
-		WHERE status = 'FAILED' AND created_at >= $1 AND created_at < $2
-	`, from, to).Scan(
-		&out.ErrorBreakdown.EmptyRecognition,
-		&out.ErrorBreakdown.AudioTooLong,
-		&out.ErrorBreakdown.SpeechkitAuth,
-		&out.ErrorBreakdown.AudioTooLarge,
-		&out.ErrorBreakdown.CorruptAudio,
-	); err != nil {
-		return nil, err
-	}
-	out.ErrorBreakdown.OtherFailed = out.FailedEvaluations -
-		(out.ErrorBreakdown.EmptyRecognition + out.ErrorBreakdown.AudioTooLong +
-			out.ErrorBreakdown.SpeechkitAuth + out.ErrorBreakdown.AudioTooLarge +
-			out.ErrorBreakdown.CorruptAudio)
-	if out.ErrorBreakdown.OtherFailed < 0 {
-		out.ErrorBreakdown.OtherFailed = 0
-	}
-	if err := r.db.QueryRowContext(ctx, `
-		SELECT
-			COUNT(*) FILTER (WHERE event_type = 'ANSWER_REJECTED_DEADLINE')::int,
-			COUNT(*) FILTER (WHERE event_type = 'STAGE_TIMEOUT')::int,
-			COUNT(*) FILTER (WHERE event_type = 'SECURITY_REJECTED')::int
-		FROM session_events
-		WHERE event_type IN ('ANSWER_REJECTED_DEADLINE', 'STAGE_TIMEOUT', 'SECURITY_REJECTED')
-		  AND created_at >= $1 AND created_at < $2
+			COUNT(*) FILTER (WHERE se.event_type IN ('ANSWER_REJECTED_DEADLINE', 'AUDIO_REJECTED_DEADLINE'))::int,
+			COUNT(*) FILTER (WHERE se.event_type = 'STAGE_TIMEOUT')::int,
+			COUNT(*) FILTER (WHERE se.event_type = 'SECURITY_REJECTED')::int
+		FROM session_events se
+		JOIN test_sessions ts ON ts.id = se.session_id
+		JOIN users u ON u.id = ts.user_id AND u.role = 'student'
+		WHERE se.event_type IN ('ANSWER_REJECTED_DEADLINE', 'AUDIO_REJECTED_DEADLINE', 'STAGE_TIMEOUT', 'SECURITY_REJECTED')
+		  AND se.created_at >= $1 AND se.created_at < $2
 	`, from, to).Scan(
 		&out.ErrorBreakdown.DeadlineRejections,
 		&out.ErrorBreakdown.StageTimeouts,
@@ -160,10 +168,11 @@ func (r *AnalyticsRepo) AnalyticsTimeseries(ctx context.Context, metric string, 
 			query = `SELECT to_char(ua.activity_date, $3), COUNT(DISTINCT ua.user_id)::int
 				FROM user_activity ua
 				JOIN users u ON u.id = ua.user_id AND u.role = 'student'
-				WHERE ua.activity_date >= $1::date AND ua.activity_date <= $2::date
+				WHERE ua.activity_date >= ($1 AT TIME ZONE 'UTC')::date
+				  AND ua.activity_date <= (($2 - INTERVAL '1 microsecond') AT TIME ZONE 'UTC')::date
 				GROUP BY 1 ORDER BY 1`
 		} else {
-			query = `SELECT to_char(bucket, $3), COUNT(DISTINCT user_id)::int FROM (
+			query = `SELECT to_char(bucket, $3), COUNT(DISTINCT activity.user_id)::int FROM (
 				SELECT ` + fmt.Sprintf(bucketExpr, "created_at") + ` AS bucket, user_id FROM learning_events
 					WHERE created_at >= $1 AND created_at < $2
 				UNION ALL
@@ -174,14 +183,18 @@ func (r *AnalyticsRepo) AnalyticsTimeseries(ctx context.Context, metric string, 
 			GROUP BY 1 ORDER BY 1`
 		}
 	case "mocks":
-		query = `SELECT to_char(` + fmt.Sprintf(bucketExpr, "completed_at") + `, $3), COUNT(*)::int
-			FROM test_sessions
-			WHERE status = 'COMPLETED' AND mode = 'full'
-			  AND completed_at IS NOT NULL AND completed_at >= $1 AND completed_at < $2
+		query = `SELECT to_char(` + fmt.Sprintf(bucketExpr, "ts.completed_at") + `, $3), COUNT(*)::int
+			FROM test_sessions ts
+			JOIN users u ON u.id = ts.user_id AND u.role = 'student'
+			WHERE ts.status = 'COMPLETED' AND ts.mode = 'full'
+			  AND ts.completed_at IS NOT NULL AND ts.completed_at >= $1 AND ts.completed_at < $2
 			GROUP BY 1 ORDER BY 1`
 	case "evaluations":
-		query = `SELECT to_char(` + fmt.Sprintf(bucketExpr, "created_at") + `, $3), COUNT(*)::int
-			FROM evaluations WHERE created_at >= $1 AND created_at < $2 GROUP BY 1 ORDER BY 1`
+		query = `SELECT to_char(` + fmt.Sprintf(bucketExpr, "e.created_at") + `, $3), COUNT(*)::int
+			FROM evaluations e
+			JOIN test_sessions ts ON ts.id = e.session_id
+			JOIN users u ON u.id = ts.user_id AND u.role = 'student'
+			WHERE e.created_at >= $1 AND e.created_at < $2 GROUP BY 1 ORDER BY 1`
 	case "tts":
 		query = `SELECT to_char(` + fmt.Sprintf(bucketExpr, "created_at") + `, $3), COUNT(*)::int
 			FROM ai_usage_events WHERE kind = 'tts' AND created_at >= $1 AND created_at < $2
@@ -254,21 +267,18 @@ func (r *AnalyticsRepo) AnalyticsFeatures(ctx context.Context, from, to time.Tim
 
 func (r *AnalyticsRepo) AnalyticsRetention(ctx context.Context, from, to, now time.Time) ([]models.RetentionCohort, error) {
 	rows, err := r.db.QueryContext(ctx, `
+		WITH max_activity AS (
+			SELECT user_id, MAX(activity_date) AS max_date
+			FROM user_activity
+			GROUP BY user_id
+		)
 		SELECT to_char(u.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS cohort,
 		       COUNT(*)::int AS size,
-		       COUNT(*) FILTER (WHERE EXISTS (
-		           SELECT 1 FROM user_activity a
-		           WHERE a.user_id = u.id AND a.activity_date >= (u.created_at AT TIME ZONE 'UTC')::date + 1
-		       ))::int AS d1,
-		       COUNT(*) FILTER (WHERE EXISTS (
-		           SELECT 1 FROM user_activity a
-		           WHERE a.user_id = u.id AND a.activity_date >= (u.created_at AT TIME ZONE 'UTC')::date + 7
-		       ))::int AS d7,
-		       COUNT(*) FILTER (WHERE EXISTS (
-		           SELECT 1 FROM user_activity a
-		           WHERE a.user_id = u.id AND a.activity_date >= (u.created_at AT TIME ZONE 'UTC')::date + 30
-		       ))::int AS d30
+		       COUNT(*) FILTER (WHERE ma.max_date >= (u.created_at AT TIME ZONE 'UTC')::date + 1)::int AS d1,
+		       COUNT(*) FILTER (WHERE ma.max_date >= (u.created_at AT TIME ZONE 'UTC')::date + 7)::int AS d7,
+		       COUNT(*) FILTER (WHERE ma.max_date >= (u.created_at AT TIME ZONE 'UTC')::date + 30)::int AS d30
 		FROM users u
+		LEFT JOIN max_activity ma ON ma.user_id = u.id
 		WHERE u.role = 'student' AND u.created_at >= $1 AND u.created_at < $2
 		GROUP BY 1 ORDER BY 1
 	`, from, to)

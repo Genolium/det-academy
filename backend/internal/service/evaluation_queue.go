@@ -157,15 +157,7 @@ func (q *EvaluationQueue) processJob(ctx context.Context, job *models.Evaluation
 				result.RetryCount = job.Attempts
 				result.CreatedAt = evaluation.CreatedAt
 				BuildSpeakingRubric(&result, "")
-				if err := q.sessionRepo.UpdateEvaluation(ctx, &result); err != nil {
-					q.fail(ctx, job, err)
-					return
-				}
-				if err := q.sessionRepo.UpdateResponseScore(ctx, job.SessionID, job.QuestionID, 0, false); err != nil {
-					q.fail(ctx, job, err)
-					return
-				}
-				if err := q.sessionRepo.CompleteEvaluationJob(ctx, job.ID); err != nil {
+				if err := q.finalizeJobResult(ctx, job, &result, 0, false); err != nil {
 					q.fail(ctx, job, err)
 					return
 				}
@@ -287,15 +279,7 @@ func (q *EvaluationQueue) processJob(ctx context.Context, job *models.Evaluation
 
 	BuildSpeakingRubric(&result, transcript)
 
-	if err := q.sessionRepo.UpdateEvaluation(ctx, &result); err != nil {
-		q.fail(ctx, job, err)
-		return
-	}
-	if err := q.sessionRepo.UpdateResponseScore(ctx, job.SessionID, job.QuestionID, result.Score, result.Score >= 0.6); err != nil {
-		q.fail(ctx, job, err)
-		return
-	}
-	if err := q.sessionRepo.CompleteEvaluationJob(ctx, job.ID); err != nil {
+	if err := q.finalizeJobResult(ctx, job, &result, result.Score, result.Score >= 0.6); err != nil {
 		q.fail(ctx, job, err)
 		return
 	}
@@ -372,18 +356,22 @@ func (q *EvaluationQueue) processWritingJob(ctx context.Context, job *models.Eva
 		}
 	}
 
-	if err := q.sessionRepo.UpdateEvaluation(ctx, &result); err != nil {
+	if err := q.finalizeJobResult(ctx, job, &result, result.Score, result.Score >= 0.6); err != nil {
 		q.fail(ctx, job, err)
 		return
 	}
-	if err := q.sessionRepo.UpdateResponseScore(ctx, job.SessionID, job.QuestionID, result.Score, result.Score >= 0.6); err != nil {
-		q.fail(ctx, job, err)
-		return
-	}
-	if err := q.sessionRepo.CompleteEvaluationJob(ctx, job.ID); err != nil {
-		q.fail(ctx, job, err)
-		return
-	}
+}
+
+func (q *EvaluationQueue) finalizeJobResult(ctx context.Context, job *models.EvaluationJob, result *models.EvaluationResult, score float64, isCorrect bool) error {
+	return q.sessionRepo.WithTx(ctx, func(ctx context.Context) error {
+		if err := q.sessionRepo.UpdateEvaluation(ctx, result); err != nil {
+			return err
+		}
+		if err := q.sessionRepo.UpdateResponseScore(ctx, job.SessionID, job.QuestionID, score, isCorrect); err != nil {
+			return err
+		}
+		return q.sessionRepo.CompleteEvaluationJob(ctx, job.ID)
+	})
 }
 
 func (q *EvaluationQueue) fail(ctx context.Context, job *models.EvaluationJob, err error) {

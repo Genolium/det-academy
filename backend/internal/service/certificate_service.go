@@ -43,7 +43,7 @@ func (s *CertificateService) GetByUserID(ctx context.Context, userID string) ([]
 func (s *CertificateService) IssueCertificate(ctx context.Context, sessionID, userID string) (*models.Certificate, error) {
 	var cert *models.Certificate
 	var opErr error
-	lockErr := s.sessionRepo.WithSessionLock(ctx, sessionID, func() error {
+	lockErr := s.sessionRepo.WithSessionLock(ctx, sessionID, func(ctx context.Context) error {
 		session, err := s.sessionRepo.GetByID(ctx, sessionID)
 		if err != nil {
 			opErr = errors.New("session not found")

@@ -23,6 +23,9 @@ type UserRepository interface {
 	ConsumePasswordReset(ctx context.Context, tokenHash string) (*models.PasswordResetToken, error)
 	Delete(ctx context.Context, id string) error
 	ListAll(ctx context.Context, page, limit int, search, role string) ([]models.User, int, error)
+	CountByRoles(ctx context.Context, roles []string) (int, error)
+	WithTx(ctx context.Context, fn func(ctx context.Context) error) error
+	WithUserLock(ctx context.Context, userID string, fn func(ctx context.Context) error) error
 	GetEmailDigestEnabled(ctx context.Context, userID string) (bool, error)
 	SetEmailDigestEnabled(ctx context.Context, userID string, enabled bool) error
 	GetCalibrationConsent(ctx context.Context, userID string) (*models.CalibrationConsent, error)
@@ -77,10 +80,11 @@ type TestSessionRepository interface {
 	GetStats(ctx context.Context) (total int, completed int, avgScore float64, scoreDist map[string]int, err error)
 	// CountUserSessionsSince counts full mock attempts created after the given time.
 	CountUserSessionsSince(ctx context.Context, userID string, since time.Time) (int, error)
-	WithSessionLock(ctx context.Context, sessionID string, fn func() error) error
+	WithSessionLock(ctx context.Context, sessionID string, fn func(ctx context.Context) error) error
 	// WithUserLock serializes quota checks and session creation per user across
-	// processes. The memory store is single-process and may simply call fn.
-	WithUserLock(ctx context.Context, userID string, fn func() error) error
+	// processes. The memory store is single-process and uses a per-user mutex.
+	WithUserLock(ctx context.Context, userID string, fn func(ctx context.Context) error) error
+	WithTx(ctx context.Context, fn func(ctx context.Context) error) error
 	RecordEvent(ctx context.Context, event *models.SessionEvent) error
 	GetSessionEvents(ctx context.Context, sessionID string) ([]models.SessionEvent, error)
 	AssignQuestions(ctx context.Context, assignments []models.SessionQuestion) error
@@ -254,3 +258,7 @@ type Storage interface {
 // ErrPracticeAssignmentUnavailable is returned when an assignment does not
 // exist, belongs to another user, or was already submitted.
 var ErrPracticeAssignmentUnavailable = errors.New("practice assignment is unavailable")
+
+// ErrCertificateExists is returned when a certificate already exists for a
+// test session.
+var ErrCertificateExists = errors.New("certificate already exists for session")

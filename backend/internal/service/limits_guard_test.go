@@ -83,6 +83,33 @@ func TestLimitGuardRefundReturnsSlot(t *testing.T) {
 	}
 }
 
+func TestLimitGuardMidnightRefundUsesCapturedWindow(t *testing.T) {
+	t.Setenv("DAILY_MOCK_LIMIT_PER_IP", "1")
+	t.Setenv("DAILY_MOCK_LIMIT_PER_DEVICE", "1")
+	guard, _ := newTestLimitGuard(t)
+	ctx := context.Background()
+	ip := "203.0.113.77"
+	device := HashDeviceID("test-secret", "midnight-device")
+
+	day1End := time.Date(2026, 11, 20, 23, 59, 59, 0, time.UTC)
+	day2Start := time.Date(2026, 11, 21, 0, 0, 5, 0, time.UTC)
+	now := day1End
+	guard.now = func() time.Time { return now }
+
+	window, err := guard.AllowWithWindow(ctx, LimitScopeMock, ip, device)
+	if err != nil {
+		t.Fatalf("allow at day1End: %v", err)
+	}
+	now = day2Start
+	guard.RefundAt(ctx, LimitScopeMock, ip, device, window)
+
+	// Switching clock back to day1End must show the slot was refunded to day1, not day2.
+	now = day1End
+	if err := guard.Allow(ctx, LimitScopeMock, ip, device); err != nil {
+		t.Fatalf("slot on day1 must have been refunded: %v", err)
+	}
+}
+
 func TestLimitGuardDeviceDenialRefundsIP(t *testing.T) {
 	t.Setenv("DAILY_SPEAKING_LIMIT_PER_IP", "2")
 	t.Setenv("DAILY_SPEAKING_LIMIT_PER_DEVICE", "1")

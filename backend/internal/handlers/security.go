@@ -154,18 +154,25 @@ func RequestDeviceHash(r *http.Request) string {
 // CheckDailyLimit enforces the IP/device quota for a scope and writes the
 // response when the request must stop. A nil guard means "not configured".
 func CheckDailyLimit(w http.ResponseWriter, r *http.Request, guard *service.LimitGuard, scope string) bool {
+	_, ok := CheckDailyLimitWindow(w, r, guard, scope)
+	return ok
+}
+
+// CheckDailyLimitWindow enforces the IP/device quota and returns the captured UTC window
+// for deterministic refunds across UTC midnight boundaries.
+func CheckDailyLimitWindow(w http.ResponseWriter, r *http.Request, guard *service.LimitGuard, scope string) (time.Time, bool) {
 	if guard == nil {
-		return true
+		return time.Time{}, true
 	}
-	err := guard.Allow(r.Context(), scope, RequestIP(r), RequestDeviceHash(r))
+	window, err := guard.AllowWithWindow(r.Context(), scope, RequestIP(r), RequestDeviceHash(r))
 	if err == nil {
-		return true
+		return window, true
 	}
 
 	var exceeded *service.LimitExceededError
 	if !errors.As(err, &exceeded) {
 		RespondError(w, http.StatusServiceUnavailable, "daily limit check is temporarily unavailable")
-		return false
+		return time.Time{}, false
 	}
 
 	retryAfter := service.SecondsUntilDailyReset()
@@ -185,7 +192,18 @@ func CheckDailyLimit(w http.ResponseWriter, r *http.Request, guard *service.Limi
 		"limitValue":    exceeded.Limit,
 		"retryAfterSec": retryAfter,
 	})
-	return false
+	return time.Time{}, false
+}
+
+// RefundDailyLimit returns a previously consumed daily limit slot even if the
+// client disconnected before validation finished.
+func RefundDailyLimit(r *http.Request, guard *service.LimitGuard, scope string, window time.Time) {
+	if guard == nil {
+		return
+	}
+	refundCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 3*time.Second)
+	defer cancel()
+	guard.RefundAt(refundCtx, scope, RequestIP(r), RequestDeviceHash(r), window)
 }
 
 // BodySizeLimitMiddleware enforces a strict request body cap by default while

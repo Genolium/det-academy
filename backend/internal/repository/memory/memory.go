@@ -1283,6 +1283,15 @@ func (r *userMemoryRepo) Create(ctx context.Context, u *models.User) error {
 	return nil
 }
 
+func cloneUser(u *models.User) *models.User {
+	cp := *u
+	if u.EmailVerificationExpires != nil {
+		exp := *u.EmailVerificationExpires
+		cp.EmailVerificationExpires = &exp
+	}
+	return &cp
+}
+
 func (r *userMemoryRepo) GetByID(ctx context.Context, id string) (*models.User, error) {
 	r.s.mu.RLock()
 	defer r.s.mu.RUnlock()
@@ -1290,7 +1299,7 @@ func (r *userMemoryRepo) GetByID(ctx context.Context, id string) (*models.User, 
 	if !ok {
 		return nil, errors.New("user not found")
 	}
-	return u, nil
+	return cloneUser(u), nil
 }
 
 func (r *userMemoryRepo) GetByEmail(ctx context.Context, email string) (*models.User, error) {
@@ -1300,14 +1309,19 @@ func (r *userMemoryRepo) GetByEmail(ctx context.Context, email string) (*models.
 	if !ok {
 		return nil, errors.New("user not found")
 	}
-	return u, nil
+	return cloneUser(u), nil
 }
 
 func (r *userMemoryRepo) Update(ctx context.Context, u *models.User) error {
 	r.s.mu.Lock()
 	defer r.s.mu.Unlock()
-	r.s.users[u.ID] = u
-	r.s.usersByEmail[u.Email] = u
+	u.Email = strings.ToLower(strings.TrimSpace(u.Email))
+	if existing, ok := r.s.users[u.ID]; ok && existing.Email != "" && existing.Email != u.Email {
+		delete(r.s.usersByEmail, existing.Email)
+	}
+	cp := *u
+	r.s.users[cp.ID] = &cp
+	r.s.usersByEmail[cp.Email] = &cp
 	return nil
 }
 
@@ -1439,6 +1453,16 @@ func (r *userMemoryRepo) GetSocialAccountByProviderUID(ctx context.Context, prov
 func (r *userMemoryRepo) LinkSocialAccount(ctx context.Context, sa *models.SocialAccount) error {
 	r.s.mu.Lock()
 	defer r.s.mu.Unlock()
+	for uid, others := range r.s.socialAccounts {
+		if uid == sa.UserID {
+			continue
+		}
+		for _, item := range others {
+			if item.Provider == sa.Provider && item.ProviderUserID == sa.ProviderUserID {
+				return errors.New("social account is already linked to another user")
+			}
+		}
+	}
 	list := r.s.socialAccounts[sa.UserID]
 	// Replace if provider already exists for user
 	found := false
@@ -1454,6 +1478,44 @@ func (r *userMemoryRepo) LinkSocialAccount(ctx context.Context, sa *models.Socia
 	}
 	r.s.socialAccounts[sa.UserID] = list
 	return nil
+}
+
+func (r *userMemoryRepo) WithTx(ctx context.Context, fn func(ctx context.Context) error) error {
+	return fn(ctx)
+}
+
+func (r *userMemoryRepo) WithUserLock(ctx context.Context, userID string, fn func(ctx context.Context) error) error {
+	key := "user:" + userID
+	r.s.sessionLockMu.Lock()
+	lock, ok := r.s.sessionLocks[key]
+	if !ok {
+		lock = &sync.Mutex{}
+		r.s.sessionLocks[key] = lock
+	}
+	r.s.sessionLockMu.Unlock()
+
+	lock.Lock()
+	defer lock.Unlock()
+	return fn(ctx)
+}
+
+func (r *userMemoryRepo) CountByRoles(ctx context.Context, roles []string) (int, error) {
+	if len(roles) == 0 {
+		return 0, nil
+	}
+	allowed := make(map[string]bool, len(roles))
+	for _, role := range roles {
+		allowed[role] = true
+	}
+	r.s.mu.RLock()
+	defer r.s.mu.RUnlock()
+	count := 0
+	for _, u := range r.s.users {
+		if allowed[u.Role] {
+			count++
+		}
+	}
+	return count, nil
 }
 
 func (r *userMemoryRepo) UnlinkSocialAccount(ctx context.Context, userID, provider string) error {
@@ -1491,6 +1553,12 @@ func (r *userMemoryRepo) ListAll(ctx context.Context, page, limit int, search, r
 		result = append(result, *u)
 	}
 
+	sort.Slice(result, func(i, j int) bool {
+		if !result[i].CreatedAt.Equal(result[j].CreatedAt) {
+			return result[i].CreatedAt.After(result[j].CreatedAt)
+		}
+		return result[i].ID < result[j].ID
+	})
 	total := len(result)
 	if page < 1 {
 		page = 1
@@ -1692,6 +1760,12 @@ func (r *sessionMemoryRepo) GetAssignedQuestions(ctx context.Context, sessionID,
 			result = append(result, assignment)
 		}
 	}
+	sort.Slice(result, func(i, j int) bool {
+		if result[i].Position != result[j].Position {
+			return result[i].Position < result[j].Position
+		}
+		return result[i].QuestionID < result[j].QuestionID
+	})
 	return result, nil
 }
 
@@ -1728,7 +1802,7 @@ func (r *sessionMemoryRepo) GetSessionEvents(ctx context.Context, sessionID stri
 	return events, nil
 }
 
-func (r *sessionMemoryRepo) WithSessionLock(ctx context.Context, sessionID string, fn func() error) error {
+func (r *sessionMemoryRepo) WithSessionLock(ctx context.Context, sessionID string, fn func(ctx context.Context) error) error {
 	r.s.sessionLockMu.Lock()
 	lock, ok := r.s.sessionLocks[sessionID]
 	if !ok {
@@ -1739,11 +1813,15 @@ func (r *sessionMemoryRepo) WithSessionLock(ctx context.Context, sessionID strin
 
 	lock.Lock()
 	defer lock.Unlock()
-	return fn()
+	return fn(ctx)
 }
 
-func (r *sessionMemoryRepo) WithUserLock(ctx context.Context, userID string, fn func() error) error {
+func (r *sessionMemoryRepo) WithUserLock(ctx context.Context, userID string, fn func(ctx context.Context) error) error {
 	return r.WithSessionLock(ctx, "user:"+userID, fn)
+}
+
+func (r *sessionMemoryRepo) WithTx(ctx context.Context, fn func(ctx context.Context) error) error {
+	return fn(ctx)
 }
 
 func (r *sessionMemoryRepo) RecordResponse(ctx context.Context, resp *models.QuestionResponse) error {
@@ -1791,18 +1869,30 @@ func (r *sessionMemoryRepo) GetUserSessions(ctx context.Context, userID string) 
 			list = append(list, *s)
 		}
 	}
+	sort.Slice(list, func(i, j int) bool {
+		if !list[i].CreatedAt.Equal(list[j].CreatedAt) {
+			return list[i].CreatedAt.After(list[j].CreatedAt)
+		}
+		return list[i].ID < list[j].ID
+	})
 	return list, nil
 }
 
 func (r *sessionMemoryRepo) ListRecent(ctx context.Context, limit int) ([]models.TestSession, error) {
 	r.s.mu.RLock()
 	defer r.s.mu.RUnlock()
-	var list []models.TestSession
+	list := make([]models.TestSession, 0, len(r.s.sessions))
 	for _, s := range r.s.sessions {
 		list = append(list, *s)
-		if len(list) >= limit {
-			break
+	}
+	sort.Slice(list, func(i, j int) bool {
+		if !list[i].CreatedAt.Equal(list[j].CreatedAt) {
+			return list[i].CreatedAt.After(list[j].CreatedAt)
 		}
+		return list[i].ID < list[j].ID
+	})
+	if limit > 0 && len(list) > limit {
+		list = list[:limit]
 	}
 	return list, nil
 }
@@ -1844,7 +1934,7 @@ func (r *sessionMemoryRepo) GetStats(ctx context.Context) (int, int, float64, ma
 	for _, s := range r.s.sessions {
 		if s.Status == "COMPLETED" {
 			completed++
-			if s.OverallScore != nil {
+			if s.OverallScore != nil && *s.OverallScore > 0 {
 				sc := *s.OverallScore
 				sumScore += sc
 				scoreCount++
@@ -2038,7 +2128,24 @@ func (r *sessionMemoryRepo) SetEvaluationResponseID(ctx context.Context, evaluat
 func (r *sessionMemoryRepo) SaveEvaluation(ctx context.Context, eval *models.EvaluationResult) error {
 	r.s.mu.Lock()
 	defer r.s.mu.Unlock()
-	r.s.evaluations[eval.SessionID] = append(r.s.evaluations[eval.SessionID], *eval)
+	if eval.CreatedAt.IsZero() {
+		eval.CreatedAt = time.Now().UTC()
+	}
+	items := r.s.evaluations[eval.SessionID]
+	for index := range items {
+		if items[index].ID == eval.ID || (items[index].SessionID == eval.SessionID && items[index].QuestionID == eval.QuestionID) {
+			cp := *eval
+			if cp.ResponseID == "" {
+				cp.ResponseID = items[index].ResponseID
+			}
+			cp.ID = items[index].ID
+			eval.ID = items[index].ID
+			items[index] = cp
+			r.s.evaluations[eval.SessionID] = items
+			return nil
+		}
+	}
+	r.s.evaluations[eval.SessionID] = append(items, *eval)
 	return nil
 }
 
@@ -2100,7 +2207,13 @@ type certMemoryRepo struct{ s *MemoryStorage }
 func (r *certMemoryRepo) Create(ctx context.Context, cert *models.Certificate) error {
 	r.s.mu.Lock()
 	defer r.s.mu.Unlock()
-	r.s.certificates[cert.ID] = cert
+	for _, existing := range r.s.certificates {
+		if existing.TestSessionID == cert.TestSessionID {
+			return repository.ErrCertificateExists
+		}
+	}
+	cp := *cert
+	r.s.certificates[cert.ID] = &cp
 	return nil
 }
 
@@ -2123,6 +2236,9 @@ func (r *certMemoryRepo) GetByUserID(ctx context.Context, userID string) ([]mode
 			list = append(list, *c)
 		}
 	}
+	sort.Slice(list, func(i, j int) bool {
+		return list[i].IssuedAt.After(list[j].IssuedAt)
+	})
 	return list, nil
 }
 
@@ -2334,6 +2450,12 @@ func (r *studyMemoryRepo) GetErrors(ctx context.Context, userID string) ([]model
 	for _, item := range userMap {
 		res = append(res, *item)
 	}
+	sort.Slice(res, func(i, j int) bool {
+		if !res[i].CreatedAt.Equal(res[j].CreatedAt) {
+			return res[i].CreatedAt.After(res[j].CreatedAt)
+		}
+		return res[i].ID < res[j].ID
+	})
 	return res, nil
 }
 
@@ -2582,11 +2704,16 @@ func (r *studyMemoryRepo) ListLearningEvents(ctx context.Context, userID string,
 	r.s.mu.RLock()
 	defer r.s.mu.RUnlock()
 	events := r.s.learningEvents[userID]
-	if limit <= 0 || limit > len(events) {
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > len(events) {
 		limit = len(events)
 	}
-	out := make([]models.LearningEvent, limit)
-	copy(out, events[len(events)-limit:])
+	out := make([]models.LearningEvent, 0, limit)
+	for i := len(events) - 1; i >= 0 && len(out) < limit; i-- {
+		out = append(out, events[i])
+	}
 	return out, nil
 }
 
@@ -2959,7 +3086,7 @@ func (r *refreshTokenMemoryRepo) RevokeAllForUser(ctx context.Context, userID st
 	defer r.s.mu.Unlock()
 	now := time.Now().UTC()
 	for hash, token := range r.s.refreshTokens {
-		if token.UserID == userID {
+		if token.UserID == userID && token.RevokedAt == nil {
 			token.RevokedAt = &now
 			r.s.refreshTokens[hash] = token
 		}

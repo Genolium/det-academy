@@ -1338,35 +1338,37 @@ func (s *AuthService) UpdateProfile(ctx context.Context, userID string, req mode
 }
 
 func (s *AuthService) UnlinkSocialAccount(ctx context.Context, userID, provider string) error {
-	user, err := s.userRepo.GetByID(ctx, userID)
-	if err != nil {
-		return errors.New("пользователь не найден")
-	}
-
-	accounts, err := s.userRepo.GetSocialAccounts(ctx, userID)
-	if err != nil {
-		return err
-	}
-
-	// Check if this provider is linked
-	var isLinked bool
-	for _, a := range accounts {
-		if a.Provider == provider {
-			isLinked = true
-			break
+	return s.userRepo.WithUserLock(ctx, userID, func(ctx context.Context) error {
+		user, err := s.userRepo.GetByID(ctx, userID)
+		if err != nil {
+			return errors.New("пользователь не найден")
 		}
-	}
-	if !isLinked {
-		return errors.New("аккаунт данного сервиса не привязан")
-	}
 
-	// Safety check: Cannot unlink if it's the only login method
-	hasPassword := user.PasswordHash != ""
-	if !hasPassword && len(accounts) <= 1 {
-		return errors.New("нельзя отвязать единственный способ входа. Сначала установите пароль в настройках или привяжите другой аккаунт")
-	}
+		accounts, err := s.userRepo.GetSocialAccounts(ctx, userID)
+		if err != nil {
+			return err
+		}
 
-	return s.userRepo.UnlinkSocialAccount(ctx, userID, provider)
+		// Check if this provider is linked
+		var isLinked bool
+		for _, a := range accounts {
+			if a.Provider == provider {
+				isLinked = true
+				break
+			}
+		}
+		if !isLinked {
+			return errors.New("аккаунт данного сервиса не привязан")
+		}
+
+		// Safety check: Cannot unlink if it's the only login method
+		hasPassword := user.PasswordHash != ""
+		if !hasPassword && len(accounts) <= 1 {
+			return errors.New("нельзя отвязать единственный способ входа. Сначала установите пароль в настройках или привяжите другой аккаунт")
+		}
+
+		return s.userRepo.UnlinkSocialAccount(ctx, userID, provider)
+	})
 }
 
 func min(a, b int) int {
@@ -1503,22 +1505,24 @@ func (s *AuthService) ResetPassword(ctx context.Context, rawToken, newPassword s
 	if err != nil {
 		return fmt.Errorf("failed to hash password: %w", err)
 	}
-	token, err := s.userRepo.ConsumePasswordReset(ctx, hashState(rawToken))
-	if err != nil {
-		return ErrInvalidPasswordReset
-	}
-	if _, err := s.userRepo.GetByID(ctx, token.UserID); err != nil {
-		return ErrInvalidPasswordReset
-	}
-	if err := s.userRepo.UpdatePassword(ctx, token.UserID, string(hashedPassword)); err != nil {
-		return err
-	}
-	if s.refreshRepo != nil {
-		if err := s.refreshRepo.RevokeAllForUser(ctx, token.UserID); err != nil {
-			log.Printf("[Auth] password reset succeeded but refresh tokens were not revoked: %v", err)
+	return s.userRepo.WithTx(ctx, func(ctx context.Context) error {
+		token, err := s.userRepo.ConsumePasswordReset(ctx, hashState(rawToken))
+		if err != nil {
+			return ErrInvalidPasswordReset
 		}
-	}
-	return nil
+		if _, err := s.userRepo.GetByID(ctx, token.UserID); err != nil {
+			return ErrInvalidPasswordReset
+		}
+		if err := s.userRepo.UpdatePassword(ctx, token.UserID, string(hashedPassword)); err != nil {
+			return err
+		}
+		if s.refreshRepo != nil {
+			if err := s.refreshRepo.RevokeAllForUser(ctx, token.UserID); err != nil {
+				return fmt.Errorf("revoke refresh tokens: %w", err)
+			}
+		}
+		return nil
+	})
 }
 
 func (s *AuthService) VerifyEmail(ctx context.Context, token string) (*models.User, error) {
@@ -1675,32 +1679,45 @@ func (s *AuthService) RefreshSession(ctx context.Context, rawToken string) (*mod
 	}
 	hash := hashState(strings.TrimSpace(rawToken))
 
-	// Check the user before claiming the token. An unverified account must not
-	// burn a valid refresh token; after verification the same token still works.
-	stored, err := s.refreshRepo.GetActiveByHash(ctx, hash)
-	if err != nil {
-		s.revokeFamilyOnStaleReuse(ctx, hash)
-		return nil, "", "", errors.New("refresh token is invalid or expired")
-	}
-	user, err := s.userRepo.GetByID(ctx, stored.UserID)
-	if err != nil {
-		return nil, "", "", errors.New("user not found")
-	}
-	if s.requireEmailVerification && !user.EmailVerified {
-		return nil, "", "", ErrEmailNotVerified
-	}
+	var user *models.User
+	var access, refresh string
+	var staleReuse bool
+	err := s.userRepo.WithTx(ctx, func(ctx context.Context) error {
+		// Check the user before claiming the token. An unverified account must not
+		// burn a valid refresh token; after verification the same token still works.
+		stored, err := s.refreshRepo.GetActiveByHash(ctx, hash)
+		if err != nil {
+			staleReuse = true
+			return errors.New("refresh token is invalid or expired")
+		}
+		u, err := s.userRepo.GetByID(ctx, stored.UserID)
+		if err != nil {
+			return errors.New("user not found")
+		}
+		if s.requireEmailVerification && !u.EmailVerified {
+			return ErrEmailNotVerified
+		}
 
-	if _, err := s.refreshRepo.Claim(ctx, hash); err != nil {
-		s.revokeFamilyOnStaleReuse(ctx, hash)
-		return nil, "", "", errors.New("refresh token is invalid or expired")
-	}
+		if _, err := s.refreshRepo.Claim(ctx, hash); err != nil {
+			staleReuse = true
+			return errors.New("refresh token is invalid or expired")
+		}
 
-	access, err := s.GenerateToken(user)
+		a, err := s.GenerateToken(u)
+		if err != nil {
+			return err
+		}
+		r, err := s.IssueRefreshToken(ctx, u.ID)
+		if err != nil {
+			return err
+		}
+		user, access, refresh = u, a, r
+		return nil
+	})
 	if err != nil {
-		return nil, "", "", err
-	}
-	refresh, err := s.IssueRefreshToken(ctx, user.ID)
-	if err != nil {
+		if staleReuse {
+			s.revokeFamilyOnStaleReuse(ctx, hash)
+		}
 		return nil, "", "", err
 	}
 	return user, access, refresh, nil
@@ -1741,63 +1758,59 @@ func (s *AuthService) UpdateUserRoleAs(ctx context.Context, actorID, actorRole, 
 	if actorID != "" && actorID == targetID && role != "admin" && role != "superadmin" {
 		return errors.New("cannot remove your own administrator role")
 	}
-	target, err := s.userRepo.GetByID(ctx, targetID)
-	if err != nil {
-		return errors.New("user not found")
-	}
-	if target.Role == "superadmin" && role != "superadmin" {
-		if actorRole != "superadmin" {
-			return errors.New("only a superadmin can change a superadmin account")
+	return s.userRepo.WithUserLock(ctx, "admin:roles", func(ctx context.Context) error {
+		target, err := s.userRepo.GetByID(ctx, targetID)
+		if err != nil {
+			return errors.New("user not found")
 		}
-		if err := s.ensureAnotherSuperadmin(ctx); err != nil {
-			return err
+		if target.Role == "superadmin" && role != "superadmin" {
+			if actorRole != "superadmin" {
+				return errors.New("only a superadmin can change a superadmin account")
+			}
+			if err := s.ensureAnotherSuperadmin(ctx); err != nil {
+				return err
+			}
 		}
-	}
-	if target.Role == "admin" && role != "admin" && role != "superadmin" {
-		if err := s.ensureAnotherAdmin(ctx); err != nil {
-			return err
+		if target.Role == "admin" && role != "admin" && role != "superadmin" {
+			if err := s.ensureAnotherAdmin(ctx); err != nil {
+				return err
+			}
 		}
-	}
-	return s.userRepo.UpdateRole(ctx, targetID, role)
+		return s.userRepo.UpdateRole(ctx, targetID, role)
+	})
 }
 
 func (s *AuthService) DeleteUserAs(ctx context.Context, actorID, actorRole, targetID string) error {
 	if actorID != "" && actorID == targetID {
 		return errors.New("cannot delete your own account from the admin panel")
 	}
-	target, err := s.userRepo.GetByID(ctx, targetID)
-	if err != nil {
-		return errors.New("user not found")
-	}
-	if target.Role == "superadmin" {
-		if actorRole != "superadmin" {
-			return errors.New("only a superadmin can delete a superadmin account")
+	return s.userRepo.WithUserLock(ctx, "admin:roles", func(ctx context.Context) error {
+		target, err := s.userRepo.GetByID(ctx, targetID)
+		if err != nil {
+			return errors.New("user not found")
 		}
-		if err := s.ensureAnotherSuperadmin(ctx); err != nil {
-			return err
+		if target.Role == "superadmin" {
+			if actorRole != "superadmin" {
+				return errors.New("only a superadmin can delete a superadmin account")
+			}
+			if err := s.ensureAnotherSuperadmin(ctx); err != nil {
+				return err
+			}
 		}
-	}
-	if target.Role == "admin" {
-		if err := s.ensureAnotherAdmin(ctx); err != nil {
-			return err
+		if target.Role == "admin" {
+			if err := s.ensureAnotherAdmin(ctx); err != nil {
+				return err
+			}
 		}
-	}
-	return s.userRepo.Delete(ctx, targetID)
+		return s.userRepo.Delete(ctx, targetID)
+	})
 }
 
 // ensureAnotherAdmin refuses to leave the platform without an administrator.
-// The check is intentionally conservative: concurrent demotions can still
-// race, but the common lockout path is blocked.
 func (s *AuthService) ensureAnotherAdmin(ctx context.Context) error {
-	users, _, err := s.userRepo.ListAll(ctx, 1, 1000, "", "")
+	count, err := s.userRepo.CountByRoles(ctx, []string{"admin", "superadmin"})
 	if err != nil {
 		return errors.New("failed to verify administrator count")
-	}
-	count := 0
-	for _, user := range users {
-		if user.Role == "admin" || user.Role == "superadmin" {
-			count++
-		}
 	}
 	if count <= 1 {
 		return errors.New("cannot remove the last administrator")
@@ -1806,7 +1819,7 @@ func (s *AuthService) ensureAnotherAdmin(ctx context.Context) error {
 }
 
 func (s *AuthService) ensureAnotherSuperadmin(ctx context.Context) error {
-	_, count, err := s.userRepo.ListAll(ctx, 1, 1, "", "superadmin")
+	count, err := s.userRepo.CountByRoles(ctx, []string{"superadmin"})
 	if err != nil {
 		return errors.New("failed to verify superadmin count")
 	}

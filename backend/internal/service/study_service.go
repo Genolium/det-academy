@@ -707,7 +707,7 @@ func (s *StudyService) SaveError(ctx context.Context, userID string, req models.
 	}
 
 	item := &models.UserErrorItem{
-		ID:                   "err-" + uuid.New().String()[:8],
+		ID:                   "err-" + uuid.NewString(),
 		UserID:               userID,
 		QuestionType:         req.QuestionType,
 		Prompt:               req.Prompt,
@@ -896,108 +896,113 @@ func (s *StudyService) ReviewSRSCard(ctx context.Context, userID string, req mod
 		req.Quality = 4 // Default Good
 	}
 
-	// Fetch existing cards
-	cards, _ := s.storage.Study().GetSRSCards(ctx, userID)
-	existing, exists := cards[req.CardID]
+	var resp *models.ReviewSRSCardResponse
+	err := s.storage.Sessions().WithUserLock(ctx, userID, func(ctx context.Context) error {
+		// Serialize per user to prevent concurrent review increments and XP cap bypass.
+		cards, _ := s.storage.Study().GetSRSCards(ctx, userID)
+		existing, exists := cards[req.CardID]
 
-	intervalDays := 1
-	repetitions := 0
-	easinessFactor := 2.5
+		intervalDays := 1
+		repetitions := 0
+		easinessFactor := 2.5
 
-	if exists {
-		intervalDays = existing.IntervalDays
-		repetitions = existing.Repetitions
-		easinessFactor = existing.EasinessFactor
-	}
-
-	// SuperMemo SM-2 Algorithm
-	if req.Quality < 3 {
-		repetitions = 0
-		intervalDays = 1
-	} else {
-		if repetitions == 0 {
-			intervalDays = 1
-		} else if repetitions == 1 {
-			intervalDays = 6
-		} else {
-			intervalDays = int(math.Round(float64(intervalDays) * easinessFactor))
-			if intervalDays < 1 {
-				intervalDays = 1
-			}
+		if exists {
+			intervalDays = existing.IntervalDays
+			repetitions = existing.Repetitions
+			easinessFactor = existing.EasinessFactor
 		}
-		repetitions++
-	}
 
-	// Update EF
-	qDiff := float64(5 - req.Quality)
-	easinessFactor = easinessFactor + (0.1 - qDiff*(0.08+qDiff*0.02))
-	if easinessFactor < 1.3 {
-		easinessFactor = 1.3
-	}
+		// SuperMemo SM-2 Algorithm
+		if req.Quality < 3 {
+			repetitions = 0
+			intervalDays = 1
+		} else {
+			if repetitions == 0 {
+				intervalDays = 1
+			} else if repetitions == 1 {
+				intervalDays = 6
+			} else {
+				intervalDays = int(math.Round(float64(intervalDays) * easinessFactor))
+				if intervalDays < 1 {
+					intervalDays = 1
+				}
+			}
+			repetitions++
+		}
 
-	nextDueDate := time.Now().AddDate(0, 0, intervalDays).Format("2006-01-02")
+		// Update EF
+		qDiff := float64(5 - req.Quality)
+		easinessFactor = easinessFactor + (0.1 - qDiff*(0.08+qDiff*0.02))
+		if easinessFactor < 1.3 {
+			easinessFactor = 1.3
+		}
 
-	// Update streak honestly
-	stats, _ := s.storage.Study().GetSRSStats(ctx, userID)
-	if stats == nil {
-		stats = &models.SRSStats{StreakDays: 0, LastStudiedDate: "", TotalReviewed: 0}
-	}
+		now := time.Now().UTC()
+		nextDueDate := now.AddDate(0, 0, intervalDays).Format("2006-01-02")
 
-	todayStr := time.Now().Format("2006-01-02")
-	yesterdayStr := time.Now().AddDate(0, 0, -1).Format("2006-01-02")
+		// Update streak honestly
+		stats, _ := s.storage.Study().GetSRSStats(ctx, userID)
+		if stats == nil {
+			stats = &models.SRSStats{StreakDays: 0, LastStudiedDate: "", TotalReviewed: 0}
+		}
 
-	if stats.LastStudiedDate == todayStr {
-		// Studied today already, preserve streak
-		if stats.StreakDays == 0 {
+		todayStr := now.Format("2006-01-02")
+		yesterdayStr := now.AddDate(0, 0, -1).Format("2006-01-02")
+
+		if stats.LastStudiedDate == todayStr {
+			if stats.StreakDays == 0 {
+				stats.StreakDays = 1
+			}
+		} else if stats.LastStudiedDate == yesterdayStr {
+			stats.StreakDays++
+		} else {
 			stats.StreakDays = 1
 		}
-	} else if stats.LastStudiedDate == yesterdayStr {
-		// Consecutive day!
-		stats.StreakDays++
-	} else {
-		// New or broken streak
-		stats.StreakDays = 1
-	}
 
-	stats.LastStudiedDate = todayStr
-	stats.TotalReviewed++
+		stats.LastStudiedDate = todayStr
+		stats.TotalReviewed++
 
-	// Save card progress
-	cardProgress := &models.SRSCardProgress{
-		CardID:         req.CardID,
-		IntervalDays:   intervalDays,
-		Repetitions:    repetitions,
-		EasinessFactor: easinessFactor,
-		DueDate:        nextDueDate,
-		LastReviewedAt: time.Now(),
-	}
+		cardProgress := &models.SRSCardProgress{
+			CardID:         req.CardID,
+			IntervalDays:   intervalDays,
+			Repetitions:    repetitions,
+			EasinessFactor: easinessFactor,
+			DueDate:        nextDueDate,
+			LastReviewedAt: now,
+		}
 
-	if err := s.storage.Study().SaveSRSCard(ctx, userID, cardProgress); err != nil {
-		return nil, fmt.Errorf("failed to save card progress: %w", err)
-	}
+		if err := s.storage.Study().SaveSRSCard(ctx, userID, cardProgress); err != nil {
+			return fmt.Errorf("failed to save card progress: %w", err)
+		}
 
-	if err := s.storage.Study().SaveSRSStats(ctx, userID, stats); err != nil {
-		return nil, fmt.Errorf("failed to save srs stats: %w", err)
-	}
+		if err := s.storage.Study().SaveSRSStats(ctx, userID, stats); err != nil {
+			return fmt.Errorf("failed to save srs stats: %w", err)
+		}
 
-	_ = s.storage.Study().RecordActivity(ctx, userID, todayStr, "srs")
-	_ = s.CompletePlanTaskWithSource(ctx, userID, "task-srs", todayStr, "srs_review")
-	if s.srsXPAwardAllowed(ctx, userID) {
-		_, _ = s.AwardXP(ctx, userID, "srs", "srs:"+req.CardID+":"+todayStr, 5)
-	}
-	emitLearningEvent(ctx, s.storage.Study(), userID, "srs_reviewed", "srs:"+req.CardID+":"+todayStr, map[string]any{
-		"cardId": req.CardID,
+		_ = s.storage.Study().RecordActivity(ctx, userID, todayStr, "srs")
+		_ = s.CompletePlanTaskWithSource(ctx, userID, "task-srs", todayStr, "srs_review")
+		if s.srsXPAwardAllowed(ctx, userID) {
+			_, _ = s.AwardXP(ctx, userID, "srs", "srs:"+req.CardID+":"+todayStr, 5)
+		}
+		emitLearningEvent(ctx, s.storage.Study(), userID, "srs_reviewed", "srs:"+req.CardID+":"+todayStr, map[string]any{
+			"cardId": req.CardID,
+		})
+
+		resp = &models.ReviewSRSCardResponse{
+			CardID:         req.CardID,
+			IntervalDays:   intervalDays,
+			Repetitions:    repetitions,
+			EasinessFactor: easinessFactor,
+			DueDate:        nextDueDate,
+			StreakDays:     stats.StreakDays,
+			TotalReviewed:  stats.TotalReviewed,
+		}
+		return nil
 	})
-
-	return &models.ReviewSRSCardResponse{
-		CardID:         req.CardID,
-		IntervalDays:   intervalDays,
-		Repetitions:    repetitions,
-		EasinessFactor: easinessFactor,
-		DueDate:        nextDueDate,
-		StreakDays:     stats.StreakDays,
-		TotalReviewed:  stats.TotalReviewed,
-	}, nil
+	if err != nil {
+		return nil, err
+	}
+	return resp, nil
 }
 
 func (s *StudyService) srsXPAwardAllowed(ctx context.Context, userID string) bool {
@@ -1572,87 +1577,94 @@ func (s *StudyService) CreatePracticeAssignment(ctx context.Context, userID, que
 	if questionType == "" {
 		return nil, errors.New("questionType is required")
 	}
-	if isSpeakingType(questionType) {
-		if err := checkSpeakingDailyLimit(ctx, s.storage.Study(), userID); err != nil {
-			return nil, err
-		}
-	}
 
-	questions, err := s.storage.Questions().ListByTypeAndDifficulty(ctx, questionType, "")
-	if err != nil || len(questions) == 0 {
-		return nil, fmt.Errorf("no active questions found for type: %s", questionType)
-	}
-
-	selected := questions[0]
-	if len(questions) > 1 {
-		excludeSet := make(map[string]struct{}, len(excludeQuestionIDs)+25)
-		for _, id := range excludeQuestionIDs {
-			if trimmed := strings.TrimSpace(id); trimmed != "" {
-				excludeSet[trimmed] = struct{}{}
+	var result *models.PracticeAssignment
+	err := s.storage.Sessions().WithUserLock(ctx, userID, func(ctx context.Context) error {
+		if isSpeakingType(questionType) {
+			if err := checkSpeakingDailyLimit(ctx, s.storage.Study(), userID); err != nil {
+				return err
 			}
 		}
-		var recent []models.PracticeAttempt
-		if userID != "" {
-			recent, _ = s.storage.Study().GetPracticeAttempts(ctx, userID, questionType, 25)
-			for _, att := range recent {
-				if trimmed := strings.TrimSpace(att.QuestionID); trimmed != "" {
+
+		questions, err := s.storage.Questions().ListByTypeAndDifficulty(ctx, questionType, "")
+		if err != nil || len(questions) == 0 {
+			return fmt.Errorf("no active questions found for type: %s", questionType)
+		}
+
+		selected := questions[0]
+		if len(questions) > 1 {
+			excludeSet := make(map[string]struct{}, len(excludeQuestionIDs)+25)
+			for _, id := range excludeQuestionIDs {
+				if trimmed := strings.TrimSpace(id); trimmed != "" {
 					excludeSet[trimmed] = struct{}{}
 				}
 			}
-		}
-		candidates := make([]models.Question, 0, len(questions))
-		for _, q := range questions {
-			if _, excluded := excludeSet[q.ID]; !excluded {
-				candidates = append(candidates, q)
-			}
-		}
-		if len(candidates) == 0 {
-			// Once the learner finishes all active items in the pool, only avoid
-			// repeating the explicitly excluded ID and the immediately preceding item.
-			immediateExclude := make(map[string]struct{}, len(excludeQuestionIDs)+1)
-			for _, id := range excludeQuestionIDs {
-				if trimmed := strings.TrimSpace(id); trimmed != "" {
-					immediateExclude[trimmed] = struct{}{}
+			var recent []models.PracticeAttempt
+			if userID != "" {
+				recent, _ = s.storage.Study().GetPracticeAttempts(ctx, userID, questionType, 25)
+				for _, att := range recent {
+					if trimmed := strings.TrimSpace(att.QuestionID); trimmed != "" {
+						excludeSet[trimmed] = struct{}{}
+					}
 				}
 			}
-			if len(recent) > 0 && strings.TrimSpace(recent[0].QuestionID) != "" {
-				immediateExclude[strings.TrimSpace(recent[0].QuestionID)] = struct{}{}
-			}
+			candidates := make([]models.Question, 0, len(questions))
 			for _, q := range questions {
-				if _, excluded := immediateExclude[q.ID]; !excluded {
+				if _, excluded := excludeSet[q.ID]; !excluded {
 					candidates = append(candidates, q)
 				}
 			}
-		}
-		if len(candidates) == 0 {
-			candidates = questions
-		}
-		idx := 0
-		if len(candidates) > 1 {
-			if n, randErr := rand.Int(rand.Reader, big.NewInt(int64(len(candidates)))); randErr == nil {
-				idx = int(n.Int64())
+			if len(candidates) == 0 {
+				immediateExclude := make(map[string]struct{}, len(excludeQuestionIDs)+1)
+				for _, id := range excludeQuestionIDs {
+					if trimmed := strings.TrimSpace(id); trimmed != "" {
+						immediateExclude[trimmed] = struct{}{}
+					}
+				}
+				if len(recent) > 0 && strings.TrimSpace(recent[0].QuestionID) != "" {
+					immediateExclude[strings.TrimSpace(recent[0].QuestionID)] = struct{}{}
+				}
+				for _, q := range questions {
+					if _, excluded := immediateExclude[q.ID]; !excluded {
+						candidates = append(candidates, q)
+					}
+				}
 			}
+			if len(candidates) == 0 {
+				candidates = questions
+			}
+			idx := 0
+			if len(candidates) > 1 {
+				if n, randErr := rand.Int(rand.Reader, big.NewInt(int64(len(candidates)))); randErr == nil {
+					idx = int(n.Int64())
+				}
+			}
+			selected = candidates[idx]
 		}
-		selected = candidates[idx]
-	}
 
-	sanitizedPayload := sanitizeContentPayload(selected.Type, selected.ContentPayload)
-	asgn := &models.PracticeAssignment{
-		AssignmentID:   "asgn-" + uuid.NewString()[:12],
-		UserID:         userID,
-		QuestionID:     selected.ID,
-		QuestionType:   selected.Type,
-		DifficultyBand: selected.DifficultyBand,
-		ContentPayload: sanitizedPayload,
-		CorrectAnswers: selected.CorrectAnswers,
-		TimeLimitSec:   selected.TimeLimitSec,
-		CreatedAt:      time.Now().UTC(),
-	}
+		sanitizedPayload := sanitizeContentPayload(selected.Type, selected.ContentPayload)
+		asgn := &models.PracticeAssignment{
+			AssignmentID:   "asgn-" + uuid.NewString()[:12],
+			UserID:         userID,
+			QuestionID:     selected.ID,
+			QuestionType:   selected.Type,
+			DifficultyBand: selected.DifficultyBand,
+			ContentPayload: sanitizedPayload,
+			CorrectAnswers: selected.CorrectAnswers,
+			TimeLimitSec:   selected.TimeLimitSec,
+			CreatedAt:      time.Now().UTC(),
+		}
 
-	if err := s.storage.Study().CreatePracticeAssignment(ctx, asgn); err != nil {
-		return nil, fmt.Errorf("failed to create practice assignment: %w", err)
+		if err := s.storage.Study().CreatePracticeAssignment(ctx, asgn); err != nil {
+			return fmt.Errorf("failed to create practice assignment: %w", err)
+		}
+		result = asgn
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
-	return asgn, nil
+	return result, nil
 }
 
 // GetPracticeAssignment returns a previously issued practice assignment.
@@ -1672,94 +1684,101 @@ func (s *StudyService) RecordPracticeAttempt(ctx context.Context, userID, assign
 	if assignmentID == "" {
 		return nil, errors.New("assignmentId is required for server-graded practice")
 	}
-	asgn, err := s.GetPracticeAssignment(ctx, userID, assignmentID)
+
+	var attempt *models.PracticeAttempt
+	err := s.storage.Sessions().WithUserLock(ctx, userID, func(ctx context.Context) error {
+		asgn, err := s.GetPracticeAssignment(ctx, userID, assignmentID)
+		if err != nil {
+			return err
+		}
+		if isSpeakingType(asgn.QuestionType) {
+			if err := checkSpeakingDailyLimit(ctx, s.storage.Study(), userID); err != nil {
+				return err
+			}
+		}
+
+		// Grade only against the immutable snapshot captured when the assignment
+		// was issued. A later edit to the question bank cannot change the answer.
+		snapshot := &models.Question{
+			ID:             asgn.QuestionID,
+			Type:           asgn.QuestionType,
+			ContentPayload: asgn.ContentPayload,
+			CorrectAnswers: asgn.CorrectAnswers,
+		}
+		isCorrect := false
+		score := 0.0
+		serverGraded := false
+		if closedCorrect, closedScore, handled := GradeClosedItem(snapshot, userResponse); handled {
+			isCorrect, score, serverGraded = closedCorrect, closedScore, true
+		} else if isOpenEndedQuestionType(snapshot.Type) {
+			userText, transcript, _, durationSec := extractUserText(userResponse)
+			var evaluation models.EvaluationResult
+			if transcript != "" || durationSec > 0 {
+				evaluation = NewEvaluator().EvaluateSpeaking("", asgn.QuestionID, snapshot.Type, transcript, durationSec, extractContextKeywords(snapshot.ContentPayload))
+			} else {
+				evaluation = NewEvaluator().EvaluateWriting("", asgn.QuestionID, snapshot.Type, userText, extractContextKeywords(snapshot.ContentPayload))
+			}
+			score = evaluation.Score
+			isCorrect = evaluation.Score >= 0.6
+			serverGraded = true
+		}
+
+		promptText := questionPromptText(asgn.QuestionType, asgn.ContentPayload, asgn.QuestionID)
+		attempt = &models.PracticeAttempt{
+			ID:            uuid.NewString(),
+			UserID:        userID,
+			AssignmentID:  assignmentID,
+			QuestionType:  asgn.QuestionType,
+			QuestionID:    asgn.QuestionID,
+			PromptContext: promptText,
+			UserResponse:  userResponse,
+			IsCorrect:     isCorrect,
+			Score:         score,
+			TimeSpentSec:  timeSpentSec,
+			CreatedAt:     time.Now().UTC(),
+		}
+		if err := s.storage.Study().SubmitPracticeAssignment(ctx, userID, assignmentID, attempt); err != nil {
+			return err
+		}
+		attempt.CorrectAnswers = asgn.CorrectAnswers
+		attempt.CorrectAnswer = humanizeAnswer(asgn.QuestionType, asgn.CorrectAnswers)
+
+		today := time.Now().UTC().Format("2006-01-02")
+		_ = s.storage.Study().RecordActivity(ctx, userID, today, "practice")
+		_ = s.CompletePlanTaskWithSource(ctx, userID, "task-drill", today, "practice_attempt")
+		if serverGraded {
+			skill := MapQuestionTypeToSkill(asgn.QuestionType)
+			_ = s.storage.Study().UpdateSkillMastery(ctx, userID, skill, score)
+			if isCorrect {
+				_, _ = s.AwardXP(ctx, userID, "practice", "practice:"+attempt.ID, 15)
+			} else {
+				_, _ = s.AwardXP(ctx, userID, "practice", "practice:"+attempt.ID, 5)
+				correctText := humanizeAnswer(asgn.QuestionType, asgn.CorrectAnswers)
+				if correctText == "" {
+					correctText = "Check correct solution"
+				}
+				_, _ = s.SaveError(ctx, userID, models.SaveErrorRequest{
+					QuestionType:  asgn.QuestionType,
+					Prompt:        promptText,
+					UserAnswer:    humanizeAnswer(asgn.QuestionType, userResponse),
+					CorrectAnswer: correctText,
+					Explanation:   "Practice drill error",
+				})
+			}
+		}
+		emitLearningEvent(ctx, s.storage.Study(), userID, "practice_submitted", "practice:"+attempt.ID, map[string]any{
+			"questionType": asgn.QuestionType,
+			"questionId":   asgn.QuestionID,
+			"assignmentId": assignmentID,
+			"score":        score,
+			"isCorrect":    isCorrect,
+			"serverGraded": serverGraded,
+		})
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	if isSpeakingType(asgn.QuestionType) {
-		if err := checkSpeakingDailyLimit(ctx, s.storage.Study(), userID); err != nil {
-			return nil, err
-		}
-	}
-
-	// Grade only against the immutable snapshot captured when the assignment
-	// was issued. A later edit to the question bank cannot change the answer.
-	snapshot := &models.Question{
-		ID:             asgn.QuestionID,
-		Type:           asgn.QuestionType,
-		ContentPayload: asgn.ContentPayload,
-		CorrectAnswers: asgn.CorrectAnswers,
-	}
-	isCorrect := false
-	score := 0.0
-	serverGraded := false
-	if closedCorrect, closedScore, handled := GradeClosedItem(snapshot, userResponse); handled {
-		isCorrect, score, serverGraded = closedCorrect, closedScore, true
-	} else if isOpenEndedQuestionType(snapshot.Type) {
-		userText, transcript, _, durationSec := extractUserText(userResponse)
-		var evaluation models.EvaluationResult
-		if transcript != "" || durationSec > 0 {
-			evaluation = NewEvaluator().EvaluateSpeaking("", asgn.QuestionID, snapshot.Type, transcript, durationSec, extractContextKeywords(snapshot.ContentPayload))
-		} else {
-			evaluation = NewEvaluator().EvaluateWriting("", asgn.QuestionID, snapshot.Type, userText, extractContextKeywords(snapshot.ContentPayload))
-		}
-		score = evaluation.Score
-		isCorrect = evaluation.Score >= 0.6
-		serverGraded = true
-	}
-
-	promptText := questionPromptText(asgn.QuestionType, asgn.ContentPayload, asgn.QuestionID)
-	attempt := &models.PracticeAttempt{
-		ID:            uuid.NewString(),
-		UserID:        userID,
-		AssignmentID:  assignmentID,
-		QuestionType:  asgn.QuestionType,
-		QuestionID:    asgn.QuestionID,
-		PromptContext: promptText,
-		UserResponse:  userResponse,
-		IsCorrect:     isCorrect,
-		Score:         score,
-		TimeSpentSec:  timeSpentSec,
-		CreatedAt:     time.Now().UTC(),
-	}
-	if err := s.storage.Study().SubmitPracticeAssignment(ctx, userID, assignmentID, attempt); err != nil {
-		return nil, err
-	}
-	attempt.CorrectAnswers = asgn.CorrectAnswers
-	attempt.CorrectAnswer = humanizeAnswer(asgn.QuestionType, asgn.CorrectAnswers)
-
-	today := time.Now().UTC().Format("2006-01-02")
-	_ = s.storage.Study().RecordActivity(ctx, userID, today, "practice")
-	_ = s.CompletePlanTaskWithSource(ctx, userID, "task-drill", today, "practice_attempt")
-	if serverGraded {
-		skill := MapQuestionTypeToSkill(asgn.QuestionType)
-		_ = s.storage.Study().UpdateSkillMastery(ctx, userID, skill, score)
-		if isCorrect {
-			_, _ = s.AwardXP(ctx, userID, "practice", "practice:"+attempt.ID, 15)
-		} else {
-			_, _ = s.AwardXP(ctx, userID, "practice", "practice:"+attempt.ID, 5)
-			correctText := humanizeAnswer(asgn.QuestionType, asgn.CorrectAnswers)
-			if correctText == "" {
-				correctText = "Check correct solution"
-			}
-			_, _ = s.SaveError(ctx, userID, models.SaveErrorRequest{
-				QuestionType:  asgn.QuestionType,
-				Prompt:        promptText,
-				UserAnswer:    humanizeAnswer(asgn.QuestionType, userResponse),
-				CorrectAnswer: correctText,
-				Explanation:   "Practice drill error",
-			})
-		}
-	}
-	emitLearningEvent(ctx, s.storage.Study(), userID, "practice_submitted", "practice:"+attempt.ID, map[string]any{
-		"questionType": asgn.QuestionType,
-		"questionId":   asgn.QuestionID,
-		"assignmentId": assignmentID,
-		"score":        score,
-		"isCorrect":    isCorrect,
-		"serverGraded": serverGraded,
-	})
-
 	return attempt, nil
 }
 

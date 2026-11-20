@@ -76,60 +76,66 @@ func (d *DigestService) SendWeekly(ctx context.Context, dryRun bool) (sent, skip
 			}
 		}
 	}
-	users, _, listErr := d.storage.Users().ListAll(ctx, 1, 1000, "", "")
-	if listErr != nil {
-		return 0, 0, listErr
-	}
 	week := weekStart(time.Now().UTC())
 	key := "weekly-digest-" + week.Format("2006-01-02")
 
-	for _, user := range users {
-		if user.Email == "" || !user.EmailVerified {
-			skipped++
-			continue
+	const pageSize = 100
+	for page := 1; ; page++ {
+		users, total, listErr := d.storage.Users().ListAll(ctx, page, pageSize, "", "")
+		if listErr != nil {
+			return sent, skipped, listErr
 		}
-		digestEnabled, preferenceErr := d.storage.Users().GetEmailDigestEnabled(ctx, user.ID)
-		if preferenceErr != nil {
-			skipped++
-			continue
-		}
-		if !digestEnabled {
-			skipped++
-			continue
-		}
-		report, reportErr := d.study.GetWeeklyReport(ctx, user.ID)
-		if reportErr != nil || (report.StudyDays == 0 && report.Sessions == 0) {
-			skipped++
-			continue
-		}
-		if !dryRun {
-			// Claim the week before sending. A concurrent replica or a restart
-			// loses the insert and skips, so the same week is never sent twice.
-			claimed, claimErr := d.storage.Study().RecordLearningEvent(ctx, &models.LearningEvent{
-				ID: uuid.NewString(), UserID: user.ID, EventType: "weekly_digest",
-				IdempotencyKey: key, CreatedAt: time.Now().UTC(),
-			})
-			if claimErr != nil {
-				log.Printf("[digest] claim for %s failed: %v", user.ID, claimErr)
+		for _, user := range users {
+			if user.Email == "" || !user.EmailVerified {
 				skipped++
 				continue
 			}
-			if !claimed {
+			digestEnabled, preferenceErr := d.storage.Users().GetEmailDigestEnabled(ctx, user.ID)
+			if preferenceErr != nil {
 				skipped++
 				continue
 			}
-		}
-		unsubscribeURL := fmt.Sprintf("%s/api/v1/email/unsubscribe?token=%s", email.PublicAppURL(), DigestUnsubscribeToken(user.ID))
-		subject, html := digestMessage(user, report, week, unsubscribeURL)
-		if !dryRun {
-			if sendErr := d.sender.Send(ctx, email.Message{To: user.Email, Subject: subject, HTML: html}); sendErr != nil {
-				// The claim stays: a retry loop must not spam a broken address.
-				log.Printf("[digest] send to %s failed: %v", user.ID, sendErr)
+			if !digestEnabled {
 				skipped++
 				continue
 			}
+			report, reportErr := d.study.GetWeeklyReport(ctx, user.ID)
+			if reportErr != nil || (report.StudyDays == 0 && report.Sessions == 0) {
+				skipped++
+				continue
+			}
+			if !dryRun {
+				// Claim the week before sending. A concurrent replica or a restart
+				// loses the insert and skips, so the same week is never sent twice.
+				claimed, claimErr := d.storage.Study().RecordLearningEvent(ctx, &models.LearningEvent{
+					ID: uuid.NewString(), UserID: user.ID, EventType: "weekly_digest",
+					IdempotencyKey: key, CreatedAt: time.Now().UTC(),
+				})
+				if claimErr != nil {
+					log.Printf("[digest] claim for %s failed: %v", user.ID, claimErr)
+					skipped++
+					continue
+				}
+				if !claimed {
+					skipped++
+					continue
+				}
+			}
+			unsubscribeURL := fmt.Sprintf("%s/api/v1/email/unsubscribe?token=%s", email.PublicAppURL(), DigestUnsubscribeToken(user.ID))
+			subject, html := digestMessage(user, report, week, unsubscribeURL)
+			if !dryRun {
+				if sendErr := d.sender.Send(ctx, email.Message{To: user.Email, Subject: subject, HTML: html}); sendErr != nil {
+					// The claim stays: a retry loop must not spam a broken address.
+					log.Printf("[digest] send to %s failed: %v", user.ID, sendErr)
+					skipped++
+					continue
+				}
+			}
+			sent++
 		}
-		sent++
+		if len(users) < pageSize || page*pageSize >= total {
+			break
+		}
 	}
 	return sent, skipped, nil
 }

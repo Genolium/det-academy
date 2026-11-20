@@ -225,7 +225,7 @@ func (s *CATService) StartSession(ctx context.Context, userID, candidateName, in
 
 	var session *models.TestSession
 	var questions []models.Question
-	err := s.sessionRepo.WithUserLock(ctx, userID, func() error {
+	err := s.sessionRepo.WithUserLock(ctx, userID, func(ctx context.Context) error {
 		if mode == "full" {
 			if err := checkMockDailyLimit(ctx, s.sessionRepo, userID); err != nil {
 				return err
@@ -638,7 +638,7 @@ func ComputeNextDifficulty(currentDiff string, accuracy float64) string {
 func (s *CATService) SubmitStageResult(ctx context.Context, sessionID, userID string, req models.StageCompleteRequest) (*models.TestSession, []models.Question, error) {
 	var session *models.TestSession
 	var questions []models.Question
-	err := s.sessionRepo.WithSessionLock(ctx, sessionID, func() error {
+	err := s.sessionRepo.WithSessionLock(ctx, sessionID, func(ctx context.Context) error {
 		var innerErr error
 		session, questions, innerErr = s.submitStageResultLocked(ctx, sessionID, userID, req)
 		return innerErr
@@ -782,12 +782,20 @@ func (s *CATService) recordEvent(ctx context.Context, session *models.TestSessio
 func (s *CATService) RecordQuestionResponse(ctx context.Context, sessionID, userID string, req models.SubmitResponseRequest) (bool, float64, error) {
 	var isCorrect bool
 	var score float64
-	err := s.sessionRepo.WithSessionLock(ctx, sessionID, func() error {
-		var innerErr error
-		isCorrect, score, innerErr = s.recordQuestionResponseLocked(ctx, sessionID, userID, req)
-		return innerErr
+	var innerErr error
+	err := s.sessionRepo.WithSessionLock(ctx, sessionID, func(ctx context.Context) error {
+		var callErr error
+		isCorrect, score, callErr = s.recordQuestionResponseLocked(ctx, sessionID, userID, req)
+		innerErr = callErr
+		if errors.Is(callErr, ErrAnswerDeadlineExceeded) || errors.Is(callErr, ErrAnswerItemDeadline) {
+			return nil
+		}
+		return callErr
 	})
-	return isCorrect, score, err
+	if err != nil {
+		return false, 0, err
+	}
+	return isCorrect, score, innerErr
 }
 
 func (s *CATService) recordQuestionResponseLocked(ctx context.Context, sessionID, userID string, req models.SubmitResponseRequest) (bool, float64, error) {
@@ -1102,7 +1110,7 @@ func (s *CATService) recordMistake(ctx context.Context, userID string, question 
 	}
 	now := time.Now().UTC()
 	_ = s.studyRepo.SaveError(ctx, &models.UserErrorItem{
-		ID:                   "err-" + uuid.New().String()[:8],
+		ID:                   "err-" + uuid.NewString(),
 		UserID:               userID,
 		QuestionType:         question.Type,
 		Prompt:               prompt,
@@ -1324,12 +1332,20 @@ func (s *CATService) RecordAudioResponse(
 	ctx context.Context, sessionID, userID, questionID, audioURL, transcript string, durationSec float64, fileSize int64, asset *models.MediaAsset, pronunciation *models.PronunciationReport,
 ) (*models.EvaluationResult, error) {
 	var evaluation *models.EvaluationResult
-	err := s.sessionRepo.WithSessionLock(ctx, sessionID, func() error {
-		var innerErr error
-		evaluation, innerErr = s.recordAudioResponseLocked(ctx, sessionID, userID, questionID, audioURL, transcript, durationSec, fileSize, asset, pronunciation)
-		return innerErr
+	var innerErr error
+	err := s.sessionRepo.WithSessionLock(ctx, sessionID, func(ctx context.Context) error {
+		var callErr error
+		evaluation, callErr = s.recordAudioResponseLocked(ctx, sessionID, userID, questionID, audioURL, transcript, durationSec, fileSize, asset, pronunciation)
+		innerErr = callErr
+		if errors.Is(callErr, ErrStageDeadlineExceeded) || errors.Is(callErr, ErrItemDeadlineExceeded) {
+			return nil
+		}
+		return callErr
 	})
-	return evaluation, err
+	if err != nil {
+		return nil, err
+	}
+	return evaluation, innerErr
 }
 
 func (s *CATService) recordAudioResponseLocked(
@@ -1855,7 +1871,7 @@ func (s *CATService) completedSessionResponse(ctx context.Context, session *mode
 func (s *CATService) CompleteSession(ctx context.Context, sessionID, userID string, req models.CompleteSessionRequest) (*models.SessionCompleteResponse, error) {
 	var result *models.SessionCompleteResponse
 	var operationErr error
-	lockErr := s.sessionRepo.WithSessionLock(ctx, sessionID, func() error {
+	lockErr := s.sessionRepo.WithSessionLock(ctx, sessionID, func(ctx context.Context) error {
 		result, operationErr = s.completeSessionLocked(ctx, sessionID, userID, req)
 		return operationErr
 	})
@@ -2118,30 +2134,34 @@ func (s *CATService) completeSessionLocked(ctx context.Context, sessionID, userI
 
 	var cert *models.Certificate
 	if eligible {
-		certID := newCertificateID()
-		cert = &models.Certificate{
-			ID:                 certID,
-			UserID:             session.UserID,
-			TestSessionID:      session.ID,
-			CandidateName:      session.CandidateName,
-			OverallScore:       scores.Overall,
-			ReadingScore:       scores.Reading,
-			ListeningScore:     scores.Listening,
-			WritingScore:       scores.Writing,
-			SpeakingScore:      scores.Speaking,
-			LiteracyScore:      scores.Literacy,
-			ComprehensionScore: scores.Comprehension,
-			ProductionScore:    scores.Production,
-			ConversationScore:  scores.Conversation,
-			IssuedAt:           now,
-			PDFURL:             fmt.Sprintf("/api/v1/certificates/%s/pdf", certID),
-			IsVerified:         true,
-		}
+		if existing, getErr := s.certRepo.GetBySessionID(ctx, session.ID); getErr == nil && existing != nil {
+			cert = existing
+		} else {
+			certID := newCertificateID()
+			cert = &models.Certificate{
+				ID:                 certID,
+				UserID:             session.UserID,
+				TestSessionID:      session.ID,
+				CandidateName:      session.CandidateName,
+				OverallScore:       scores.Overall,
+				ReadingScore:       scores.Reading,
+				ListeningScore:     scores.Listening,
+				WritingScore:       scores.Writing,
+				SpeakingScore:      scores.Speaking,
+				LiteracyScore:      scores.Literacy,
+				ComprehensionScore: scores.Comprehension,
+				ProductionScore:    scores.Production,
+				ConversationScore:  scores.Conversation,
+				IssuedAt:           now,
+				PDFURL:             fmt.Sprintf("/api/v1/certificates/%s/pdf", certID),
+				IsVerified:         true,
+			}
 
-		if err := s.certRepo.Create(ctx, cert); err != nil {
-			// A concurrent finalization may have created the same certificate.
-			if existing, getErr := s.certRepo.GetBySessionID(ctx, session.ID); getErr == nil {
-				cert = existing
+			if err := s.certRepo.Create(ctx, cert); err != nil {
+				// A concurrent finalization may have created the same certificate.
+				if existing, getErr := s.certRepo.GetBySessionID(ctx, session.ID); getErr == nil {
+					cert = existing
+				}
 			}
 		}
 	}

@@ -32,8 +32,10 @@ func TestResendVerificationByEmailIsGeneric(t *testing.T) {
 	}
 	beforeHash := before.EmailVerificationTokenHash
 	// Simulate a link issued more than the 60-second resend cooldown ago.
-	olderExpiry := time.Now().Add(23 * time.Hour)
-	before.EmailVerificationExpires = &olderExpiry
+	olderExpiry := time.Now().UTC().Add(23 * time.Hour)
+	if err := store.Users().SetEmailVerification(context.Background(), before.ID, beforeHash, olderExpiry); err != nil {
+		t.Fatalf("backdate verification expiry: %v", err)
+	}
 
 	resendBody, _ := json.Marshal(map[string]string{"email": email})
 	resendReq := httptest.NewRequest(http.MethodPost, "/api/v1/auth/resend-verification-by-email", bytes.NewReader(resendBody))

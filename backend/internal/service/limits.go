@@ -233,8 +233,15 @@ func limitSettings(scope string) (perIP, perDevice int) {
 // device quota. The IP quota is checked first so a caller that rotates the
 // device header is still bounded by the network address.
 func (g *LimitGuard) Allow(ctx context.Context, scope, ip, deviceHash string) error {
+	_, err := g.AllowWithWindow(ctx, scope, ip, deviceHash)
+	return err
+}
+
+// AllowWithWindow consumes a slot and returns the UTC window timestamp so
+// delayed validation refunds apply to the exact day that was charged.
+func (g *LimitGuard) AllowWithWindow(ctx context.Context, scope, ip, deviceHash string) (time.Time, error) {
 	if g == nil || g.repo == nil {
-		return nil
+		return time.Time{}, nil
 	}
 	perIP, perDevice := limitSettings(scope)
 	window := g.now().UTC()
@@ -242,41 +249,48 @@ func (g *LimitGuard) Allow(ctx context.Context, scope, ip, deviceHash string) er
 	if perIP > 0 && ip != "" {
 		used, allowed, err := g.repo.ConsumeDaily(ctx, scope+":ip", ip, window, perIP)
 		if err != nil {
-			return fmt.Errorf("daily limit store: %w", err)
+			return time.Time{}, fmt.Errorf("daily limit store: %w", err)
 		}
 		if !allowed {
-			return &LimitExceededError{Scope: scope, Kind: "ip", Limit: perIP, Used: used}
+			return time.Time{}, &LimitExceededError{Scope: scope, Kind: "ip", Limit: perIP, Used: used}
 		}
 	}
 	if perDevice > 0 && deviceHash != "" {
 		used, allowed, err := g.repo.ConsumeDaily(ctx, scope+":device", deviceHash, window, perDevice)
 		if err != nil {
 			_ = g.repo.RefundDaily(ctx, scope+":ip", ip, window)
-			return fmt.Errorf("daily limit store: %w", err)
+			return time.Time{}, fmt.Errorf("daily limit store: %w", err)
 		}
 		if !allowed {
 			// The request never runs, so the already-consumed IP slot must be
 			// returned instead of burning the shared quota.
 			_ = g.repo.RefundDaily(ctx, scope+":ip", ip, window)
-			return &LimitExceededError{Scope: scope, Kind: "device", Limit: perDevice, Used: used}
+			return time.Time{}, &LimitExceededError{Scope: scope, Kind: "device", Limit: perDevice, Used: used}
 		}
 	}
-	return nil
+	return window, nil
 }
 
 // Refund returns the slots consumed by Allow when the request was rejected
 // before producing a result. It is safe to call after a failed validation.
 func (g *LimitGuard) Refund(ctx context.Context, scope, ip, deviceHash string) {
+	g.RefundAt(ctx, scope, ip, deviceHash, g.now().UTC())
+}
+
+// RefundAt returns the slots consumed at the captured AllowWithWindow timestamp.
+func (g *LimitGuard) RefundAt(ctx context.Context, scope, ip, deviceHash string, window time.Time) {
 	if g == nil || g.repo == nil {
 		return
 	}
+	if window.IsZero() {
+		window = g.now().UTC()
+	}
 	perIP, perDevice := limitSettings(scope)
-	window := g.now().UTC()
 	if perIP > 0 && ip != "" {
-		_ = g.repo.RefundDaily(ctx, scope+":ip", ip, window)
+		_ = g.repo.RefundDaily(ctx, scope+":ip", ip, window.UTC())
 	}
 	if perDevice > 0 && deviceHash != "" {
-		_ = g.repo.RefundDaily(ctx, scope+":device", deviceHash, window)
+		_ = g.repo.RefundDaily(ctx, scope+":device", deviceHash, window.UTC())
 	}
 }
 

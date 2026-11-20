@@ -49,12 +49,12 @@ func TestPostgresAnalyticsExcludesStaffAndBreaksDownErrors(t *testing.T) {
 			created_at TIMESTAMPTZ, completed_at TIMESTAMPTZ
 		);
 		CREATE TABLE evaluations (
-			id VARCHAR(100), question_type VARCHAR(50), status VARCHAR(20),
+			id VARCHAR(100), session_id VARCHAR(100), question_type VARCHAR(50), status VARCHAR(20),
 			last_error TEXT, created_at TIMESTAMPTZ
 		);
-		CREATE TABLE session_events (event_type VARCHAR(50), created_at TIMESTAMPTZ);
+		CREATE TABLE session_events (session_id VARCHAR(100), event_type VARCHAR(50), created_at TIMESTAMPTZ);
 		CREATE TABLE ai_usage_events (kind VARCHAR(20), created_at TIMESTAMPTZ);
-		CREATE TABLE xp_events (xp INT, created_at TIMESTAMPTZ);
+		CREATE TABLE xp_events (user_id UUID, xp INT, created_at TIMESTAMPTZ);
 	`); err != nil {
 		t.Fatalf("create tables: %v", err)
 	}
@@ -68,22 +68,24 @@ func TestPostgresAnalyticsExcludesStaffAndBreaksDownErrors(t *testing.T) {
 	if _, err := db.Exec(`INSERT INTO user_activity (user_id, activity_date) VALUES ($1, CURRENT_DATE), ($2, CURRENT_DATE)`, studentID, adminID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO test_sessions (id, user_id, status, mode, created_at, completed_at) VALUES ('s1', $1, 'COMPLETED', 'full', $2, $2)`, studentID, now); err != nil {
+	if _, err := db.Exec(`INSERT INTO test_sessions (id, user_id, status, mode, created_at, completed_at) VALUES ('s1', $1, 'COMPLETED', 'full', $2, $2), ('s-admin', $3, 'COMPLETED', 'full', $2, $2)`, studentID, now, adminID); err != nil {
 		t.Fatal(err)
 	}
 	for _, row := range []struct {
-		status, errText string
+		sessID, qType, status, errText string
 	}{
-		{"COMPLETED", ""},
-		{"FAILED", "speechkit: empty recognition result"},
-		{"EMPTY", ""},
-		{"INSUFFICIENT", ""},
+		{"s1", "SPEAK_PHOTO", "COMPLETED", ""},
+		{"s1", "WRITING_SAMPLE", "COMPLETED", ""},
+		{"s1", "SPEAK_PHOTO", "FAILED", "speechkit: empty recognition result"},
+		{"s1", "SPEAK_PHOTO", "EMPTY", ""},
+		{"s1", "INTERACTIVE_WRITING", "INSUFFICIENT", ""},
+		{"s-admin", "SPEAK_PHOTO", "COMPLETED", ""},
 	} {
-		if _, err := db.Exec(`INSERT INTO evaluations (id, question_type, status, last_error, created_at) VALUES ($1, 'SPEAK_PHOTO', $2, $3, $4)`, uuid.NewString(), row.status, row.errText, now); err != nil {
+		if _, err := db.Exec(`INSERT INTO evaluations (id, session_id, question_type, status, last_error, created_at) VALUES ($1, $2, $3, $4, $5, $6)`, uuid.NewString(), row.sessID, row.qType, row.status, row.errText, now); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := db.Exec(`INSERT INTO session_events (event_type, created_at) VALUES ('ANSWER_REJECTED_DEADLINE', $1), ('STAGE_TIMEOUT', $1)`, now); err != nil {
+	if _, err := db.Exec(`INSERT INTO session_events (session_id, event_type, created_at) VALUES ('s1', 'ANSWER_REJECTED_DEADLINE', $1), ('s1', 'AUDIO_REJECTED_DEADLINE', $1), ('s1', 'STAGE_TIMEOUT', $1)`, now); err != nil {
 		t.Fatal(err)
 	}
 
@@ -102,18 +104,21 @@ func TestPostgresAnalyticsExcludesStaffAndBreaksDownErrors(t *testing.T) {
 	if overview.TotalUsers != 1 || overview.Active.DAU != 1 {
 		t.Fatalf("students = %d, DAU = %d; staff must be excluded", overview.TotalUsers, overview.Active.DAU)
 	}
-	if overview.CompletedEvaluations != 1 || overview.FailedEvaluations != 1 || overview.EmptyEvaluations != 1 || overview.InsufficientEvaluations != 1 {
+	if overview.CompletedEvaluations != 2 || overview.FailedEvaluations != 1 || overview.EmptyEvaluations != 1 || overview.InsufficientEvaluations != 1 {
 		t.Fatalf("evaluation statuses = completed %d / failed %d / empty %d / insufficient %d",
 			overview.CompletedEvaluations, overview.FailedEvaluations, overview.EmptyEvaluations, overview.InsufficientEvaluations)
+	}
+	if overview.WritingCount != 2 || overview.SpeakingCount != 3 {
+		t.Fatalf("writing=%d speaking=%d, want 2/3", overview.WritingCount, overview.SpeakingCount)
 	}
 	if overview.ErrorBreakdown.EmptyRecognition != 1 {
 		t.Fatalf("empty recognition = %d, want 1", overview.ErrorBreakdown.EmptyRecognition)
 	}
-	if overview.ErrorBreakdown.DeadlineRejections != 1 || overview.ErrorBreakdown.StageTimeouts != 1 {
+	if overview.ErrorBreakdown.DeadlineRejections != 2 || overview.ErrorBreakdown.StageTimeouts != 1 {
 		t.Fatalf("event breakdown = deadline %d / timeout %d", overview.ErrorBreakdown.DeadlineRejections, overview.ErrorBreakdown.StageTimeouts)
 	}
-	if overview.ErrorCount != 3 {
-		t.Fatalf("error count = %d, want 3 (failed + deadline + timeout)", overview.ErrorCount)
+	if overview.ErrorCount != 4 {
+		t.Fatalf("error count = %d, want 4 (failed + 2 deadline + timeout)", overview.ErrorCount)
 	}
 
 	signups, err := store.Analytics().AnalyticsTimeseries(context.Background(), "signups", from, to, "day")
