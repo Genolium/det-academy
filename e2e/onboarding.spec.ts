@@ -107,6 +107,6 @@ test('readiness is explained and tasks carry a reason and a time estimate', asyn
   // The weekly league is feature-flagged off until NEXT_PUBLIC_ARENA_ENABLED.
   await expect(page.getByText('Лига недели')).toHaveCount(0);
   await expect(page.getByText('Лимиты на сегодня')).toBeVisible();
-  await expect(page.getByText(/Пора повторить 12 карточек/)).toBeVisible();
+  await expect(page.getByText(/Пора повторить 12 карточек/).first()).toBeVisible();
   await expect(page.getByText(/Бюджет:/)).toBeVisible();
 });

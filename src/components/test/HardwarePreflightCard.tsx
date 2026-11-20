@@ -101,7 +101,7 @@ export const HardwarePreflightCard: React.FC = () => {
   };
 
   const renderBadge = (state: CheckState, okText: string, errText: string) => {
-    if (state === 'idle') return <span className="text-neutral-500">{ru ? 'не проверялось' : 'not checked'}</span>;
+    if (state === 'idle') return <span className="text-neutral-300">{ru ? 'не проверялось' : 'not checked'}</span>;
     if (state === 'running') return <Loader2 className="w-3.5 h-3.5 animate-spin text-[#D2F544]" />;
     if (state === 'ok') {
       return (
@@ -124,7 +124,7 @@ export const HardwarePreflightCard: React.FC = () => {
           <h2 className="text-sm sm:text-base font-black text-[#0E1012]">
             {ru ? 'Предэкзаменационная проверка оборудования' : 'Pre-Exam Hardware & Network Preflight'}
           </h2>
-          <p className="text-xs text-neutral-500 mt-0.5">
+          <p className="text-xs text-neutral-600 mt-0.5">
             {ru
               ? 'Проверьте микрофон, динамики и стабильность соединения перед началом таймера.'
               : 'Verify microphone, audio output, and network latency before timers start.'}
