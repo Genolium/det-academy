@@ -61,5 +61,7 @@ test('service worker does not cache authenticated API responses', () => {
   expect(source).not.toContain("'/api/v1/user/'");
   expect(source).not.toContain("'/api/v1/test/sessions/me'");
   expect(source).not.toContain("'/api/v1/theory/progress'");
-  expect(source).toContain("const VERSION = 'v3'");
+  expect(source).toContain("const VERSION = 'v4'");
+  expect(source).toContain('isPrivatePagePath');
+  expect(source).toContain('isSensitiveResponse');
 });

@@ -24,7 +24,7 @@ and the speaking flow reported by users.
 
 Postbox rejected verification emails with HTTP 403 during the incident window.
 The backend was recreated with the current environment; a fresh verification
-email was accepted and sent for `mariabogatyreva@icloud.com`.
+email was accepted and sent for `[redacted-email]`.
 
 The dead end itself was also fixed:
 

@@ -8,6 +8,7 @@ import { useSettingsStore } from '@/store/useSettingsStore';
 import { translations } from '@/lib/translations';
 import { X, Lock, Mail, User, Info, Eye, EyeOff } from 'lucide-react';
 import { api } from '@/lib/api';
+import { safeHttpUrl } from '@/lib/safe-url';
 import { useRouter } from 'next/navigation';
 
 interface AuthModalProps {
@@ -46,7 +47,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
   const errorRef = useRef<HTMLDivElement>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
 
-  const { login, register, oauthLogin, isLoading, error, errorCode, clearError } = useAuthStore();
+  const { login, register, oauthLogin, isLoading, error, errorCode, verificationEmail, clearError } = useAuthStore();
   const { setCandidateName } = useProgressStore();
   const { locale } = useSettingsStore();
   const t = translations[locale].auth;
@@ -171,7 +172,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
     const redirectUri = `${window.location.origin}/auth/callback`;
     try {
       const response = await api.startOAuth({ provider, action: 'login', redirectUri });
-      window.location.href = response.url;
+      const targetUrl = safeHttpUrl(response.url);
+      if (!targetUrl) {
+        throw new Error('Некорректный URL внешней авторизации');
+      }
+      window.location.href = targetUrl;
     } catch (err) {
       setNotice(err instanceof Error ? err.message : 'Не удалось начать OAuth-авторизацию');
     }
@@ -289,6 +294,43 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
             )}
             {resendStatus && (
               <p className="mt-2 text-[11px] leading-relaxed text-red-100/80" role="status">
+                {resendStatus}
+              </p>
+            )}
+          </div>
+        )}
+
+        {verificationEmail && (
+          <div role="status" aria-live="polite" className="mb-4 p-4 bg-emerald-950/80 border border-emerald-800 text-emerald-200 text-xs rounded-xl space-y-2">
+            <p className="font-semibold text-white">Проверьте вашу почту</p>
+            <p className="leading-relaxed">
+              Мы отправили письмо со ссылкой для подтверждения на{' '}
+              <span className="font-semibold text-white">{verificationEmail}</span>.
+              Перейдите по ссылке из письма, чтобы активировать аккаунт и войти.
+            </p>
+            <div className="flex flex-wrap gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => void resendVerificationEmail()}
+                disabled={resending}
+                className="rounded-lg border border-emerald-400/40 bg-emerald-500/10 px-3 py-1.5 font-bold text-emerald-100 disabled:opacity-50"
+              >
+                {resending ? 'Отправляем...' : 'Отправить письмо ещё раз'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsRegister(false);
+                  clearError();
+                  setResendStatus(null);
+                }}
+                className="rounded-lg border border-neutral-600 px-3 py-1.5 font-bold text-neutral-200"
+              >
+                Перейти ко входу
+              </button>
+            </div>
+            {resendStatus && (
+              <p className="text-[11px] leading-relaxed text-emerald-100/80" role="status">
                 {resendStatus}
               </p>
             )}

@@ -4,6 +4,7 @@ import React, { useEffect, useState, useMemo } from 'react';
 import Link from 'next/link';
 import { useSettingsStore } from '@/store/useSettingsStore';
 import { localizeCountry } from '@/lib/countryNames';
+import { safeHttpUrl } from '@/lib/safe-url';
 import {
   Building2,
   Sparkles,
@@ -359,9 +360,9 @@ export const UniversityMatchWidget: React.FC<UniversityMatchWidgetProps> = ({
                 </div>
 
                 <div className="flex items-center gap-3">
-                  {uni.requirementSource && (
+                  {safeHttpUrl(uni.requirementSource) && (
                     <a
-                      href={uni.requirementSource}
+                      href={safeHttpUrl(uni.requirementSource)!}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="text-[11px] font-bold text-neutral-500 hover:text-neutral-300 flex items-center gap-1 transition-colors"
@@ -370,9 +371,9 @@ export const UniversityMatchWidget: React.FC<UniversityMatchWidgetProps> = ({
                       <span>{t('Источник', 'Source')}</span>
                     </a>
                   )}
-                  {uni.websiteUrl && (
+                  {safeHttpUrl(uni.websiteUrl) && (
                     <a
-                      href={uni.websiteUrl}
+                      href={safeHttpUrl(uni.websiteUrl)!}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="text-[11px] font-bold text-neutral-400 hover:text-white flex items-center gap-1 transition-colors"

@@ -29,7 +29,7 @@ export function getCachedUser(): User | null {
       return null;
     }
     const tokenUserId = getAuthUserId();
-    if (tokenUserId && tokenUserId !== cached.user.id) return null;
+    if (!tokenUserId || tokenUserId !== cached.user.id) return null;
     return cached.user;
   } catch {
     return null;

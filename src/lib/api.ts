@@ -25,6 +25,7 @@ export interface AuthResponse {
   /** Present for API clients; browser sessions rely on HttpOnly cookies. */
   token?: string;
   user: User;
+  verificationRequired?: boolean;
 }
 
 export interface SocialAccount {
@@ -783,6 +784,17 @@ class ApiClient {
     return headers;
   }
 
+  private async publicFetch(url: string, init: RequestInit = {}): Promise<Response> {
+    const headers: Record<string, string> = {
+      ...this.getHeaders(),
+      ...((init.headers as Record<string, string> | undefined) || {}),
+    };
+    if (init.body instanceof FormData) {
+      delete headers['Content-Type'];
+    }
+    return fetch(url, { ...init, headers, credentials: 'include' });
+  }
+
   /**
    * One transport for authenticated requests. A 401 triggers exactly one
    * single-flight refresh; parallel callers share it instead of revoking the
@@ -815,10 +827,10 @@ class ApiClient {
   // --- Auth ---
 
   async register(params: { email: string; password: string; name: string; locale?: string }): Promise<AuthResponse> {
-    const res = await this.authFetch(`${API_BASE_URL}/api/v1/auth/register`, {
+    const res = await this.publicFetch(`${API_BASE_URL}/api/v1/auth/register`, {
       method: 'POST',
       body: JSON.stringify(params),
-      });
+    });
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
       throw new ApiError(data.error || 'Registration failed', res.status, data.code);
@@ -827,15 +839,17 @@ class ApiClient {
     if (!data?.user) {
       throw new ApiError('Invalid registration response', 500);
     }
-    setAuthUser(data.user.id);
+    if (!data.verificationRequired && (data.token || data.user.emailVerified)) {
+      setAuthUser(data.user.id);
+    }
     return data;
   }
 
   async login(params: { email: string; password: string }): Promise<AuthResponse> {
-    const res = await this.authFetch(`${API_BASE_URL}/api/v1/auth/login`, {
+    const res = await this.publicFetch(`${API_BASE_URL}/api/v1/auth/login`, {
       method: 'POST',
       body: JSON.stringify(params),
-      });
+    });
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
       throw new ApiError(data.error || 'Login failed', res.status, data.code);
@@ -853,10 +867,11 @@ class ApiClient {
     action?: 'login' | 'link';
     redirectUri: string;
   }): Promise<{ url: string; state: string }> {
-    const res = await this.authFetch(`${API_BASE_URL}/api/v1/auth/oauth/start`, {
+    const fetcher = params.action === 'link' ? this.authFetch.bind(this) : this.publicFetch.bind(this);
+    const res = await fetcher(`${API_BASE_URL}/api/v1/auth/oauth/start`, {
       method: 'POST',
       body: JSON.stringify(params),
-      });
+    });
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
       throw new ApiError(data.error || 'Не удалось начать OAuth-авторизацию', res.status);
@@ -876,10 +891,10 @@ class ApiClient {
     nonce?: string;
     state?: string;
   }): Promise<AuthResponse> {
-    const res = await this.authFetch(`${API_BASE_URL}/api/v1/auth/oauth`, {
+    const res = await this.publicFetch(`${API_BASE_URL}/api/v1/auth/oauth`, {
       method: 'POST',
       body: JSON.stringify(params),
-      });
+    });
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
       throw new Error(data.error || 'OAuth authentication failed');
@@ -938,10 +953,10 @@ class ApiClient {
   }
 
   async verifyEmail(token: string): Promise<{ status: string; user: User }> {
-    const res = await this.authFetch(`${API_BASE_URL}/api/v1/auth/verify-email`, {
+    const res = await this.publicFetch(`${API_BASE_URL}/api/v1/auth/verify-email`, {
       method: 'POST',
       body: JSON.stringify({ token }),
-      });
+    });
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
       throw new ApiError(data.error || 'Ссылка подтверждения недействительна', res.status);
@@ -950,10 +965,10 @@ class ApiClient {
   }
 
   async forgotPassword(email: string): Promise<void> {
-    const res = await this.authFetch(`${API_BASE_URL}/api/v1/auth/forgot-password`, {
+    const res = await this.publicFetch(`${API_BASE_URL}/api/v1/auth/forgot-password`, {
       method: 'POST',
       body: JSON.stringify({ email }),
-      });
+    });
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
       throw new ApiError(data.error || 'Не удалось отправить письмо', res.status);
@@ -961,10 +976,10 @@ class ApiClient {
   }
 
   async resetPassword(params: { token: string; password: string }): Promise<void> {
-    const res = await this.authFetch(`${API_BASE_URL}/api/v1/auth/reset-password`, {
+    const res = await this.publicFetch(`${API_BASE_URL}/api/v1/auth/reset-password`, {
       method: 'POST',
       body: JSON.stringify(params),
-      });
+    });
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
       throw new ApiError(data.error || 'Ссылка сброса недействительна', res.status, data.code);
@@ -972,10 +987,8 @@ class ApiClient {
   }
 
   async resendVerification(): Promise<void> {
-    const res = await fetch(`${API_BASE_URL}/api/v1/auth/resend-verification`, {
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/auth/resend-verification`, {
       method: 'POST',
-      headers: this.getHeaders(),
-      credentials: 'include',
     });
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
@@ -984,10 +997,8 @@ class ApiClient {
   }
 
   async resendVerificationByEmail(email: string): Promise<void> {
-    const res = await fetch(`${API_BASE_URL}/api/v1/auth/resend-verification-by-email`, {
+    const res = await this.publicFetch(`${API_BASE_URL}/api/v1/auth/resend-verification-by-email`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'include',
       body: JSON.stringify({ email }),
     });
     if (!res.ok) {
@@ -997,10 +1008,8 @@ class ApiClient {
   }
 
   async logout(): Promise<void> {
-    await fetch(`${API_BASE_URL}/api/v1/auth/logout`, {
+    await this.publicFetch(`${API_BASE_URL}/api/v1/auth/logout`, {
       method: 'POST',
-      headers: this.getHeaders(),
-      credentials: 'include',
     }).catch(() => {});
     clearAuthToken();
   }
@@ -1038,10 +1047,8 @@ class ApiClient {
   }
 
   async unlinkProvider(provider: 'google' | 'vk' | 'yandex' | 'apple'): Promise<{ message: string }> {
-    const res = await fetch(`${API_BASE_URL}/api/v1/auth/providers/${provider}`, {
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/auth/providers/${provider}`, {
       method: 'DELETE',
-      headers: this.getHeaders(),
-      credentials: 'include',
     });
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
@@ -1279,10 +1286,8 @@ class ApiClient {
   }
 
   async saveCoachErrors(sessionId: string): Promise<{ created: number }> {
-    const res = await fetch(`${API_BASE_URL}/api/v1/user/coach/${sessionId}/errors`, {
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/user/coach/${sessionId}/errors`, {
       method: 'POST',
-      headers: this.getHeaders(),
-      credentials: 'include',
     });
     if (!res.ok) {
       throw new ApiError('Не удалось добавить ошибки в тетрадь', res.status);
@@ -1291,10 +1296,8 @@ class ApiClient {
   }
 
   async deleteCoachAudio(sessionId: string): Promise<{ deletedAssets: number; deletedFiles: number }> {
-    const res = await fetch(`${API_BASE_URL}/api/v1/user/coach/${sessionId}/audio`, {
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/user/coach/${sessionId}/audio`, {
       method: 'DELETE',
-      headers: this.getHeaders(),
-      credentials: 'include',
     });
     if (!res.ok) {
       throw new ApiError('Не удалось удалить аудио', res.status);
@@ -1333,10 +1336,8 @@ class ApiClient {
   }
 
   async recordBannerClick(id: string): Promise<void> {
-    await fetch(`${API_BASE_URL}/api/v1/banners/${id}/click`, {
+    await this.publicFetch(`${API_BASE_URL}/api/v1/banners/${id}/click`, {
       method: 'POST',
-      headers: this.getHeaders(),
-      credentials: 'include',
     }).catch(() => {});
   }
 
@@ -1370,9 +1371,7 @@ class ApiClient {
     if (params?.minScore) query.append('min_score', params.minScore.toString());
     if (params?.category) query.append('category', params.category);
 
-    const res = await fetch(`${API_BASE_URL}/api/v1/institutions?${query.toString()}`, {
-      headers: this.getHeaders(),
-    });
+    const res = await this.publicFetch(`${API_BASE_URL}/api/v1/institutions?${query.toString()}`);
     if (!res.ok) {
       return { institutions: [], total: 0 };
     }
@@ -1380,9 +1379,7 @@ class ApiClient {
   }
 
   async getInstitutionById(id: string): Promise<Institution> {
-    const res = await fetch(`${API_BASE_URL}/api/v1/institutions/${id}`, {
-      headers: this.getHeaders(),
-    });
+    const res = await this.publicFetch(`${API_BASE_URL}/api/v1/institutions/${id}`);
     if (!res.ok) {
       throw new Error('Institution not found');
     }
@@ -1392,11 +1389,9 @@ class ApiClient {
   // --- Admin CRM ---
 
   async getAdminStats(): Promise<AdminStats> {
-    const res = await fetch(`${API_BASE_URL}/api/v1/admin/stats`, {
-      headers: this.getHeaders(),
-    });
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/admin/stats`);
     if (!res.ok) {
-      throw new Error('Admin access required');
+      throw new ApiError('Admin access required', res.status);
     }
     return res.json();
   }
@@ -1407,9 +1402,9 @@ class ApiClient {
     range: AnalyticsRange,
     signal?: AbortSignal
   ): Promise<AnalyticsOverview> {
-    const res = await fetch(
+    const res = await this.authFetch(
       `${API_BASE_URL}/api/v1/admin/analytics/overview?range=${range}`,
-      { headers: this.getHeaders(), signal }
+      { signal }
     );
     if (!res.ok) throw new ApiError('Failed to load analytics overview', res.status);
     return res.json();
@@ -1422,9 +1417,9 @@ class ApiClient {
     signal?: AbortSignal
   ): Promise<AnalyticsSeries> {
     const query = new URLSearchParams({ metric, range, bucket });
-    const res = await fetch(
+    const res = await this.authFetch(
       `${API_BASE_URL}/api/v1/admin/analytics/timeseries?${query.toString()}`,
-      { headers: this.getHeaders(), signal }
+      { signal }
     );
     if (!res.ok) throw new ApiError('Failed to load analytics series', res.status);
     return res.json();
@@ -1434,9 +1429,9 @@ class ApiClient {
     range: AnalyticsRange,
     signal?: AbortSignal
   ): Promise<AnalyticsFeatures> {
-    const res = await fetch(
+    const res = await this.authFetch(
       `${API_BASE_URL}/api/v1/admin/analytics/features?range=${range}`,
-      { headers: this.getHeaders(), signal }
+      { signal }
     );
     if (!res.ok) throw new ApiError('Failed to load analytics features', res.status);
     return res.json();
@@ -1446,9 +1441,9 @@ class ApiClient {
     range: AnalyticsRange,
     signal?: AbortSignal
   ): Promise<AnalyticsRetention> {
-    const res = await fetch(
+    const res = await this.authFetch(
       `${API_BASE_URL}/api/v1/admin/analytics/retention?range=${range}`,
-      { headers: this.getHeaders(), signal }
+      { signal }
     );
     if (!res.ok) throw new ApiError('Failed to load retention cohorts', res.status);
     return res.json();
@@ -1466,42 +1461,36 @@ class ApiClient {
     if (params?.page) query.append('page', params.page.toString());
     if (params?.limit) query.append('limit', params.limit.toString());
 
-    const res = await fetch(`${API_BASE_URL}/api/v1/admin/users?${query.toString()}`, {
-      headers: this.getHeaders(),
-    });
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/admin/users?${query.toString()}`);
     if (!res.ok) {
-      throw new Error('Failed to load users');
+      throw new ApiError('Failed to load users', res.status);
     }
     return res.json();
   }
 
   async updateUserRole(id: string, role: string): Promise<void> {
-    const res = await fetch(`${API_BASE_URL}/api/v1/admin/users/${id}/role`, {
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/admin/users/${id}/role`, {
       method: 'PATCH',
-      headers: this.getHeaders(),
       body: JSON.stringify({ role }),
     });
     if (!res.ok) {
-      throw new Error('Failed to update role');
+      throw new ApiError('Failed to update role', res.status);
     }
   }
 
   async deleteUser(id: string): Promise<void> {
-    const res = await fetch(`${API_BASE_URL}/api/v1/admin/users/${id}`, {
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/admin/users/${id}`, {
       method: 'DELETE',
-      headers: this.getHeaders(),
     });
     if (!res.ok) {
-      throw new Error('Failed to delete user');
+      throw new ApiError('Failed to delete user', res.status);
     }
   }
 
   async getAdminSessions(): Promise<{ sessions: BackendTestSession[]; total: number }> {
-    const res = await fetch(`${API_BASE_URL}/api/v1/admin/sessions`, {
-      headers: this.getHeaders(),
-    });
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/admin/sessions`);
     if (!res.ok) {
-      throw new Error('Failed to load sessions');
+      throw new ApiError('Failed to load sessions', res.status);
     }
     return res.json();
   }
@@ -1526,98 +1515,85 @@ class ApiClient {
   }
 
   async getAdminBanners(): Promise<{ banners: AdBannerData[]; total: number }> {
-    const res = await fetch(`${API_BASE_URL}/api/v1/admin/banners`, {
-      headers: this.getHeaders(),
-    });
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/admin/banners`);
     if (!res.ok) {
-      throw new Error('Failed to load banners');
+      throw new ApiError('Failed to load banners', res.status);
     }
     return res.json();
   }
 
   async createBanner(data: Partial<AdBannerData>): Promise<AdBannerData> {
-    const res = await fetch(`${API_BASE_URL}/api/v1/admin/banners`, {
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/admin/banners`, {
       method: 'POST',
-      headers: this.getHeaders(),
       body: JSON.stringify(data),
     });
     if (!res.ok) {
-      throw new Error('Failed to create banner');
+      throw new ApiError('Failed to create banner', res.status);
     }
     return res.json();
   }
 
   async updateBanner(id: string, data: Partial<AdBannerData>): Promise<AdBannerData> {
-    const res = await fetch(`${API_BASE_URL}/api/v1/admin/banners/${id}`, {
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/admin/banners/${id}`, {
       method: 'PUT',
-      headers: this.getHeaders(),
       body: JSON.stringify(data),
     });
     if (!res.ok) {
-      throw new Error('Failed to update banner');
+      throw new ApiError('Failed to update banner', res.status);
     }
     return res.json();
   }
 
   async deleteBanner(id: string): Promise<void> {
-    const res = await fetch(`${API_BASE_URL}/api/v1/admin/banners/${id}`, {
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/admin/banners/${id}`, {
       method: 'DELETE',
-      headers: this.getHeaders(),
     });
     if (!res.ok) {
-      throw new Error('Failed to delete banner');
+      throw new ApiError('Failed to delete banner', res.status);
     }
   }
 
   async getAdminQuestions(): Promise<{ questions: BackendQuestion[]; total: number }> {
-    const res = await fetch(`${API_BASE_URL}/api/v1/admin/questions`, {
-      headers: this.getHeaders(),
-    });
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/admin/questions`);
     if (!res.ok) {
-      throw new Error('Failed to load questions');
+      throw new ApiError('Failed to load questions', res.status);
     }
     return res.json();
   }
 
   async createQuestion(data: Record<string, unknown>): Promise<BackendQuestion> {
-    const res = await fetch(`${API_BASE_URL}/api/v1/admin/questions`, {
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/admin/questions`, {
       method: 'POST',
-      headers: this.getHeaders(),
       body: JSON.stringify(data),
     });
     if (!res.ok) {
-      throw new Error('Failed to create question');
+      throw new ApiError('Failed to create question', res.status);
     }
     return res.json();
   }
 
   async deleteQuestion(id: string): Promise<void> {
-    const res = await fetch(`${API_BASE_URL}/api/v1/admin/questions/${id}`, {
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/admin/questions/${id}`, {
       method: 'DELETE',
-      headers: this.getHeaders(),
     });
     if (!res.ok) {
-      throw new Error('Failed to delete question');
+      throw new ApiError('Failed to delete question', res.status);
     }
   }
 
   // --- Stage D: Study Plan, SRS, Error Notebook & Skills ---
 
   async getUserGoals(): Promise<UserGoalsResponse> {
-    const res = await fetch(`${API_BASE_URL}/api/v1/user/goals`, {
-      headers: this.getHeaders(),
-    });
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/user/goals`);
     if (!res.ok) {
-      throw new Error('Failed to get user goals');
+      throw new ApiError('Failed to get user goals', res.status);
     }
     return res.json();
   }
 
   async completePlanTask(taskId: string): Promise<void> {
-    const res = await fetch(`${API_BASE_URL}/api/v1/user/plan/tasks/${encodeURIComponent(taskId)}/complete`, {
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/user/plan/tasks/${encodeURIComponent(taskId)}/complete`, {
       method: 'POST',
-      headers: this.getHeaders(),
-      credentials: 'include',
     });
     if (!res.ok) {
       throw new ApiError('Failed to complete plan task', res.status);
@@ -1661,11 +1637,7 @@ class ApiClient {
   }
 
   async getPracticeAssignment(type: string): Promise<PracticeAssignment> {
-    const res = await fetch(`${API_BASE_URL}/api/v1/user/practice/assignment?type=${encodeURIComponent(type)}`, {
-      method: 'GET',
-      headers: this.getHeaders(),
-      credentials: 'include',
-    });
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/user/practice/assignment?type=${encodeURIComponent(type)}`);
     if (!res.ok) {
       throw new ApiError('Failed to get practice assignment', res.status);
     }
@@ -1725,23 +1697,20 @@ class ApiClient {
   }
 
   async updateUserGoals(data: UpdateGoalsRequest): Promise<UserGoal> {
-    const res = await fetch(`${API_BASE_URL}/api/v1/user/goals`, {
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/user/goals`, {
       method: 'PUT',
-      headers: this.getHeaders(),
       body: JSON.stringify(data),
     });
     if (!res.ok) {
-      throw new Error('Failed to update user goals');
+      throw new ApiError('Failed to update user goals', res.status);
     }
     return res.json();
   }
 
   async getUserStudyPlan(): Promise<StudyPlanResponse> {
-    const res = await fetch(`${API_BASE_URL}/api/v1/user/plan`, {
-      headers: this.getHeaders(),
-    });
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/user/plan`);
     if (!res.ok) {
-      throw new Error('Failed to get study plan');
+      throw new ApiError('Failed to get study plan', res.status);
     }
     return res.json();
   }
@@ -1755,56 +1724,49 @@ class ApiClient {
   }
 
   async getUserSkillAnalytics(): Promise<SkillAnalyticsResponse> {
-    const res = await fetch(`${API_BASE_URL}/api/v1/user/analytics/skills`, {
-      headers: this.getHeaders(),
-    });
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/user/analytics/skills`);
     if (!res.ok) {
-      throw new Error('Failed to get skill analytics');
+      throw new ApiError('Failed to get skill analytics', res.status);
     }
     return res.json();
   }
 
   async getUserErrors(): Promise<{ errors: UserErrorItem[]; total: number }> {
-    const res = await fetch(`${API_BASE_URL}/api/v1/user/errors`, {
-      headers: this.getHeaders(),
-    });
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/user/errors`);
     if (!res.ok) {
-      throw new Error('Failed to load user errors');
+      throw new ApiError('Failed to load user errors', res.status);
     }
     return res.json();
   }
 
   async saveUserError(data: SaveErrorRequest): Promise<UserErrorItem> {
-    const res = await fetch(`${API_BASE_URL}/api/v1/user/errors`, {
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/user/errors`, {
       method: 'POST',
-      headers: this.getHeaders(),
       body: JSON.stringify(data),
     });
     if (!res.ok) {
-      throw new Error('Failed to save error item');
+      throw new ApiError('Failed to save error item', res.status);
     }
     return res.json();
   }
 
   async recallUserError(id: string, answer: string): Promise<RecallErrorResponse> {
-    const res = await fetch(`${API_BASE_URL}/api/v1/user/errors/${id}/recall`, {
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/user/errors/${id}/recall`, {
       method: 'POST',
-      headers: this.getHeaders(),
       body: JSON.stringify({ answer }),
     });
     if (!res.ok) {
-      throw new Error('Failed to submit recall answer');
+      throw new ApiError('Failed to submit recall answer', res.status);
     }
     return res.json();
   }
 
   async deleteUserError(id: string): Promise<void> {
-    const res = await fetch(`${API_BASE_URL}/api/v1/user/errors/${id}`, {
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/user/errors/${id}`, {
       method: 'DELETE',
-      headers: this.getHeaders(),
     });
     if (!res.ok) {
-      throw new Error('Failed to delete error item');
+      throw new ApiError('Failed to delete error item', res.status);
     }
   }
 
@@ -1849,31 +1811,26 @@ class ApiClient {
   }
 
   async getUserSRSState(): Promise<SRSStateResponse> {
-    const res = await fetch(`${API_BASE_URL}/api/v1/user/srs`, {
-      headers: this.getHeaders(),
-    });
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/user/srs`);
     if (!res.ok) {
-      throw new Error('Failed to get SRS state');
+      throw new ApiError('Failed to get SRS state', res.status);
     }
     return res.json();
   }
 
   async reviewSRSCard(cardId: string, quality: number): Promise<ReviewSRSCardResponse> {
-    const res = await fetch(`${API_BASE_URL}/api/v1/user/srs/review`, {
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/user/srs/review`, {
       method: 'POST',
-      headers: this.getHeaders(),
       body: JSON.stringify({ cardId, quality }),
     });
     if (!res.ok) {
-      throw new Error('Failed to review SRS card');
+      throw new ApiError('Failed to review SRS card', res.status);
     }
     return res.json();
   }
 
   async getArenaLeaderboard(): Promise<{ leaderboard: ArenaLeaderboardEntry[]; total: number }> {
-    const res = await fetch(`${API_BASE_URL}/api/v1/arena/leaderboard`, {
-      headers: this.getHeaders(),
-    });
+    const res = await this.publicFetch(`${API_BASE_URL}/api/v1/arena/leaderboard`);
     if (!res.ok) {
       throw new Error('Failed to load arena leaderboard');
     }

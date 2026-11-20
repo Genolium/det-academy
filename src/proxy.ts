@@ -17,7 +17,7 @@ function cspForNonce(nonce: string): string {
     "img-src 'self' data: https: https://mc.yandex.ru",
     "frame-src https://accounts.google.com",
     "font-src 'self' data:",
-    "media-src 'self' blob:",
+    "media-src 'self' blob: https:",
     "worker-src 'self' blob:",
     "object-src 'none'",
     "base-uri 'self'",

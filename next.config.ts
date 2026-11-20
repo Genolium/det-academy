@@ -7,15 +7,19 @@ const nextConfig: NextConfig = {
     // Security headers are set by the application as well as by nginx, so they
     // are present even on a deployment where the nginx server block has not
     // been installed yet. HSTS is ignored by browsers over plain HTTP.
+    const isDev = process.env.NODE_ENV !== 'production';
+    const connectDevOrigins = isDev
+      ? ' http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:*'
+      : '';
     const csp = [
       "default-src 'self'",
       "script-src 'self' 'unsafe-inline' https://accounts.google.com https://www.gstatic.com https://mc.yandex.ru",
-      "connect-src 'self' https://api.dictionaryapi.dev https://accounts.google.com https://www.gstatic.com https://mc.yandex.ru wss://det-academy.ru http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:*",
+      `connect-src 'self' https://api.dictionaryapi.dev https://accounts.google.com https://www.gstatic.com https://mc.yandex.ru wss://det-academy.ru${connectDevOrigins}`,
       "img-src 'self' data: https: https://mc.yandex.ru",
       "style-src 'self' 'unsafe-inline'",
       'frame-src https://accounts.google.com',
       "font-src 'self' data:",
-      "media-src 'self' blob:",
+      "media-src 'self' blob: https:",
       "worker-src 'self' blob:",
       "object-src 'none'",
       "base-uri 'self'",
@@ -28,7 +32,7 @@ const nextConfig: NextConfig = {
         source: '/:path*',
         headers: [
           { key: 'Content-Security-Policy', value: csp },
-          { key: 'Strict-Transport-Security', value: 'max-age=31536000' },
+          { key: 'Strict-Transport-Security', value: 'max-age=31536000; includeSubDomains' },
           { key: 'X-Content-Type-Options', value: 'nosniff' },
           { key: 'X-Frame-Options', value: 'SAMEORIGIN' },
           { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },

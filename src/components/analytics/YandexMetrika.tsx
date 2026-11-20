@@ -23,6 +23,15 @@ import { useSettingsStore } from '@/store/useSettingsStore';
 const DEFAULT_COUNTER_ID = '113844701';
 const CONSENT_STORAGE_KEY = 'det_cookie_consent';
 const TAG_URL = 'https://mc.yandex.ru/metrika/tag.js';
+const PRIVATE_ROUTE_PREFIXES = ['/auth', '/admin', '/profile', '/test'];
+
+function isPrivateRoute(pathname: string | null): boolean {
+  if (!pathname) return false;
+  const normalized = pathname === '/en' ? '/' : pathname.startsWith('/en/') ? pathname.slice(3) : pathname;
+  return PRIVATE_ROUTE_PREFIXES.some(
+    (prefix) => normalized === prefix || normalized.startsWith(`${prefix}/`)
+  );
+}
 
 export const YANDEX_METRIKA_ID =
   (process.env.NEXT_PUBLIC_YM_ID || DEFAULT_COUNTER_ID).replace(/\D/g, '') || DEFAULT_COUNTER_ID;
@@ -66,8 +75,7 @@ function buildCounterSnippet(counterId: string): string {
     webvisor: true,
     clickmap: true,
     ecommerce: 'dataLayer',
-    referrer: document.referrer,
-    url: location.href,
+    url: location.origin + location.pathname,
     accurateTrackBounce: true,
     trackLinks: true
   });
@@ -104,18 +112,20 @@ export function YandexMetrika() {
   }, []);
 
   const consentGranted = CONSENT_MODE === 'always' || storeConsent || (mounted && storedConsent);
-  const active = COUNTER_ENABLED && consentGranted;
+  const blockedRoute = isPrivateRoute(pathname);
+  const active = COUNTER_ENABLED && consentGranted && !blockedRoute;
 
   // App Router navigations do not reload the document, so the initial `init`
   // pageview must be followed by manual hits. The first render is skipped: the
-  // counter already counted it (ssr: true / url at init time).
+  // counter already counted it (ssr: true / url at init time). Query strings
+  // and hash fragments are stripped so OAuth/reset tokens never leak to analytics.
   useEffect(() => {
     if (!active || lastTrackedPathname.current === pathname) return;
     if (typeof window.ym !== 'function') return;
     lastTrackedPathname.current = pathname;
-    window.ym(YANDEX_METRIKA_ID, 'hit', window.location.href, {
+    const cleanUrl = `${window.location.origin}${window.location.pathname}`;
+    window.ym(YANDEX_METRIKA_ID, 'hit', cleanUrl, {
       title: document.title,
-      referrer: document.referrer,
     });
   }, [active, pathname]);
 

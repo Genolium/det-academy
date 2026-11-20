@@ -1,9 +1,26 @@
-const VERSION = 'v3';
+const VERSION = 'v4';
 const STATIC_CACHE = `det-static-${VERSION}`;
 const PAGE_CACHE = `det-pages-${VERSION}`;
 const API_CACHE_PREFIX = `det-api-${VERSION}-`;
 const OFFLINE_URL = '/offline.html';
 const STATIC_ASSETS = ['/manifest.webmanifest', OFFLINE_URL];
+
+const PRIVATE_PAGE_PREFIXES = ['/dashboard', '/test', '/profile', '/admin', '/auth'];
+
+function isPrivatePagePath(pathname) {
+  const normalized =
+    pathname === '/en' ? '/' : pathname.startsWith('/en/') ? pathname.slice(3) : pathname;
+  return PRIVATE_PAGE_PREFIXES.some(
+    (prefix) => normalized === prefix || normalized.startsWith(`${prefix}/`)
+  );
+}
+
+function isSensitiveResponse(response) {
+  if (!response || !response.ok) return true;
+  if (response.headers.has('set-cookie')) return true;
+  const cc = (response.headers.get('cache-control') || '').toLowerCase();
+  return cc.includes('no-store') || cc.includes('private');
+}
 
 const CACHEABLE_API = [
   '/api/v1/vocabulary',
@@ -35,17 +52,26 @@ function cacheNamespace(request) {
 async function cacheApiResponse(request) {
   const cache = await caches.open(`${API_CACHE_PREFIX}${cacheNamespace(request)}`);
   const response = await fetch(request);
-  if (response.ok && (response.headers.get('content-type') || '').includes('application/json')) {
+  if (!isSensitiveResponse(response) && (response.headers.get('content-type') || '').includes('application/json')) {
     cache.put(request, response.clone()).catch(() => {});
   }
   return response;
 }
 
 async function navigationResponse(request) {
+  const url = new URL(request.url);
+  if (isPrivatePagePath(url.pathname)) {
+    try {
+      return await fetch(request);
+    } catch {
+      const offline = await caches.match(OFFLINE_URL);
+      return offline || Response.error();
+    }
+  }
   const cache = await caches.open(PAGE_CACHE);
   try {
     const response = await fetch(request);
-    if (response.ok && (response.headers.get('content-type') || '').includes('text/html')) {
+    if (!isSensitiveResponse(response) && (response.headers.get('content-type') || '').includes('text/html')) {
       cache.put(request, response.clone()).catch(() => {});
     }
     return response;

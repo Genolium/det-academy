@@ -86,7 +86,12 @@ export function getCsrfToken(): string | null {
   if (typeof document === 'undefined') return null;
   const prefix = 'det_csrf=';
   const row = document.cookie.split('; ').find((item) => item.startsWith(prefix));
-  return row ? decodeURIComponent(row.slice(prefix.length)) : null;
+  if (!row) return null;
+  try {
+    return decodeURIComponent(row.slice(prefix.length));
+  } catch {
+    return null;
+  }
 }
 
 export function setAuthUser(userId: string): void {

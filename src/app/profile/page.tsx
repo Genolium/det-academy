@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { useAuthStore } from '@/store/useAuthStore';
 import { TOTAL_LESSONS, useProgressStore } from '@/store/useProgressStore';
 import { api, LinkedProvidersResponse } from '@/lib/api';
+import { safeHttpUrl } from '@/lib/safe-url';
 import {
   User as UserIcon,
   Shield,
@@ -233,7 +234,11 @@ function ProfileContent() {
       // The server creates a one-time link transaction and binds its state to
       // an HttpOnly cookie. Never build OAuth authorization URLs client-side.
       const response = await api.startOAuth({ provider, action: 'link', redirectUri });
-      window.location.href = response.url;
+      const targetUrl = safeHttpUrl(response.url);
+      if (!targetUrl) {
+        throw new Error(c.googleError);
+      }
+      window.location.href = targetUrl;
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : c.googleError);
       setActionLoading(null);
@@ -349,8 +354,8 @@ function ProfileContent() {
         <div className="relative flex flex-col sm:flex-row sm:items-center justify-between gap-6">
           <div className="flex items-center gap-4 sm:gap-6">
             <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-neutral-900 border border-neutral-800 text-[#D2F544] flex items-center justify-center font-black text-2xl sm:text-3xl shadow-lg shrink-0 overflow-hidden">
-              {user.avatarUrl ? (
-                <img src={user.avatarUrl} alt={user.name || 'User'} className="w-full h-full object-cover" />
+              {safeHttpUrl(user.avatarUrl) ? (
+                <img src={safeHttpUrl(user.avatarUrl)!} alt={user.name || 'User'} className="w-full h-full object-cover" />
               ) : user.name ? (
                 user.name.charAt(0).toUpperCase()
               ) : (

@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { mockApi, TEST_ATTEMPT_ID } from './mocks';
 
-test('listening dictation exposes an accessible transcript', async ({ page }) => {
+test('listening dictation keeps accessible controls without leaking the answer transcript', async ({ page }) => {
   await page.addInitScript((attemptId) => {
     localStorage.setItem('det_auth_token', 'token-user-a');
     localStorage.setItem('det_cookie_consent', 'true');
@@ -24,8 +24,8 @@ test('listening dictation exposes an accessible transcript', async ({ page }) =>
   });
 
   await page.goto('/test/session');
-  const transcript = page.getByText('Показать транскрипт (для доступности)');
-  await expect(transcript).toBeVisible();
-  await transcript.click();
-  await expect(page.getByText('The library closes at nine.')).toBeVisible();
+  await expect(page.getByLabel('Type the statement that you hear')).toBeVisible();
+  await expect(page.getByRole('button', { name: /Воспроизвести|Играет|Play/i })).toBeVisible();
+  await expect(page.getByText('Показать транскрипт (для доступности)')).toHaveCount(0);
+  await expect(page.getByText('The library closes at nine.')).toHaveCount(0);
 });

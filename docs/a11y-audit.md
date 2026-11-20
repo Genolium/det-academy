@@ -27,7 +27,7 @@ Additional automated coverage:
 - `e2e/a11y-motion.spec.ts` — `prefers-reduced-motion` collapses animations;
 - `e2e/a11y-focus.spec.ts` — auth dialog focus trap, Escape close and focus return;
 - `e2e/a11y-errors.spec.ts` — login errors are announced via `role="alert"`;
-- `e2e/a11y-transcript.spec.ts` — Listen and Type exposes an accessible transcript.
+- `e2e/a11y-transcript.spec.ts` — Listen and Type provides accessible audio controls and input labelling without leaking the scored transcript in the DOM.
 
 ## Manual WCAG checks still required
 

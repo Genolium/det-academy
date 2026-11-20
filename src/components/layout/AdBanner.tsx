@@ -4,6 +4,7 @@ import React, { useState, useEffect } from 'react';
 import { usePathname } from 'next/navigation';
 import { ArrowUpRight, X } from 'lucide-react';
 import { api, AdBannerData } from '@/lib/api';
+import { safeHttpUrl } from '@/lib/safe-url';
 import { translations } from '@/lib/translations';
 import { useSettingsStore } from '@/store/useSettingsStore';
 
@@ -52,7 +53,7 @@ export const AdBanner: React.FC<AdBannerProps> = ({ placement }) => {
 
   if (placement === 'HEADER') {
     const text = banner.altText;
-    const targetUrl = banner.targetUrl || '#';
+    const targetUrl = safeHttpUrl(banner.targetUrl);
 
     return (
       <aside aria-label="Announcement" className="w-full bg-[#0E1012] text-white border-b border-neutral-800/80 text-[11px] leading-tight transition-all">
@@ -64,16 +65,18 @@ export const AdBanner: React.FC<AdBannerProps> = ({ placement }) => {
             <span className="text-neutral-300 font-normal truncate">
               {text}
             </span>
-            <a
-              href={targetUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={handleBannerClick}
-              className="text-[#D2F544] hover:text-[#C4F22C] inline-flex items-center gap-0.5 font-bold shrink-0 ml-1 hover:underline transition-colors"
-            >
-              <span>{t.learnMore}</span>
-              <ArrowUpRight className="w-3 h-3" />
-            </a>
+            {targetUrl && (
+              <a
+                href={targetUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={handleBannerClick}
+                className="text-[#D2F544] hover:text-[#C4F22C] inline-flex items-center gap-0.5 font-bold shrink-0 ml-1 hover:underline transition-colors"
+              >
+                <span>{t.learnMore}</span>
+                <ArrowUpRight className="w-3 h-3" />
+              </a>
+            )}
           </div>
           <button
             onClick={() => setDismissed(true)}
@@ -88,7 +91,7 @@ export const AdBanner: React.FC<AdBannerProps> = ({ placement }) => {
   }
 
   const footerText = banner.altText;
-  const footerTarget = banner.targetUrl || '#';
+  const footerTarget = safeHttpUrl(banner.targetUrl);
 
   return (
     <aside aria-label="Partner sponsorship" className="w-full py-4 px-4 bg-gradient-to-r from-neutral-900 via-neutral-950 to-neutral-900 border-t border-b border-neutral-800">
@@ -109,15 +112,17 @@ export const AdBanner: React.FC<AdBannerProps> = ({ placement }) => {
             </p>
           </div>
         </div>
-        <a
-          href={footerTarget}
-          target="_blank"
-          rel="noopener noreferrer"
-          onClick={handleBannerClick}
-          className="bg-white hover:bg-neutral-200 text-black px-4 py-2 rounded-full text-xs font-bold transition-all whitespace-nowrap cursor-pointer"
-        >
-          {t.learnMore}
-        </a>
+        {footerTarget && (
+          <a
+            href={footerTarget}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={handleBannerClick}
+            className="bg-white hover:bg-neutral-200 text-black px-4 py-2 rounded-full text-xs font-bold transition-all whitespace-nowrap cursor-pointer"
+          >
+            {t.learnMore}
+          </a>
+        )}
       </div>
     </aside>
   );

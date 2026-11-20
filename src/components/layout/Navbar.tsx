@@ -43,40 +43,6 @@ export const Navbar: React.FC = () => {
   const [userDropdownOpen, setUserDropdownOpen] = useState(false);
   const [isScrolled, setIsScrolled] = useState(false);
 
-  useEffect(() => {
-    // Catch OAuth redirect token in URL hash if popup redirected
-    if (typeof window !== 'undefined') {
-      const hash = window.location.hash;
-      if (hash && hash.includes('access_token=')) {
-        const params = new URLSearchParams(hash.substring(1));
-        const accessToken = params.get('access_token');
-        if (accessToken) {
-          window.history.replaceState({}, document.title, window.location.pathname + window.location.search);
-          fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
-            headers: { Authorization: `Bearer ${accessToken}` },
-          })
-            .then((res) => res.json())
-            .then(async (profile) => {
-              if (profile && profile.email) {
-                const ok = await useAuthStore.getState().oauthLogin({
-                  provider: 'google',
-                  code: accessToken,
-                  email: profile.email,
-                  name: profile.name || profile.given_name || 'Google Student',
-                  avatarUrl: profile.picture || '',
-                });
-                if (ok) {
-                  const u = useAuthStore.getState().user;
-                  if (u) useProgressStore.getState().setCandidateName(u.name);
-                }
-              }
-            })
-            .catch((err) => console.error('OAuth redirect processing error:', err));
-        }
-      }
-    }
-  }, []);
-
   // Modern scroll-state detection for sticky header elevation
   useEffect(() => {
     const handleScroll = () => {

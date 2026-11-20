@@ -13,6 +13,7 @@ interface AuthState {
   isLoading: boolean;
   error: string | null;
   errorCode: string | null;
+  verificationEmail: string | null;
   login: (email: string, password: string) => Promise<boolean>;
   register: (email: string, password: string, name: string) => Promise<boolean>;
   oauthLogin: (params: {
@@ -41,11 +42,12 @@ export const useAuthStore = create<AuthState>((set) => ({
   isLoading: false,
   error: null,
   errorCode: null,
+  verificationEmail: null,
 
-  clearError: () => set({ error: null, errorCode: null }),
+  clearError: () => set({ error: null, errorCode: null, verificationEmail: null }),
 
   login: async (email, password) => {
-    set({ isLoading: true, error: null, errorCode: null });
+    set({ isLoading: true, error: null, errorCode: null, verificationEmail: null });
     try {
       const resp = await api.login({ email, password });
       set({ user: resp.user, isAuthenticated: true, isLoading: false });
@@ -68,10 +70,19 @@ export const useAuthStore = create<AuthState>((set) => ({
   },
 
   register: async (email, password, name) => {
-    set({ isLoading: true, error: null, errorCode: null });
+    set({ isLoading: true, error: null, errorCode: null, verificationEmail: null });
     try {
       const resp = await api.register({ email, password, name });
-      set({ user: resp.user, isAuthenticated: true, isLoading: false });
+      if (resp.verificationRequired) {
+        set({
+          user: null,
+          isAuthenticated: false,
+          isLoading: false,
+          verificationEmail: resp.user?.email || email.trim(),
+        });
+        return false;
+      }
+      set({ user: resp.user, isAuthenticated: true, isLoading: false, verificationEmail: null });
       clearOfflineData({ clearPages: true });
       cacheUser(resp.user);
       await useProgressStore.getState().syncWithBackend(resp.user.id);
@@ -128,6 +139,8 @@ export const useAuthStore = create<AuthState>((set) => ({
 
   logout: async () => {
     set({ isLoading: true });
+    // Clear scoped outbox keys while getAuthUserId() is still available before api.logout() clears it.
+    clearAllResponseOutbox();
     try {
       await api.logout();
     } finally {

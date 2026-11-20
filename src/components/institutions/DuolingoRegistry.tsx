@@ -17,6 +17,7 @@ import {
 import { PillBadge } from '@/components/ui/PillBadge';
 import { useSettingsStore } from '@/store/useSettingsStore';
 import { localizeCountry } from '@/lib/countryNames';
+import { safeHttpUrl } from '@/lib/safe-url';
 
 interface DuolingoInstitution {
   id: string;
@@ -327,9 +328,9 @@ export const DuolingoRegistry: React.FC = () => {
                 <span className="text-xs text-neutral-400 font-medium">
                   ID: {inst.accountId.slice(0, 10)}...
                 </span>
-                {inst.websiteUrl ? (
+                {safeHttpUrl(inst.websiteUrl) ? (
                   <a
-                    href={inst.websiteUrl}
+                    href={safeHttpUrl(inst.websiteUrl)!}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1 text-xs font-bold text-[#0E1012] hover:text-emerald-600 transition-colors"
