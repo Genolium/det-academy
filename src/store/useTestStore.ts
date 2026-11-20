@@ -142,7 +142,7 @@ const INITIAL_ATTEMPT = {
   finalScores: null as CalculatedScores | null,
 };
 
-export const useTestStore = create<TestSessionState>((set, get) => ({
+export const useTestStore = create<TestSessionState>((set) => ({
   ...INITIAL_ATTEMPT,
   candidateName: 'Candidate',
 

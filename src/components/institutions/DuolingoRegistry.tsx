@@ -6,15 +6,11 @@ import {
   Search,
   Globe,
   ExternalLink,
-  GraduationCap,
   ChevronLeft,
   ChevronRight,
   CheckCircle2,
   Target,
-  Sparkles,
-  TrendingUp,
 } from 'lucide-react';
-import { PillBadge } from '@/components/ui/PillBadge';
 import { useSettingsStore } from '@/store/useSettingsStore';
 import { localizeCountry } from '@/lib/countryNames';
 import { safeHttpUrl } from '@/lib/safe-url';
@@ -52,7 +48,7 @@ function getVerifiedMinScore(inst: { minScore?: number } | null | undefined): nu
 }
 
 export const DuolingoRegistry: React.FC = () => {
-  const { getBestMockScore, testResults } = useProgressStore();
+  const { getBestMockScore } = useProgressStore();
   const { locale } = useSettingsStore();
   const ru = locale === 'ru';
   const t = (ruText: string, enText: string) => (ru ? ruText : enText);
@@ -61,7 +57,7 @@ export const DuolingoRegistry: React.FC = () => {
 
   const [institutions, setInstitutions] = useState<DuolingoInstitution[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [search, setSearch] = useState('');
   const [selectedCountry, setSelectedCountry] = useState('All');
   const [selectedType, setSelectedType] = useState('ALL');
@@ -81,13 +77,17 @@ export const DuolingoRegistry: React.FC = () => {
       })
       .catch(() => {
         if (!active) return;
-        setLoadError(t('Не удалось загрузить реестр вузов.', 'Could not load the university registry.'));
+        setLoadFailed(true);
         setIsLoading(false);
       });
     return () => {
       active = false;
     };
   }, []);
+
+  const loadError = loadFailed
+    ? t('Не удалось загрузить реестр вузов.', 'Could not load the university registry.')
+    : null;
 
   // Available countries sorted by frequency
   const countries = useMemo(() => {

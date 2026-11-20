@@ -113,10 +113,12 @@ export const SpeakAboutPhoto: React.FC<SpeakAboutPhotoProps> = ({ onComplete, is
     };
   }, []);
 
+  const serverQId = serverQ?.id;
+
   useEffect(() => {
-    if (isStandaloneDrill || !backendSessionId || !serverQ) return;
+    if (isStandaloneDrill || !backendSessionId || !serverQId) return;
     let active = true;
-    void loadAudioDraft(backendSessionId, serverQ.id).then((blob) => {
+    void loadAudioDraft(backendSessionId, serverQId).then((blob) => {
       if (!active || !blob) return;
       restoreAudio(blob);
       setHasDraft(true);
@@ -124,7 +126,7 @@ export const SpeakAboutPhoto: React.FC<SpeakAboutPhotoProps> = ({ onComplete, is
     return () => {
       active = false;
     };
-  }, [restoreAudio, backendSessionId, isStandaloneDrill, serverQ?.id]);
+  }, [restoreAudio, backendSessionId, isStandaloneDrill, serverQId]);
 
   const handleFinish = async () => {
     if (isCompletedRef.current) return;

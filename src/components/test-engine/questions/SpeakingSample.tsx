@@ -106,10 +106,12 @@ export const SpeakingSample: React.FC<SpeakingSampleProps> = ({ onComplete, isSt
     };
   }, []);
 
+  const serverQId = serverQ?.id;
+
   useEffect(() => {
-    if (isStandaloneDrill || !backendSessionId || !serverQ) return;
+    if (isStandaloneDrill || !backendSessionId || !serverQId) return;
     let active = true;
-    void loadAudioDraft(backendSessionId, serverQ.id).then((blob) => {
+    void loadAudioDraft(backendSessionId, serverQId).then((blob) => {
       if (!active || !blob) return;
       restoreAudio(blob);
       setHasDraft(true);
@@ -117,7 +119,7 @@ export const SpeakingSample: React.FC<SpeakingSampleProps> = ({ onComplete, isSt
     return () => {
       active = false;
     };
-  }, [restoreAudio, backendSessionId, isStandaloneDrill, serverQ?.id]);
+  }, [restoreAudio, backendSessionId, isStandaloneDrill, serverQId]);
 
   const handleFinish = async () => {
     if (isCompletedRef.current) return;

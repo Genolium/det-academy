@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { mockApi, TEST_ATTEMPT_ID } from './mocks';
+import { mockApi } from './mocks';
 
 test('starting a new test clears the previous attempt instead of resuming it', async ({ page }) => {
   await page.addInitScript(() => {

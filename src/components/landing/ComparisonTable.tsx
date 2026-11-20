@@ -4,8 +4,7 @@ import React from 'react';
 import Link from 'next/link';
 import { useSettingsStore } from '@/store/useSettingsStore';
 import { translations } from '@/lib/translations';
-import { Check, X, MapPin, ArrowRight } from 'lucide-react';
-import { BentoCard } from '@/components/ui/BentoCard';
+import { Check, MapPin, ArrowRight } from 'lucide-react';
 import { PillBadge } from '@/components/ui/PillBadge';
 
 export const ComparisonTable: React.FC = () => {

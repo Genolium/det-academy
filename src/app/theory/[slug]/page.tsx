@@ -90,6 +90,7 @@ export default function LessonDetailsPage({ params }: LessonPageProps) {
 
   useEffect(() => {
     let isMounted = true;
+    const fallback = lessonsData.find((l) => l.slug === resolvedParams.slug);
     api.getTheoryCatalog().then((catalog) => {
       const dLesson = catalog?.lessons?.find((item) => item.slug === resolvedParams.slug);
       if (isMounted && dLesson) {
@@ -101,20 +102,20 @@ export default function LessonDetailsPage({ params }: LessonPageProps) {
           category: dLesson.category as LessonGuide['category'],
           categoryLabelRu: dLesson.category_label_ru,
           categoryLabelEn: dLesson.category_label_en,
-          isTrackable: dLesson.is_trackable !== false && staticLesson?.isTrackable !== false,
+          isTrackable: dLesson.is_trackable !== false && fallback?.isTrackable !== false,
           format: dLesson.format,
-          formatEn: staticLesson?.formatEn,
-          timeLimitEn: staticLesson?.timeLimitEn,
+          formatEn: fallback?.formatEn,
+          timeLimitEn: fallback?.timeLimitEn,
           scoring: dLesson.scoring,
           timeLimit: dLesson.time_limit,
-          mentorIntro: staticLesson?.mentorIntro,
+          mentorIntro: fallback?.mentorIntro,
           rules: dLesson.rules,
           strategySteps: dLesson.strategy_steps,
           formula: dLesson.formula,
-          proTips: staticLesson?.proTips,
+          proTips: fallback?.proTips,
           examples: dLesson.examples,
           pitfalls: dLesson.pitfalls,
-          problemSolutions: staticLesson?.problemSolutions,
+          problemSolutions: fallback?.problemSolutions,
         });
       }
     }).catch(() => {});

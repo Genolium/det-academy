@@ -7,7 +7,7 @@ import { usePathname } from 'next/navigation';
 import { useSettingsStore } from '@/store/useSettingsStore';
 import { translations } from '@/lib/translations';
 import { useAuthStore } from '@/store/useAuthStore';
-import { ShieldCheck, Award, Terminal, ArrowUpRight } from 'lucide-react';
+import { ShieldCheck, ArrowUpRight } from 'lucide-react';
 
 export const Footer: React.FC = () => {
   const pathname = usePathname();

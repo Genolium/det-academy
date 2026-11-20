@@ -132,10 +132,12 @@ export const InteractiveSpeaking: React.FC<InteractiveSpeakingProps> = ({ onComp
 
   const { restoreAudio } = audioRecorder;
 
+  const serverQId = serverQ?.id;
+
   useEffect(() => {
-    if (!backendSessionId || !serverQ) return;
+    if (!backendSessionId || !serverQId) return;
     let active = true;
-    void loadAudioDraftRecord(backendSessionId, serverQ.id).then((draft) => {
+    void loadAudioDraftRecord(backendSessionId, serverQId).then((draft) => {
       if (!active || !draft) return;
       restoreAudio(draft.blob);
       setDraftTranscript(draft.transcript);
@@ -145,7 +147,7 @@ export const InteractiveSpeaking: React.FC<InteractiveSpeakingProps> = ({ onComp
     return () => {
       active = false;
     };
-  }, [restoreAudio, backendSessionId, serverQ?.id]);
+  }, [restoreAudio, backendSessionId, serverQId]);
 
   // One MediaRecorder for the whole conversation. Restarting it for every turn
   // discarded all previous turns and left orphaned recorders behind.

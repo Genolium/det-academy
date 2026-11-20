@@ -9,9 +9,7 @@ import {
   Trash2,
   RotateCcw,
   BookOpen,
-  ArrowRight,
   Sparkles,
-  HelpCircle,
   Check,
   X,
 } from 'lucide-react';

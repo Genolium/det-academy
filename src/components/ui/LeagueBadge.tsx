@@ -4,7 +4,7 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 import { getLeagueInfo, LeagueInfo } from '@/store/useProgressStore';
 import { useSettingsStore } from '@/store/useSettingsStore';
-import { Swords, Trophy, ChevronRight, Zap } from 'lucide-react';
+import { Swords, ChevronRight } from 'lucide-react';
 
 interface LeagueBadgeProps {
   elo: number;

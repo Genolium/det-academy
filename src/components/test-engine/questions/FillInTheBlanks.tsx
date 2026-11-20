@@ -102,11 +102,13 @@ export const FillInTheBlanks: React.FC<FillInTheBlanksProps> = ({ onComplete }) 
     handleSubmitRef.current = handleSubmit;
   }, [handleSubmit]);
 
+  const currentItemId = currentItem?.id;
+  const currentTimeLimit = currentItem?.timeLimitSec || 20;
+
   useEffect(() => {
-    if (!currentItem) return;
-    const limit = currentItem.timeLimitSec || 20;
-    const deadline = Date.now() + limit * 1000;
-    setTimeLeft(limit);
+    if (!currentItemId) return;
+    const deadline = Date.now() + currentTimeLimit * 1000;
+    setTimeLeft(currentTimeLimit);
     isSubmittingRef.current = false;
 
     const timer = setInterval(() => {
@@ -118,7 +120,7 @@ export const FillInTheBlanks: React.FC<FillInTheBlanksProps> = ({ onComplete }) 
       }
     }, 250);
     return () => clearInterval(timer);
-  }, [currentItem?.id, currentItem?.timeLimitSec]);
+  }, [currentItemId, currentTimeLimit]);
 
   if (pool.length === 0) {
     return (

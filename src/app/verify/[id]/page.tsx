@@ -1,6 +1,6 @@
 'use client';
 
-import React, { use, useState, useEffect } from 'react';
+import React, { use, useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import {
   CheckCircle2,
@@ -39,7 +39,7 @@ export default function CertificateVerificationPage({ params }: VerifyPageProps)
   const resolvedParams = use(params);
   const { locale } = useSettingsStore();
   const ru = locale === 'ru';
-  const t = (ruText: string, enText: string) => (ru ? ruText : enText);
+  const t = useCallback((ruText: string, enText: string) => (ru ? ruText : enText), [ru]);
   const certId = resolvedParams?.id || '';
 
   const [loading, setLoading] = useState(true);
@@ -116,7 +116,7 @@ export default function CertificateVerificationPage({ params }: VerifyPageProps)
     return () => {
       isMounted = false;
     };
-  }, [certId]);
+  }, [certId, t]);
 
   const getCefrBadge = (score: number) => {
     if (score >= 130) return { band: 'C1 / C2 Advanced Mastery', color: 'text-emerald-400 bg-emerald-950/60 border-emerald-800/60' };

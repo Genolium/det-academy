@@ -1,17 +1,13 @@
 'use client';
 
 import React, { useState, useMemo } from 'react';
-import { PillBadge } from '@/components/ui/PillBadge';
-import { Button } from '@/components/ui/Button';
 import {
   Sparkles,
   CheckCircle2,
   AlertTriangle,
   ArrowUpRight,
-  HelpCircle,
   Copy,
   Check,
-  RefreshCw,
   TrendingUp,
   BookOpen,
 } from 'lucide-react';
@@ -117,8 +113,6 @@ export const WritingInspector: React.FC<WritingInspectorProps> = ({
   text,
   onTextChange,
   minWords = 50,
-  promptText,
-  showOreoTracker = true,
   className = '',
 }) => {
   const { locale } = useSettingsStore();

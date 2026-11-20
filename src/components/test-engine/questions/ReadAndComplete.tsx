@@ -115,10 +115,13 @@ export const ReadAndComplete: React.FC<ReadAndCompleteProps> = ({ onComplete }) 
     handleSubmitRef.current = handleSubmit;
   }, [handleSubmit]);
 
+  const cTestItemId = cTestItem?.id;
+  const cTestTimeLimit = cTestItem?.timeLimitSec || 180;
+
   useEffect(() => {
-    if (!cTestItem) return;
+    if (!cTestItemId) return;
     isSubmittedRef.current = false;
-    const deadline = Date.now() + (cTestItem.timeLimitSec || 180) * 1000;
+    const deadline = Date.now() + cTestTimeLimit * 1000;
     const timer = setInterval(() => {
       const remaining = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
       setTimeLeft(remaining);
@@ -129,7 +132,7 @@ export const ReadAndComplete: React.FC<ReadAndCompleteProps> = ({ onComplete }) 
     }, 250);
 
     return () => clearInterval(timer);
-  }, [cTestItem?.id, cTestItem?.timeLimitSec]);
+  }, [cTestItemId, cTestTimeLimit]);
 
   if (!cTestItem) {
     return (

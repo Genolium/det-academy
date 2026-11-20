@@ -9,7 +9,7 @@ export const WeeklyReportCard: React.FC = () => {
   const { locale } = useSettingsStore();
   const ru = locale === 'ru';
   const [report, setReport] = useState<WeeklyReport | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -19,17 +19,17 @@ export const WeeklyReportCard: React.FC = () => {
         if (!cancelled) setReport(data);
       })
       .catch(() => {
-        if (!cancelled) setError(ru ? 'Недельный отчёт пока недоступен' : 'The weekly report is not available yet');
+        if (!cancelled) setFailed(true);
       });
     return () => {
       cancelled = true;
     };
   }, []);
 
-  if (error) {
+  if (failed) {
     return (
       <div className="rounded-3xl border border-neutral-800 bg-[#0E1012] p-5 text-xs text-neutral-500">
-        {error}
+        {ru ? 'Недельный отчёт пока недоступен' : 'The weekly report is not available yet'}
       </div>
     );
   }

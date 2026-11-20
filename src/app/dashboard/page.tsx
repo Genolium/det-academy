@@ -2,7 +2,6 @@
 
 import React, { useEffect, useState, useMemo, Suspense } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useProgressStore, TOTAL_LESSONS } from '@/store/useProgressStore';
 import { useSettingsStore } from '@/store/useSettingsStore';
@@ -34,14 +33,10 @@ import {
   Layers,
   ChevronRight,
   TrendingUp,
-  User,
   Settings,
-  AlertCircle,
   Play,
-  RotateCcw,
   Check,
   ShieldCheck,
-  Zap,
   Edit2,
   Calendar,
 } from 'lucide-react';
@@ -73,9 +68,7 @@ const CATEGORY_NAMES: Record<'ru' | 'en', Record<string, string>> = {
 };
 
 function DashboardContent() {
-  const lessons = theoryIndex;
-  const router = useRouter();
-  const { user, isAuthenticated } = useAuthStore();
+  const { user } = useAuthStore();
   const locale = useSettingsStore((state) => state.locale);
   const d = translations[locale].dashboard;
   const {
@@ -90,11 +83,9 @@ function DashboardContent() {
     setTargetScore,
     setTargetDate,
     setDailyMinutes,
-    loadStudyPlan,
     toggleLessonCompleted,
     syncWithBackend,
     getBestMockScore,
-    getReadinessPercentage,
     candidateName,
     progressStatus,
   } = useProgressStore();
@@ -122,25 +113,15 @@ function DashboardContent() {
   const remainingLessonsCount = Math.max(0, TOTAL_LESSONS - completedLessons.length);
   const estimatedHoursLeft = Math.ceil((remainingLessonsCount * 25) / 60);
 
-  // Countdown to exam
-  const daysUntilExam = useMemo(() => {
-    if (studyPlan?.daysRemaining) return studyPlan.daysRemaining;
-    if (!targetDate) return 30;
-    const target = new Date(targetDate).getTime();
-    const now = new Date().getTime();
-    const diff = Math.ceil((target - now) / (1000 * 3600 * 24));
-    return diff > 0 ? diff : 1;
-  }, [studyPlan?.daysRemaining, targetDate]);
-
   // Find next recommended lesson to study
   const nextLesson = useMemo(() => {
-    return lessons.find((l) => !completedLessons.includes(l.slug)) || null;
+    return theoryIndex.find((l) => !completedLessons.includes(l.slug)) || null;
   }, [completedLessons]);
 
   // Filter lessons
   const filteredLessons = useMemo(() => {
-    if (selectedCategory === 'all') return lessons;
-    return lessons.filter((l) => l.category === selectedCategory);
+    if (selectedCategory === 'all') return theoryIndex;
+    return theoryIndex.filter((l) => l.category === selectedCategory);
   }, [selectedCategory]);
 
   const hasTakenTest = testResults.length > 0;

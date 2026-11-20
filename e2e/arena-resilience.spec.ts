@@ -24,7 +24,7 @@ async function installFakeWebSocket(page: import('@playwright/test').Page): Prom
       onmessage: ((event: { data: string }) => void) | null = null;
       onerror: (() => void) | null = null;
       onclose: (() => void) | null = null;
-      constructor(_url: string) {
+      constructor() {
         fakeWindow.__arenaSockets = (fakeWindow.__arenaSockets || 0) + 1;
         fakeWindow.__arenaWs = this;
         setTimeout(() => {

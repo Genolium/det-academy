@@ -3,7 +3,7 @@
 import React from 'react';
 import Link from 'next/link';
 import { SrsFlashcards } from '@/components/dashboard/SrsFlashcards';
-import { ArrowLeft, Sparkles, BookOpen, Layers, Flame, CheckCircle2 } from 'lucide-react';
+import { ArrowLeft, Sparkles, BookOpen, Layers, CheckCircle2 } from 'lucide-react';
 import { PillBadge } from '@/components/ui/PillBadge';
 import { useSettingsStore } from '@/store/useSettingsStore';
 

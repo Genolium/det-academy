@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import { useAuthStore } from '@/store/useAuthStore';
@@ -20,7 +20,6 @@ import {
   Sparkles,
   Shield,
   Trash2,
-  UserCheck,
   Search,
   Plus,
   RefreshCw,
@@ -70,7 +69,6 @@ export const AdminDashboard: React.FC = () => {
   const [aiUsage, setAIUsage] = useState<AIUsageSummary | null>(null);
   const [aiDays, setAIDays] = useState(7);
 
-  const [loading, setLoading] = useState(true);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
 
   // Filters
@@ -95,9 +93,8 @@ export const AdminDashboard: React.FC = () => {
   const [newQIsReal, setNewQIsReal] = useState(true);
 
   // Load stats and active tab data only if user is admin
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
     if (!user || (user.role !== 'admin' && user.role !== 'superadmin')) return;
-    setLoading(true);
     try {
       const statsData = await api.getAdminStats();
       setStats(statsData);
@@ -128,10 +125,8 @@ export const AdminDashboard: React.FC = () => {
       }
     } catch (err) {
       console.error('Failed to load admin data:', err);
-    } finally {
-      setLoading(false);
     }
-  };
+  }, [user, activeTab, userSearch, userRoleFilter, aiDays]);
 
   useEffect(() => {
     if (!user || (user.role !== 'admin' && user.role !== 'superadmin')) return;
@@ -140,7 +135,7 @@ export const AdminDashboard: React.FC = () => {
       void loadData();
     }, delay);
     return () => clearTimeout(timer);
-  }, [user, activeTab, userSearch, userRoleFilter, aiDays]);
+  }, [user, userSearch, loadData]);
 
   const handleAdminLogin = async (e?: React.FormEvent, customEmail?: string, customPass?: string) => {
     if (e) e.preventDefault();

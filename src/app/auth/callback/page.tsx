@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useRef, useState, Suspense } from 'react';
+import React, { useEffect, useRef, useState, useCallback, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { api } from '@/lib/api';
 import { useAuthStore } from '@/store/useAuthStore';
@@ -13,7 +13,7 @@ function CallbackContent() {
   const searchParams = useSearchParams();
   const { oauthLogin } = useAuthStore();
   const { locale } = useSettingsStore();
-  const t = (ruText: string, enText: string) => (locale === 'ru' ? ruText : enText);
+  const t = useCallback((ruText: string, enText: string) => (locale === 'ru' ? ruText : enText), [locale]);
 
   const [status, setStatus] = useState<'loading' | 'success' | 'error'>('loading');
   const [message, setMessage] = useState<string>(t('Выполняется обработка авторизации...', 'Processing authorization...'));
@@ -133,7 +133,7 @@ function CallbackContent() {
     };
 
     processOAuth();
-  }, [router, searchParams, oauthLogin]);
+  }, [router, searchParams, oauthLogin, t]);
 
   return (
     <div className="min-h-[80vh] flex items-center justify-center p-4">

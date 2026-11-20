@@ -13,12 +13,6 @@ import {
   Sparkles,
   Search,
   ExternalLink,
-  CheckCircle2,
-  AlertTriangle,
-  GraduationCap,
-  Globe,
-  Sliders,
-  TrendingUp,
   MapPin,
   ShieldCheck,
 } from 'lucide-react';
@@ -43,7 +37,6 @@ interface RankedInstitution {
   acceptanceRate?: string;
 }
 
-const DET_REGISTRY_URL = 'https://englishtest.duolingo.com/institutions';
 const REQUIREMENT_CHECKED_AT = '2026-10-21';
 
 function matchesTier(university: RankedInstitution, tier: 'ALL' | 'IVY' | 'TOP100'): boolean {
@@ -87,8 +80,6 @@ export const UniversityMatchWidget: React.FC<UniversityMatchWidgetProps> = ({
   const [catalog, setCatalog] = useState<RankedInstitution[]>([]);
   const [shortlist, setShortlist] = useState<ShortlistItem[]>([]);
   const [savingShortlistId, setSavingShortlistId] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(false);
 
   useEffect(() => {
     if (!isAuthenticated) {
@@ -156,12 +147,7 @@ export const UniversityMatchWidget: React.FC<UniversityMatchWidgetProps> = ({
           }))
         );
       })
-      .catch(() => {
-        if (mounted) setLoadError(true);
-      })
-      .finally(() => {
-        if (mounted) setLoading(false);
-      });
+      .catch(() => {});
     return () => {
       mounted = false;
     };

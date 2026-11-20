@@ -36,8 +36,6 @@ const target = path.join(root, 'backend/db/09-interactive-bank.sql');
 const BANDS = ['B1', 'B2', 'C1'];
 // Each bank row gets its own source text. Two rows from one passage would mean
 // the same passage appears twice in a student's pool, so variants are forbidden.
-const READING_VARIANTS = 1;
-const LISTENING_VARIANTS = 1;
 
 const MIN_COUNTS = {
   INTERACTIVE_READING: 100,

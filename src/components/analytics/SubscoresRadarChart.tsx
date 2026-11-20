@@ -30,7 +30,6 @@ interface SubscoresRadarChartProps {
 
 export const SubscoresRadarChart: React.FC<SubscoresRadarChartProps> = ({
   scores,
-  overall,
   targetScores,
   size = 320,
   showDetails = true,

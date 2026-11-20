@@ -1,7 +1,5 @@
 'use client';
 
-const ARENA_ENABLED = process.env.NEXT_PUBLIC_ARENA_ENABLED === 'true';
-
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import Link from 'next/link';
 import {
@@ -9,15 +7,9 @@ import {
   Trophy,
   Zap,
   Timer,
-  Award,
-  Users,
   Flame,
-  ArrowRight,
   RotateCcw,
-  CheckCircle2,
-  XCircle,
   Shield,
-  Sparkles,
 } from 'lucide-react';
 import { PillBadge } from '@/components/ui/PillBadge';
 import { useProgressStore } from '@/store/useProgressStore';

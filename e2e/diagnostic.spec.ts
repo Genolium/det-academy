@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { mockApi, TEST_ATTEMPT_ID } from './mocks';
+import { mockApi } from './mocks';
 
 test('diagnostic launcher starts a short server-issued session', async ({ page }) => {
   await page.addInitScript(() => {

@@ -2,7 +2,7 @@
 
 import React, { useState, useMemo } from 'react';
 import Link from 'next/link';
-import { CheckCircle2, AlertTriangle, Sparkles, Target, Layers } from 'lucide-react';
+import { CheckCircle2, AlertTriangle, Sparkles, Target } from 'lucide-react';
 import { useSettingsStore } from '@/store/useSettingsStore';
 
 export interface Subscores {

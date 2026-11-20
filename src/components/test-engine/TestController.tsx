@@ -449,7 +449,18 @@ export const TestController: React.FC = () => {
     } finally {
       advanceInFlightRef.current = false;
     }
-  }, [currentStage, currentStageIndex, finalizeAttempt, resumeAttempt, tr]);
+  }, [
+    currentStage,
+    currentStageIndex,
+    finalizeAttempt,
+    resumeAttempt,
+    setAttemptStatus,
+    setDeadlineAt,
+    setDifficultyLevel,
+    setServerQuestions,
+    setStage,
+    tr,
+  ]);
 
   const handleSkipStage = () => {
     if (advanceInFlightRef.current) return;

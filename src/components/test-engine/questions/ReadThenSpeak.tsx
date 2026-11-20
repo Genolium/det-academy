@@ -104,10 +104,12 @@ export const ReadThenSpeak: React.FC<ReadThenSpeakProps> = ({ onComplete }) => {
     };
   }, []);
 
+  const serverQId = serverQ?.id;
+
   useEffect(() => {
-    if (!backendSessionId || !serverQ) return;
+    if (!backendSessionId || !serverQId) return;
     let active = true;
-    void loadAudioDraft(backendSessionId, serverQ.id).then((blob) => {
+    void loadAudioDraft(backendSessionId, serverQId).then((blob) => {
       if (!active || !blob) return;
       restoreAudio(blob);
       setHasDraft(true);
@@ -115,7 +117,7 @@ export const ReadThenSpeak: React.FC<ReadThenSpeakProps> = ({ onComplete }) => {
     return () => {
       active = false;
     };
-  }, [restoreAudio, backendSessionId, serverQ?.id]);
+  }, [restoreAudio, backendSessionId, serverQId]);
 
   const handleFinish = async () => {
     if (isCompletedRef.current) return;

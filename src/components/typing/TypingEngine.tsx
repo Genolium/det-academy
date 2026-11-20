@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { detVocabulary, standardVocabulary } from '@/data/vocabularies';
 import { useProgressStore } from '@/store/useProgressStore';
 import { useSettingsStore } from '@/store/useSettingsStore';
@@ -8,7 +8,7 @@ import { sound } from '@/lib/sound';
 import { translations } from '@/lib/translations';
 import { PillBadge } from '@/components/ui/PillBadge';
 import { Button } from '@/components/ui/Button';
-import { Keyboard, RotateCcw, Volume2, VolumeX, Trophy, Zap, Clock, Hash } from 'lucide-react';
+import { RotateCcw, Volume2, VolumeX, Trophy, Clock, Hash } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { api } from '@/lib/api';
 
@@ -55,7 +55,7 @@ export const TypingEngine: React.FC = () => {
   const finishStatsRef = useRef<{ wpm: number; accuracy: number; durationSec: number } | null>(null);
 
   // Reset test
-  const resetTest = () => {
+  const resetTest = useCallback(() => {
     finishStatsRef.current = null;
     setIsRunning(false);
     setIsFinished(false);
@@ -73,11 +73,11 @@ export const TypingEngine: React.FC = () => {
     if (inputRef.current) {
       inputRef.current.focus();
     }
-  };
+  }, [mode, timeLimit, wordLimit, vocabPack]);
 
   useEffect(() => {
     resetTest();
-  }, [mode, timeLimit, wordLimit, vocabPack]);
+  }, [resetTest]);
 
   const resetTestRef = useRef(resetTest);
   useEffect(() => {
@@ -146,17 +146,18 @@ export const TypingEngine: React.FC = () => {
 
   useEffect(() => {
     if (!isFinished || finalWpm <= 0 || finishStatsRef.current) return;
+    const elapsedMin = startTime ? Math.max((Date.now() - startTime) / 60000, 0.01) : 0.01;
     const stats = {
       wpm: finalWpm,
       accuracy,
-      durationSec: mode === 'time' ? timeLimit : Math.round(getElapsedMinutes() * 60),
+      durationSec: mode === 'time' ? timeLimit : Math.round(elapsedMin * 60),
     };
     finishStatsRef.current = stats;
     setBestTypingWpm(stats.wpm);
     void api.recordTypingAttempt({ ...stats, mode }).catch(() => {
       // Fallback gracefully for guests/offline mode
     });
-  }, [isFinished, finalWpm, accuracy, mode, timeLimit, setBestTypingWpm]);
+  }, [isFinished, finalWpm, accuracy, mode, timeLimit, startTime, setBestTypingWpm]);
 
   // Handle typing input
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {

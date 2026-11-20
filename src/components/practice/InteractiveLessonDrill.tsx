@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
+import Image from 'next/image';
 import { GeneratedCTest, getRandomGeneratedCTest } from '@/lib/generators/cTestGenerator';
 import { generateReadSelectBatch, VocabularyItem, generateRandomFillInBlank, GeneratedFillInBlank } from '@/lib/generators/vocabularyGenerator';
 import { getRandomDictation, DictationItem, playSynthesizedDictation, evaluateDictationAccuracy } from '@/lib/generators/audioDictationGenerator';
@@ -69,7 +70,6 @@ interface InteractiveLessonDrillProps {
 
 export const InteractiveLessonDrill: React.FC<InteractiveLessonDrillProps> = ({
   lessonSlug,
-  category,
   onDrillCompleted,
 }) => {
   // Map the practice drill to the current 13 DET task types.
@@ -138,17 +138,20 @@ export const InteractiveLessonDrill: React.FC<InteractiveLessonDrillProps> = ({
     return () => clearInterval(timer);
   }, [lessonSlug, practiceLimit]);
 
-  const persistDrillAttempt = async (
+  const assignmentId = assignment?.assignmentId;
+  const assignmentQuestionId = assignment?.questionId;
+
+  const persistDrillAttempt = useCallback(async (
     questionType: string,
     userResponse: Record<string, unknown>,
     isCorrect: boolean,
     score: number
   ) => {
-    if (!assignment?.assignmentId) return;
+    if (!assignmentId) return;
     try {
       const result = await api.recordPracticeAttempt({
-        assignmentId: assignment.assignmentId,
-        questionId: assignment.questionId,
+        assignmentId,
+        questionId: assignmentQuestionId,
         questionType,
         promptContext: `Local drill: ${lessonSlug}`,
         userResponse,
@@ -159,7 +162,7 @@ export const InteractiveLessonDrill: React.FC<InteractiveLessonDrillProps> = ({
     } catch {
       // The local result is still shown; the assignment may already be consumed.
     }
-  };
+  }, [assignmentId, assignmentQuestionId, lessonSlug]);
 
   // Only issue server assignments for drill types backed by server prompts or open-ended AI/rubric evaluation.
   // Interactive Reading/Listening local banks must not submit mismatched answers to unrelated server assignments.
@@ -708,7 +711,7 @@ export const InteractiveLessonDrill: React.FC<InteractiveLessonDrillProps> = ({
       setSpeakingCompleted(false);
       setSpeakingTranscript('Речь не распознана или сказано менее 5 слов. Попробуйте записать ответ ещё раз.');
     }
-  }, [isReadThenSpeak, onDrillCompleted]);
+  }, [isReadThenSpeak, onDrillCompleted, persistDrillAttempt]);
 
   const stopSpeakingSessionRef = useRef(stopSpeakingSession);
   useEffect(() => {
@@ -1443,9 +1446,12 @@ export const InteractiveLessonDrill: React.FC<InteractiveLessonDrillProps> = ({
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-4">
               {/* Photo */}
               <div className="rounded-2xl overflow-hidden border border-neutral-200 bg-neutral-100 flex items-center justify-center p-2 max-h-72">
-                <img
+                <Image
                   src={currentPhotoItem.imageUrl}
                   alt={currentPhotoItem.altText}
+                  width={640}
+                  height={420}
+                  unoptimized
                   className="max-h-64 w-auto rounded-xl object-contain shadow-sm"
                 />
               </div>
@@ -1622,9 +1628,12 @@ export const InteractiveLessonDrill: React.FC<InteractiveLessonDrillProps> = ({
             {/* Prompt Display */}
             {isPhotoSpeaking && (
               <div className="flex flex-col sm:flex-row gap-6 mb-5 items-center">
-                <img
+                <Image
                   src={currentPhotoItem.imageUrl}
                   alt={currentPhotoItem.altText}
+                  width={640}
+                  height={420}
+                  unoptimized
                   className="w-full sm:w-1/2 max-h-56 object-cover rounded-2xl border border-neutral-200"
                 />
                 <div className="p-4 bg-neutral-50 rounded-2xl border border-neutral-200 text-xs text-neutral-700 space-y-2 flex-1">

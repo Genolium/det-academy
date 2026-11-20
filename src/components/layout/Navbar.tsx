@@ -14,8 +14,6 @@ import { translations } from '@/lib/translations';
 import { 
   Globe, 
   GraduationCap, 
-  Keyboard, 
-  PlayCircle, 
   User as UserIcon, 
   LogOut, 
   LayoutDashboard, 

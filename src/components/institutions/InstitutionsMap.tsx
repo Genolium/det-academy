@@ -1,11 +1,10 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import 'leaflet/dist/leaflet.css';
 import { Institution, api } from '@/lib/api';
 import { directusCms } from '@/lib/directus';
-import { PillBadge } from '@/components/ui/PillBadge';
-import { Search, MapPin, Globe, ExternalLink, Filter, GraduationCap, CheckCircle2, ArrowRight } from 'lucide-react';
+import { Search, ExternalLink, Filter, GraduationCap, ArrowRight } from 'lucide-react';
 import Link from 'next/link';
 import { useSettingsStore } from '@/store/useSettingsStore';
 import { localizeCountry } from '@/lib/countryNames';
@@ -120,8 +119,8 @@ export const InstitutionsMap: React.FC = () => {
 
         if (loaded === 0) {
           setLoadError(
-            locale === 'ru'
-              ? (locale === 'ru' ? 'Каталог вузов временно недоступен. Данные не подменяются локальной копией.' : 'The university catalogue is temporarily unavailable. Data is not replaced with a local copy.')
+            useSettingsStore.getState().locale === 'ru'
+              ? 'Каталог вузов временно недоступен. Данные не подменяются локальной копией.'
               : 'The institution catalogue is temporarily unavailable. No local fallback is shown.'
           );
         } else {
@@ -159,7 +158,11 @@ export const InstitutionsMap: React.FC = () => {
           }
         } catch {}
       } catch {
-        setLoadError(locale === 'ru' ? 'Не удалось загрузить каталог вузов. Проверьте соединение и обновите страницу.' : 'Could not load the university catalogue. Check your connection and refresh the page.');
+        setLoadError(
+          useSettingsStore.getState().locale === 'ru'
+            ? 'Не удалось загрузить каталог вузов. Проверьте соединение и обновите страницу.'
+            : 'Could not load the university catalogue. Check your connection and refresh the page.'
+        );
       } finally {
         setLoading(false);
       }
@@ -193,96 +196,10 @@ export const InstitutionsMap: React.FC = () => {
     return result;
   }, [search, selectedCountry, selectedCategory, institutions]);
 
-  // 3. Initialize Leaflet Map safely in client
-  useEffect(() => {
-    if (typeof window === 'undefined' || !mapContainerRef.current) return;
-
-    // Load leaflet css dynamically if not already loaded
-    let isSubscribed = true;
-
-    // Dynamically import Leaflet once and cache module reference
-    import('leaflet').then((L) => {
-      if (!isSubscribed || !mapContainerRef.current) return;
-      leafletRef.current = L;
-
-      // Clean existing map instance if any
-      if (mapInstanceRef.current) {
-        mapInstanceRef.current.remove();
-        mapInstanceRef.current = null;
-      }
-
-      // Initialize map centered at global view with attribution disabled for clean UI
-      const map = L.map(mapContainerRef.current, {
-        center: [38.0, -20.0],
-        zoom: 3,
-        minZoom: 2,
-        maxZoom: 18,
-        scrollWheelZoom: false,
-      });
-
-      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
-        maxZoom: 19,
-      }).addTo(map);
-
-      mapInstanceRef.current = map;
-
-      // Dynamic clustering on pan and zoom
-      const onMapMove = () => {
-        // updateMarkers only closes over stable state setters and refs.
-        // eslint-disable-next-line react-hooks/immutability
-        updateMarkers(L, map, filteredInstitutionsRef.current);
-      };
-      map.on('zoomend', onMapMove);
-      map.on('moveend', onMapMove);
-
-      // eslint-disable-next-line react-hooks/immutability
-      updateMarkers(L, map, filteredInstitutions);
-    });
-
-    return () => {
-      isSubscribed = false;
-      if (mapInstanceRef.current) {
-        mapInstanceRef.current.remove();
-        mapInstanceRef.current = null;
-      }
-    };
-  }, []);
-
-  const filteredInstitutionsRef = useRef<Institution[]>(filteredInstitutions);
-  useEffect(() => {
-    // The map event handlers need the latest filters without recreating the Leaflet map.
-    // eslint-disable-next-line react-hooks/immutability
-    filteredInstitutionsRef.current = filteredInstitutions;
-  }, [filteredInstitutions]);
-
-  // 4. Debounced marker update reusing cached Leaflet module reference
-  useEffect(() => {
-    if (!mapInstanceRef.current || typeof window === 'undefined') return;
-    const timer = setTimeout(() => {
-      const render = (L: unknown) => {
-        if (!mapInstanceRef.current) return;
-        // eslint-disable-next-line react-hooks/immutability
-        updateMarkers(L, mapInstanceRef.current, filteredInstitutions);
-      };
-      if (leafletRef.current) {
-        render(leafletRef.current);
-      } else {
-        void import('leaflet').then((L) => {
-          leafletRef.current = L;
-          render(L);
-        });
-      }
-    }, 200);
-    return () => clearTimeout(timer);
-  }, [filteredInstitutions]);
-
-  // Helper to render individual university badge marker
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  function renderSingleMarker(L: any, map: any, inst: Institution) {
+  const renderSingleMarker = useCallback((L: any, map: any, inst: Institution) => {
     if (!inst.latitude || !inst.longitude) return;
 
-    // Color based on score
     const badgeBg = inst.minScore >= 125 ? '#0C2418' : inst.minScore >= 120 ? '#111315' : '#1e293b';
     const badgeText = '#D2F544';
 
@@ -340,7 +257,7 @@ export const InstitutionsMap: React.FC = () => {
           border-radius: 9999px;
           text-decoration: none;
         ">
-          ${locale === 'ru' ? 'Сайт приёмной комиссии' : 'Admissions website'} ↗
+          ${activeLocale === 'ru' ? 'Сайт приёмной комиссии' : 'Admissions website'} ↗
         </a>
       </div>
     `;
@@ -352,12 +269,10 @@ export const InstitutionsMap: React.FC = () => {
 
     marker.addTo(map);
     markersRef.current.push(marker);
-  }
+  }, []);
 
-  // Helper to draw markers: clusters into blobs at macro scale, unfolds into individual unis when zoomed in
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  function updateMarkers(L: any, map: any, list: Institution[]) {
-    // Clear old markers
+  const updateMarkers = useCallback((L: any, map: any, list: Institution[]) => {
     markersRef.current.forEach((m) => m.remove());
     markersRef.current = [];
 
@@ -366,14 +281,12 @@ export const InstitutionsMap: React.FC = () => {
     const zoom = map.getZoom();
     const bounds = map.getBounds().pad(0.25);
 
-    // Filter to current viewport
     const visible = list.filter(
       (inst) => inst.latitude && inst.longitude && bounds.contains([inst.latitude, inst.longitude])
     );
 
-    // Macro zoom (< 10): Cluster into sleek brand blobs
     if (zoom < 10) {
-      const clusterRadius = zoom <= 4 ? 80 : zoom <= 6 ? 65 : 50; // pixels
+      const clusterRadius = zoom <= 4 ? 80 : zoom <= 6 ? 65 : 50;
       const clusters: Record<string, { institutions: Institution[]; sumLat: number; sumLng: number }> = {};
 
       visible.forEach((inst) => {
@@ -394,6 +307,7 @@ export const InstitutionsMap: React.FC = () => {
         clusters[key].sumLng += inst.longitude;
       });
 
+      const activeLocale = localeRef.current;
       Object.values(clusters).forEach((cluster) => {
         const count = cluster.institutions.length;
         if (count === 1) {
@@ -424,7 +338,7 @@ export const InstitutionsMap: React.FC = () => {
                 transform: translate(-50%, -50%);
               ">
                 <span style="font-size: ${count >= 100 ? '12px' : '11px'}; font-weight: 900; line-height: 1;">${count}</span>
-                <span style="font-size: 8px; font-weight: 700; text-transform: uppercase; opacity: 0.85; line-height: 1; margin-top: 1px;">${locale === 'ru' ? 'вузов' : 'institutions'}</span>
+                <span style="font-size: 8px; font-weight: 700; text-transform: uppercase; opacity: 0.85; line-height: 1; margin-top: 1px;">${activeLocale === 'ru' ? 'вузов' : 'institutions'}</span>
               </div>
             `,
             iconSize: [blobSize, blobSize],
@@ -455,11 +369,83 @@ export const InstitutionsMap: React.FC = () => {
       return;
     }
 
-    // Micro zoom (zoom >= 10): Render individual university markers directly
     visible.slice(0, 400).forEach((inst) => {
       renderSingleMarker(L, map, inst);
     });
-  }
+  }, [renderSingleMarker]);
+
+  const filteredInstitutionsRef = useRef<Institution[]>(filteredInstitutions);
+  useEffect(() => {
+    filteredInstitutionsRef.current = filteredInstitutions;
+  }, [filteredInstitutions]);
+
+  // 3. Initialize Leaflet Map safely in client
+  useEffect(() => {
+    if (typeof window === 'undefined' || !mapContainerRef.current) return;
+
+    let isSubscribed = true;
+
+    import('leaflet').then((L) => {
+      if (!isSubscribed || !mapContainerRef.current) return;
+      leafletRef.current = L;
+
+      if (mapInstanceRef.current) {
+        mapInstanceRef.current.remove();
+        mapInstanceRef.current = null;
+      }
+
+      const map = L.map(mapContainerRef.current, {
+        center: [38.0, -20.0],
+        zoom: 3,
+        minZoom: 2,
+        maxZoom: 18,
+        scrollWheelZoom: false,
+      });
+
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+        maxZoom: 19,
+      }).addTo(map);
+
+      mapInstanceRef.current = map;
+
+      const onMapMove = () => {
+        updateMarkers(L, map, filteredInstitutionsRef.current);
+      };
+      map.on('zoomend', onMapMove);
+      map.on('moveend', onMapMove);
+
+      updateMarkers(L, map, filteredInstitutionsRef.current);
+    });
+
+    return () => {
+      isSubscribed = false;
+      if (mapInstanceRef.current) {
+        mapInstanceRef.current.remove();
+        mapInstanceRef.current = null;
+      }
+    };
+  }, [updateMarkers]);
+
+  // 4. Debounced marker update reusing cached Leaflet module reference
+  useEffect(() => {
+    if (!mapInstanceRef.current || typeof window === 'undefined') return;
+    const timer = setTimeout(() => {
+      const render = (L: unknown) => {
+        if (!mapInstanceRef.current) return;
+        updateMarkers(L, mapInstanceRef.current, filteredInstitutions);
+      };
+      if (leafletRef.current) {
+        render(leafletRef.current);
+      } else {
+        void import('leaflet').then((L) => {
+          leafletRef.current = L;
+          render(L);
+        });
+      }
+    }, 200);
+    return () => clearTimeout(timer);
+  }, [filteredInstitutions, updateMarkers]);
 
   const handleFocusInstitution = (inst: Institution) => {
     setSelectedInstitution(inst);

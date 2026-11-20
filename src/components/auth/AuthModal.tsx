@@ -16,24 +16,6 @@ interface AuthModalProps {
   onClose: () => void;
 }
 
-function localizeAuthError(message: string | null): string {
-  switch (message) {
-    case 'email, password, and name are required':
-      return 'Заполните имя, email и пароль.';
-    case 'password must contain at least 8 characters':
-      return 'Пароль должен содержать минимум 8 символов.';
-    case 'password must contain at least one letter and one digit':
-      return 'Пароль должен содержать хотя бы одну букву и одну цифру.';
-    case 'invalid email or password':
-      return 'Неверный email или пароль.';
-    case 'email is not verified':
-    case 'Email is not verified':
-      return 'Этот email ещё не подтверждён.';
-    default:
-      return message || 'Не удалось выполнить действие. Попробуйте ещё раз.';
-  }
-}
-
 export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
   const [isRegister, setIsRegister] = useState(false);
   const [email, setEmail] = useState('');
@@ -47,7 +29,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
   const errorRef = useRef<HTMLDivElement>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
 
-  const { login, register, oauthLogin, isLoading, error, errorCode, verificationEmail, clearError } = useAuthStore();
+  const { login, register, isLoading, error, errorCode, verificationEmail, clearError } = useAuthStore();
   const { setCandidateName } = useProgressStore();
   const { locale } = useSettingsStore();
   const t = translations[locale].auth;
@@ -150,23 +132,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
         if (u) setCandidateName(u.name);
         finishAuth();
       }
-    }
-  };
-
-  // Helper to parse JWT payload from real Google credential
-  const parseJwt = (token: string) => {
-    try {
-      const base64Url = token.split('.')[1];
-      const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
-      const jsonPayload = decodeURIComponent(
-        atob(base64)
-          .split('')
-          .map((c) => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2))
-          .join('')
-      );
-      return JSON.parse(jsonPayload);
-    } catch {
-      return null;
     }
   };
 

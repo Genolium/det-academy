@@ -1,14 +1,14 @@
 'use client';
 
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { vocabularyPreview, VOCABULARY_TOTAL } from '@/data/vocabularyPreview';
+import { VOCABULARY_TOTAL } from '@/data/vocabularyPreview';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useSettingsStore } from '@/store/useSettingsStore';
 import { getAuthCacheUserId, hasAuthSession } from '@/lib/auth-session';
-import { api, SRSStateResponse, SRSCardProgress } from '@/lib/api';
+import { api, SRSStateResponse } from '@/lib/api';
 import { flushSRSOutbox, submitOrQueueSRSReview } from '@/lib/srs-outbox';
 import { sound } from '@/lib/sound';
-import { Sparkles, RotateCw, Volume2, CheckCircle2, Flame, Award, ArrowRight, BookOpen, Layers } from 'lucide-react';
+import { Sparkles, RotateCw, Volume2, CheckCircle2, Flame, Award, ArrowRight } from 'lucide-react';
 
 type VocabWord = {
   id: string;
@@ -39,7 +39,6 @@ interface SrsStorage {
 
 export const SrsFlashcards: React.FC = () => {
   const [vocabData, setVocabData] = useState<VocabWord[]>([]);
-  const [vocabLoaded, setVocabLoaded] = useState(false);
   const { locale } = useSettingsStore();
   const ru = locale === 'ru';
   const { user } = useAuthStore();
@@ -51,7 +50,6 @@ export const SrsFlashcards: React.FC = () => {
       void import('@/data/academicVocabulary.json').then((mod) => {
         if (!active) return;
         setVocabData(mod.default as VocabWord[]);
-        setVocabLoaded(true);
       });
     };
     const idle = window.requestIdleCallback?.(
@@ -239,7 +237,7 @@ export const SrsFlashcards: React.FC = () => {
       .slice(0, 3)
       .map((entry) => entry.definitionEn);
     return [currentWord.definitionEn, ...pool].sort(() => Math.random() - 0.5);
-  }, [currentWord?.id]);
+  }, [currentWord, vocabData]);
 
   const cardProgress = currentWord
     ? storage.cards[currentWord.id] || {

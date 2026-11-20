@@ -3,6 +3,7 @@
 import React, { useEffect, useState, useCallback, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
+import Image from 'next/image';
 import { useAuthStore } from '@/store/useAuthStore';
 import { TOTAL_LESSONS, useProgressStore } from '@/store/useProgressStore';
 import { api, LinkedProvidersResponse } from '@/lib/api';
@@ -13,14 +14,12 @@ import {
   KeyRound,
   CheckCircle2,
   AlertCircle,
-  ExternalLink,
   GraduationCap,
   Sparkles,
   LogOut,
   Loader2,
   Trash2,
   Plus,
-  Award,
   ChevronRight,
   Clock,
   Keyboard,
@@ -44,10 +43,9 @@ function ProfileContent() {
   const ru = locale === 'ru';
   const searchParams = useSearchParams();
   const { user, isAuthenticated, isLoading, logout, updateProfile } = useAuthStore();
-  const { completedLessons, bestTypingWpm, testResults, candidateName, setCandidateName } = useProgressStore();
+  const { completedLessons, bestTypingWpm, testResults, setCandidateName } = useProgressStore();
 
   const [providerData, setProviderData] = useState<LinkedProvidersResponse | null>(null);
-  const [isLoadingProviders, setIsLoadingProviders] = useState(true);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
 
   // Status messages
@@ -182,14 +180,11 @@ function ProfileContent() {
 
   // Load linked providers
   const loadProviders = useCallback(async () => {
-    setIsLoadingProviders(true);
     try {
       const data = await api.getLinkedProviders();
       setProviderData(data);
     } catch (err) {
       console.error('Failed to load linked providers:', err);
-    } finally {
-      setIsLoadingProviders(false);
     }
   }, []);
 
@@ -205,7 +200,7 @@ function ProfileContent() {
       setSuccessMsg(c.socialLinked);
       loadProviders();
     }
-  }, [searchParams, loadProviders]);
+  }, [searchParams, loadProviders, c.socialLinked]);
 
   const handleUnlink = async (provider: 'google' | 'apple' | 'vk' | 'yandex') => {
     setErrorMsg(null);
@@ -367,7 +362,14 @@ function ProfileContent() {
           <div className="flex items-center gap-4 sm:gap-6">
             <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-neutral-900 border border-neutral-800 text-[#D2F544] flex items-center justify-center font-black text-2xl sm:text-3xl shadow-lg shrink-0 overflow-hidden">
               {safeHttpUrl(user.avatarUrl) ? (
-                <img src={safeHttpUrl(user.avatarUrl)!} alt={user.name || 'User'} className="w-full h-full object-cover" />
+                <Image
+                  src={safeHttpUrl(user.avatarUrl)!}
+                  alt={user.name || 'User'}
+                  width={80}
+                  height={80}
+                  unoptimized
+                  className="w-full h-full object-cover"
+                />
               ) : user.name ? (
                 user.name.charAt(0).toUpperCase()
               ) : (

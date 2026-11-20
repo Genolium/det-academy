@@ -82,12 +82,13 @@ export const ListenAndType: React.FC<ListenAndTypeProps> = ({ onComplete }) => {
   }, [playAudio]);
 
   const autoPlayedRef = useRef<string | null>(null);
+  const currentItemId = currentItem?.id;
   useEffect(() => {
-    if (!currentItem || autoPlayedRef.current === currentItem.id) return;
-    autoPlayedRef.current = currentItem.id;
+    if (!currentItemId || autoPlayedRef.current === currentItemId) return;
+    autoPlayedRef.current = currentItemId;
     const autoPlay = setTimeout(() => playAudioRef.current(), 1000);
     return () => clearTimeout(autoPlay);
-  }, [currentItem?.id]);
+  }, [currentItemId]);
 
   const handleSubmit = useCallback(() => {
     if (isSubmittedRef.current || !currentItem) return;

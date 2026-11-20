@@ -96,7 +96,7 @@ for (const level of LEVELS) {
     });
   }
 
-  fillBlanks[level].forEach(([before, word, after], index) => {
+  fillBlanks[level].forEach(([before, word, after]) => {
     const prefixLength = Math.min(3, Math.max(2, word.length - 1));
     const prefix = word.slice(0, prefixLength);
     rows.push({
@@ -115,7 +115,7 @@ for (const level of LEVELS) {
     });
   });
 
-  listenSentences[level].forEach((sentence, index) => {
+  listenSentences[level].forEach((sentence) => {
     rows.push({
       id: nextId('LISTEN_TYPE'),
       type: 'LISTEN_TYPE',

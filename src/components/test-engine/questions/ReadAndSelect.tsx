@@ -85,11 +85,13 @@ export const ReadAndSelect: React.FC<ReadAndSelectProps> = ({ onComplete }) => {
     handleChoiceRef.current = handleChoice;
   }, [handleChoice]);
 
+  const currentItemId = currentItem?.id;
+  const currentTimeLimit = currentItem?.timeLimitSec || 5;
+
   useEffect(() => {
-    if (!currentItem) return;
-    const limit = currentItem.timeLimitSec || 5;
-    const deadline = Date.now() + limit * 1000;
-    setTimeLeft(limit);
+    if (!currentItemId) return;
+    const deadline = Date.now() + currentTimeLimit * 1000;
+    setTimeLeft(currentTimeLimit);
     isHandlingAnswer.current = false;
 
     const interval = setInterval(() => {
@@ -102,7 +104,7 @@ export const ReadAndSelect: React.FC<ReadAndSelectProps> = ({ onComplete }) => {
     }, 250);
 
     return () => clearInterval(interval);
-  }, [currentItem?.id, currentItem?.timeLimitSec]);
+  }, [currentItemId, currentTimeLimit]);
 
   if (pool.length === 0) {
     return (

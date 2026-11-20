@@ -63,6 +63,9 @@ export const InteractiveWriting: React.FC<InteractiveWritingProps> = ({ onComple
   const isPartAdvancingRef = useRef(false);
   const part1SpentRef = useRef(0);
 
+  const { clearDraft: clearPart1Draft } = part1Draft;
+  const { clearDraft: clearPart2Draft } = part2Draft;
+
   const handleNext = useCallback(() => {
     if (isPartAdvancingRef.current) return;
     if (part === 1) {
@@ -76,8 +79,8 @@ export const InteractiveWriting: React.FC<InteractiveWritingProps> = ({ onComple
       const part2Spent = Math.max(0, 180 - timeLeft);
 
       if (backendSessionId && serverQ) {
-        part1Draft.clearDraft();
-        part2Draft.clearDraft();
+        clearPart1Draft();
+        clearPart2Draft();
         submitOrQueueResponse(backendSessionId, {
           questionId: serverQ.id,
           userResponse: { part1: finalP1, part2: finalP2 },
@@ -89,7 +92,7 @@ export const InteractiveWriting: React.FC<InteractiveWritingProps> = ({ onComple
       recordInteractiveWritingResult(finalP1, finalP2);
       onComplete();
     }
-  }, [backendSessionId, onComplete, part, recordInteractiveWritingResult, serverQ, timeLeft]);
+  }, [backendSessionId, clearPart1Draft, clearPart2Draft, onComplete, part, recordInteractiveWritingResult, serverQ, timeLeft]);
 
   const handleNextRef = useRef(handleNext);
   useEffect(() => {

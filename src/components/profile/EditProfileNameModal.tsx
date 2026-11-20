@@ -4,7 +4,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useProgressStore } from '@/store/useProgressStore';
 import { useFocusTrap } from '@/lib/useFocusTrap';
-import { X, User, CheckCircle2, AlertCircle, Loader2, Award, Sparkles } from 'lucide-react';
+import { X, User, CheckCircle2, AlertCircle, Loader2, Award } from 'lucide-react';
 
 interface EditProfileNameModalProps {
   isOpen: boolean;
