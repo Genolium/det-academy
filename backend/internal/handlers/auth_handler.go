@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"crypto/subtle"
 	"det-academy-backend/internal/models"
 	"det-academy-backend/internal/service"
 	"encoding/json"
@@ -95,6 +96,14 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if token == "" {
+		RespondJSON(w, http.StatusCreated, models.AuthResponse{
+			User:                 *user,
+			VerificationRequired: true,
+		})
+		return
+	}
+
 	h.setAuthCookies(w, r, user.ID, token)
 
 	RespondJSON(w, http.StatusCreated, models.AuthResponse{
@@ -163,13 +172,14 @@ func (h *AuthHandler) StartOAuth(w http.ResponseWriter, r *http.Request) {
 
 func (h *AuthHandler) OAuthLogin(w http.ResponseWriter, r *http.Request) {
 	var req models.OAuthLoginRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&req); err != nil {
 		RespondError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
 
 	stateCookie, cookieErr := r.Cookie("det_oauth_state")
-	if cookieErr != nil || stateCookie.Value == "" || req.State == "" || req.State != stateCookie.Value {
+	if cookieErr != nil || stateCookie.Value == "" || req.State == "" ||
+		subtle.ConstantTimeCompare([]byte(req.State), []byte(stateCookie.Value)) != 1 {
 		RespondError(w, http.StatusBadRequest, "oauth state is invalid or expired")
 		return
 	}
@@ -342,10 +352,21 @@ func (h *AuthHandler) LinkProvider(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req models.LinkProviderRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&req); err != nil {
 		RespondError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
+
+	stateCookie, cookieErr := r.Cookie("det_oauth_state")
+	if cookieErr != nil || stateCookie.Value == "" || req.State == "" ||
+		subtle.ConstantTimeCompare([]byte(req.State), []byte(stateCookie.Value)) != 1 {
+		RespondError(w, http.StatusBadRequest, "oauth state is invalid or expired")
+		return
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name: "det_oauth_state", Value: "", Path: "/", MaxAge: -1,
+		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: h.secureCookie,
+	})
 
 	if err := h.authService.LinkSocialAccount(r.Context(), userID, req); err != nil {
 		RespondError(w, http.StatusBadRequest, err.Error())

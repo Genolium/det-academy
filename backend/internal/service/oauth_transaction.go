@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
+	"det-academy-backend/internal/config"
 	"det-academy-backend/internal/models"
 	"encoding/base64"
 	"encoding/hex"
@@ -18,6 +19,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -45,24 +47,54 @@ func hashState(state string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func isAllowedOAuthRedirect(raw string) bool {
-	parsed, err := url.Parse(raw)
-	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
-		return false
-	}
-	if parsed.Scheme != "https" && !(parsed.Scheme == "http" && (parsed.Hostname() == "localhost" || parsed.Hostname() == "127.0.0.1")) {
-		return false
-	}
-	allowed := []string{"det-academy.ru", "www.det-academy.ru", "localhost", "127.0.0.1"}
-	if extra := os.Getenv("ALLOWED_ORIGIN"); extra != "" {
-		for _, origin := range strings.Split(extra, ",") {
-			if parsedOrigin, err := url.Parse(strings.TrimSpace(origin)); err == nil && parsedOrigin.Hostname() != "" {
-				allowed = append(allowed, parsedOrigin.Hostname())
+var (
+	oauthAllowedOriginsMu sync.RWMutex
+	oauthAllowedOrigins   []string
+	oauthProductionMode   *bool
+)
+
+// ConfigureAllowedOrigins sets the normalized scheme://host[:port] origins used
+// to validate OAuth redirect URIs across the auth service.
+func ConfigureAllowedOrigins(origins []string, isProduction bool) {
+	normalized := make([]string, 0, len(origins))
+	seen := make(map[string]struct{}, len(origins))
+	for _, raw := range origins {
+		if norm, ok := config.NormalizeOrigin(raw); ok {
+			if _, exists := seen[norm]; !exists {
+				seen[norm] = struct{}{}
+				normalized = append(normalized, norm)
 			}
 		}
 	}
-	for _, host := range allowed {
-		if strings.EqualFold(parsed.Hostname(), host) {
+	oauthAllowedOriginsMu.Lock()
+	oauthAllowedOrigins = normalized
+	prod := isProduction
+	oauthProductionMode = &prod
+	oauthAllowedOriginsMu.Unlock()
+}
+
+func isAllowedOAuthRedirect(raw string) bool {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || parsed.User != nil || parsed.Host == "" {
+		return false
+	}
+	originNorm, ok := config.NormalizeOrigin(parsed.Scheme + "://" + parsed.Host)
+	if !ok {
+		return false
+	}
+	isProd := config.IsProductionEnv()
+	oauthAllowedOriginsMu.RLock()
+	configured := append([]string(nil), oauthAllowedOrigins...)
+	if oauthProductionMode != nil {
+		isProd = *oauthProductionMode
+	}
+	oauthAllowedOriginsMu.RUnlock()
+
+	if len(configured) == 0 {
+		configured = config.ParseAllowedOrigins(os.Getenv("ALLOWED_ORIGIN"), isProd)
+	}
+	for _, allowed := range configured {
+		if allowed == originNorm {
 			return true
 		}
 	}
@@ -248,7 +280,7 @@ func (s *AuthService) exchangeGoogleCode(ctx context.Context, transaction *model
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&payload); err != nil || payload.IDToken == "" {
 		return "", "", "", "", errors.New("google token response did not include id_token")
 	}
-	return s.verifyGoogleToken(ctx, payload.IDToken)
+	return s.verifyGoogleTokenWithNonce(ctx, payload.IDToken, transaction.Nonce)
 }
 
 func (s *AuthService) appleClientSecret() (string, error) {

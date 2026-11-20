@@ -4,13 +4,13 @@ import (
 	"bufio"
 	"context"
 	"crypto/subtle"
+	"det-academy-backend/internal/config"
 	"det-academy-backend/internal/repository"
 	"det-academy-backend/internal/service"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -188,14 +188,31 @@ func CheckDailyLimit(w http.ResponseWriter, r *http.Request, guard *service.Limi
 	return false
 }
 
+// BodySizeLimitMiddleware enforces a strict request body cap by default while
+// allowing a larger cap on multipart audio upload endpoints.
+func BodySizeLimitMiddleware(defaultMax, audioMax int64) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Body != nil {
+				limit := defaultMax
+				if strings.HasSuffix(r.URL.Path, "/audio") && audioMax > limit {
+					limit = audioMax
+				}
+				r.Body = http.MaxBytesReader(w, r.Body, limit)
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
 // OriginGuardMiddleware rejects browser state-changing requests coming from
-// an origin that is not explicitly trusted. Requests without Origin (CLI,
-// server-to-server) are allowed and still require a bearer token/cookie.
+// an origin that is not explicitly trusted (matching exact scheme://host[:port]).
+// Requests without Origin (CLI, server-to-server) are allowed and still require a bearer token/cookie.
 func OriginGuardMiddleware(allowedOrigins []string) func(http.Handler) http.Handler {
-	allowedHosts := map[string]bool{}
+	allowedSet := make(map[string]bool, len(allowedOrigins))
 	for _, origin := range allowedOrigins {
-		if parsed, err := url.Parse(origin); err == nil && parsed.Hostname() != "" {
-			allowedHosts[strings.ToLower(parsed.Hostname())] = true
+		if norm, ok := config.NormalizeOrigin(origin); ok {
+			allowedSet[norm] = true
 		}
 	}
 	return func(next http.Handler) http.Handler {
@@ -210,8 +227,8 @@ func OriginGuardMiddleware(allowedOrigins []string) func(http.Handler) http.Hand
 				next.ServeHTTP(w, r)
 				return
 			}
-			parsed, err := url.Parse(origin)
-			if err != nil || !allowedHosts[strings.ToLower(parsed.Hostname())] {
+			norm, ok := config.NormalizeOrigin(origin)
+			if !ok || !allowedSet[norm] {
 				RespondError(w, http.StatusForbidden, "origin is not allowed")
 				return
 			}
@@ -273,7 +290,7 @@ func MetricsMiddleware(next http.Handler) http.Handler {
 func metricsAuthorized(r *http.Request) bool {
 	expected := strings.TrimSpace(os.Getenv("METRICS_TOKEN"))
 	if expected == "" {
-		return strings.ToLower(strings.TrimSpace(os.Getenv("ENV"))) != "production"
+		return !config.IsProductionEnv()
 	}
 	provided := ""
 	if header := r.Header.Get("Authorization"); strings.HasPrefix(header, "Bearer ") {

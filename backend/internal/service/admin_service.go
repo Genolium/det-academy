@@ -132,6 +132,12 @@ func (s *AdminService) CreateBanner(ctx context.Context, req models.CreateBanner
 	if req.TargetURL == "" || req.AltText == "" {
 		return nil, errors.New("target url and alt text are required")
 	}
+	if err := validateSafeHTTPURL(req.TargetURL); err != nil {
+		return nil, errors.New("targetUrl must use http or https")
+	}
+	if err := validateSafeHTTPURL(req.ImageURL); err != nil {
+		return nil, errors.New("imageUrl must use http or https")
+	}
 	if req.Placement == "" {
 		req.Placement = "HEADER"
 	}
@@ -156,6 +162,15 @@ func (s *AdminService) CreateBanner(ctx context.Context, req models.CreateBanner
 }
 
 func (s *AdminService) UpdateBanner(ctx context.Context, b *models.AdBanner) error {
+	if b.TargetURL == "" {
+		return errors.New("target url is required")
+	}
+	if err := validateSafeHTTPURL(b.TargetURL); err != nil {
+		return errors.New("targetUrl must use http or https")
+	}
+	if err := validateSafeHTTPURL(b.ImageURL); err != nil {
+		return errors.New("imageUrl must use http or https")
+	}
 	return s.bRepo.Update(ctx, b)
 }
 

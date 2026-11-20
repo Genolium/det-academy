@@ -30,6 +30,12 @@ func (s *InstitutionService) Create(ctx context.Context, req models.CreateInstit
 	if req.Name == "" || req.Country == "" {
 		return nil, errors.New("name and country are required")
 	}
+	if err := validateSafeHTTPURL(req.WebsiteURL); err != nil {
+		return nil, errors.New("websiteUrl must use http or https")
+	}
+	if err := validateSafeHTTPURL(req.LogoURL); err != nil {
+		return nil, errors.New("logoUrl must use http or https")
+	}
 	if req.MinScore == 0 {
 		req.MinScore = 115
 	}

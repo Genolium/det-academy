@@ -91,6 +91,7 @@ func doJSONRequest(t *testing.T, r http.Handler, method, path, token, ip, device
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	if ip != "" {
+		req.RemoteAddr = "127.0.0.1:1234"
 		req.Header.Set("X-Forwarded-For", ip)
 	}
 	if device != "" {
@@ -352,6 +353,7 @@ func TestSpeakingAudioUploadConsumesIPLimit(t *testing.T) {
 		_ = writer.Close()
 
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/test/sessions/"+session.ID+"/audio", &body)
+		req.RemoteAddr = "127.0.0.1:1234"
 		req.Header.Set("Content-Type", writer.FormDataContentType())
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set("X-Forwarded-For", ip)

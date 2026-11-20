@@ -80,3 +80,16 @@ func TestCSRFExemptsLoginAndRefresh(t *testing.T) {
 		}
 	}
 }
+
+func TestCSRFProtectsCookieLogoutAndOAuthStart(t *testing.T) {
+	for _, path := range []string{"/api/v1/auth/logout", "/api/v1/auth/oauth/start"} {
+		without := runCSRFRequest(t, http.MethodPost, path, map[string]string{"det_token": "jwt"}, "", "")
+		if without != http.StatusForbidden {
+			t.Fatalf("%s without CSRF = %d, want 403", path, without)
+		}
+		with := runCSRFRequest(t, http.MethodPost, path, map[string]string{"det_token": "jwt", "det_csrf": "csrf-ok"}, "csrf-ok", "")
+		if with != http.StatusNoContent {
+			t.Fatalf("%s with CSRF = %d, want 204", path, with)
+		}
+	}
+}

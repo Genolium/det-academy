@@ -3,6 +3,7 @@ package handlers
 import (
 	"det-academy-backend/internal/service"
 	"errors"
+	"log"
 	"net/http"
 )
 
@@ -41,11 +42,12 @@ func (h *AnalyticsHandler) Timeseries(w http.ResponseWriter, r *http.Request) {
 	}
 	series, err := h.service.Timeseries(r.Context(), window, metric)
 	if err != nil {
-		status := http.StatusInternalServerError
 		if errors.Is(err, service.ErrInvalidAnalyticsRange) {
-			status = http.StatusBadRequest
+			RespondError(w, http.StatusBadRequest, err.Error())
+			return
 		}
-		RespondError(w, status, err.Error())
+		log.Printf("[Analytics] timeseries error: %v", err)
+		RespondError(w, http.StatusInternalServerError, "failed to load timeseries")
 		return
 	}
 	RespondJSON(w, http.StatusOK, series)

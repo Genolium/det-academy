@@ -1,18 +1,17 @@
 package handlers
 
 import (
+	"det-academy-backend/internal/config"
+	"det-academy-backend/internal/repository"
 	"encoding/json"
 	"math"
 	"math/rand"
 	"net/http"
-	"net/url"
 	"os"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
-	"det-academy-backend/internal/repository"
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 )
@@ -28,29 +27,54 @@ const (
 	arenaWriteWait  = 10 * time.Second
 )
 
+var (
+	wsOriginsMu   sync.RWMutex
+	wsOriginSet   map[string]bool
+	wsOriginsInit bool
+	wsIsProdMode  bool
+)
+
+// ConfigureWebSocketOrigins configures exact normalized origins accepted during WebSocket upgrades.
+func ConfigureWebSocketOrigins(origins []string, isProduction bool) {
+	allowed := make(map[string]bool, len(origins))
+	for _, raw := range origins {
+		if norm, ok := config.NormalizeOrigin(raw); ok {
+			allowed[norm] = true
+		}
+	}
+	wsOriginsMu.Lock()
+	wsOriginSet = allowed
+	wsOriginsInit = true
+	wsIsProdMode = isProduction
+	wsOriginsMu.Unlock()
+}
+
 func allowedWebSocketOrigin(r *http.Request) bool {
 	origin := r.Header.Get("Origin")
 	if origin == "" {
 		return true // CLI/health probes do not send Origin.
 	}
-	parsed, err := url.Parse(origin)
-	if err != nil || parsed.Hostname() == "" {
+	norm, ok := config.NormalizeOrigin(origin)
+	if !ok {
 		return false
 	}
-	host := strings.ToLower(parsed.Hostname())
-	if host == "localhost" || host == "127.0.0.1" {
-		return true
-	}
-	for _, allowed := range strings.Split(os.Getenv("ALLOWED_ORIGIN"), ",") {
-		allowed = strings.TrimSpace(allowed)
-		if allowed == "" {
-			continue
+
+	wsOriginsMu.RLock()
+	initialized := wsOriginsInit
+	configured := wsOriginSet
+	isProd := wsIsProdMode
+	wsOriginsMu.RUnlock()
+
+	if !initialized {
+		isProd = config.IsProductionEnv()
+		parsedOrigins := config.ParseAllowedOrigins(os.Getenv("ALLOWED_ORIGIN"), isProd)
+		configured = make(map[string]bool, len(parsedOrigins))
+		for _, allowed := range parsedOrigins {
+			configured[allowed] = true
 		}
-		if parsedAllowed, parseErr := url.Parse(allowed); parseErr == nil && strings.EqualFold(parsedAllowed.Hostname(), host) {
-			return true
-		}
 	}
-	return false
+	_ = isProd
+	return configured[norm]
 }
 
 type ArenaMessage struct {

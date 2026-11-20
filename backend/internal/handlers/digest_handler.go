@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"log"
 	"net/http"
 
 	"det-academy-backend/internal/service"
@@ -21,7 +22,8 @@ func (h *DigestHandler) SendWeekly(w http.ResponseWriter, r *http.Request) {
 	dryRun := r.URL.Query().Get("dryRun") == "true"
 	sent, skipped, err := h.digestService.SendWeekly(r.Context(), dryRun)
 	if err != nil {
-		RespondError(w, http.StatusInternalServerError, err.Error())
+		log.Printf("[Digest] send weekly error: %v", err)
+		RespondError(w, http.StatusInternalServerError, "failed to send weekly digest")
 		return
 	}
 	RespondJSON(w, http.StatusOK, map[string]interface{}{

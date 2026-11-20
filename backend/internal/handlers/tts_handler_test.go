@@ -106,6 +106,7 @@ func TestTTSHandlerLimitsPaidSynthesisNotCacheHits(t *testing.T) {
 
 	request := func(text, ip string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/tts?text="+text, nil)
+		req.RemoteAddr = "127.0.0.1:1234"
 		req.Header.Set("X-Forwarded-For", "203.0.113.9, "+ip)
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
@@ -140,11 +141,13 @@ func TestTTSHandlerSpoofedForwardedForCannotRotateQuota(t *testing.T) {
 	handler.NewGlobalPerDay = 10
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/tts?text=One", nil)
+	req.RemoteAddr = "127.0.0.1:1234"
 	// The client tries to look like a new address; nginx appends the real one.
 	req.Header.Set("X-Forwarded-For", "1.2.3.4, 198.51.100.7")
 	handler.ServeHTTP(httptest.NewRecorder(), req)
 
 	req = httptest.NewRequest(http.MethodGet, "/api/v1/tts?text=Two", nil)
+	req.RemoteAddr = "127.0.0.1:1234"
 	req.Header.Set("X-Forwarded-For", "5.6.7.8, 198.51.100.7")
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
@@ -182,8 +185,18 @@ func TestClientIPUsesLastForwardedHop(t *testing.T) {
 
 func TestClientIPCanonicalisesEquivalentIPv6(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.RemoteAddr = "127.0.0.1:1234"
 	req.Header.Set("X-Forwarded-For", "2001:0db8:0:0:0:0:0:1")
 	if got := clientIP(req); got != "2001:db8::1" {
 		t.Fatalf("clientIP = %q, want canonical IPv6", got)
+	}
+}
+
+func TestClientIPIgnoresForwardedForFromUntrustedPeer(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.RemoteAddr = "198.51.100.99:4321"
+	req.Header.Set("X-Forwarded-For", "203.0.113.5")
+	if got := clientIP(req); got != "198.51.100.99" {
+		t.Fatalf("untrusted peer spoofed clientIP = %q, want 198.51.100.99", got)
 	}
 }

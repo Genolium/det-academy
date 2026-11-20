@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"html"
 	"log"
 	"net/http"
 	"os"
@@ -30,14 +31,14 @@ type Sender interface {
 func verificationHTML(link string) string {
 	return fmt.Sprintf(
 		`<p>Здравствуйте!</p><p>Подтвердите email, чтобы сохранить прогресс и получать отчёты.</p><p><a href="%s">Подтвердить email</a></p><p>Ссылка действует 24 часа.</p>`,
-		link,
+		html.EscapeString(link),
 	)
 }
 
 func passwordResetHTML(link string) string {
 	return fmt.Sprintf(
 		`<p>Здравствуйте!</p><p>Вы запросили сброс пароля в DET Academy.</p><p><a href="%s">Задать новый пароль</a></p><p>Ссылка действует 30 минут. Если вы не запрашивали сброс, просто игнорируйте письмо.</p>`,
-		link,
+		html.EscapeString(link),
 	)
 }
 

@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"html"
 	"log"
 	"os"
 	"strings"
@@ -153,7 +154,7 @@ func digestMessage(user models.User, report *models.WeeklyReport, week time.Time
 		recommendation = report.Recommendations[0]
 	}
 	subject := fmt.Sprintf("DET Academy: your week of %s", week.Format("02 Jan"))
-	html := fmt.Sprintf(`
+	htmlBody := fmt.Sprintf(`
 <div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;color:#111">
   <h1 style="font-size:22px">Your week at DET Academy</h1>
   <p>Hi %s,</p>
@@ -167,6 +168,6 @@ func digestMessage(user models.User, report *models.WeeklyReport, week time.Time
   <p><strong>Next step:</strong> %s</p>
   <p><a href="https://det-academy.ru/practice/adaptive">Open adaptive practice</a></p>
   <p style="color:#666;font-size:12px">You receive this weekly summary because you have a verified DET Academy account. <a href="%s">Unsubscribe from weekly summaries</a>.</p>
-</div>`, name, report.StudyDays, report.MockTests, report.SRSReviews, report.RangeLow, report.RangeHigh, weakest, recommendation, unsubscribeURL)
-	return subject, html
+</div>`, html.EscapeString(name), report.StudyDays, report.MockTests, report.SRSReviews, report.RangeLow, report.RangeHigh, html.EscapeString(weakest), html.EscapeString(recommendation), html.EscapeString(unsubscribeURL))
+	return subject, htmlBody
 }

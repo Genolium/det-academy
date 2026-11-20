@@ -57,13 +57,12 @@ func csrfExemptPath(path string) bool {
 	case "/api/v1/auth/login",
 		"/api/v1/auth/register",
 		"/api/v1/auth/oauth",
-		"/api/v1/auth/oauth/start",
 		"/api/v1/auth/verify-email",
 		"/api/v1/auth/resend-verification-by-email",
 		"/api/v1/auth/forgot-password",
 		"/api/v1/auth/reset-password",
 		"/api/v1/auth/refresh",
-		"/api/v1/auth/logout",
+		"/api/v1/email/unsubscribe",
 		"/api/v1/client-errors":
 		return true
 	default:

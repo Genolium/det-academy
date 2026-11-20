@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strings"
 	"syscall"
 	"time"
 
@@ -28,44 +27,6 @@ import (
 	"github.com/go-chi/cors"
 	"github.com/google/uuid"
 )
-
-// corsOrigins returns explicit origins. A wildcard "*" must not be used together with
-// AllowCredentials (browsers reject it), so ALLOWED_ORIGIN is appended instead.
-func corsOrigins() []string {
-	origins := []string{
-		"http://localhost:3000",
-		"http://127.0.0.1:3000",
-		"http://frontend:3000",
-		"http://localhost:13000",
-		"http://127.0.0.1:13000",
-		"http://localhost:18080",
-		"http://127.0.0.1:18080",
-		"https://det-academy.ru",
-		"http://det-academy.ru",
-		"https://www.det-academy.ru",
-		"http://www.det-academy.ru",
-	}
-	if extra := os.Getenv("ALLOWED_ORIGIN"); extra != "" && extra != "*" {
-		for _, o := range strings.Split(extra, ",") {
-			trimmed := strings.TrimSpace(o)
-			if trimmed != "" {
-				origins = append(origins, trimmed)
-			}
-		}
-	}
-	// In production only HTTPS origins are accepted: a stray http://localhost
-	// entry in .env would otherwise let a local page make credentialed calls.
-	if strings.ToLower(strings.TrimSpace(os.Getenv("ENV"))) == "production" {
-		secure := origins[:0]
-		for _, origin := range origins {
-			if strings.HasPrefix(strings.ToLower(origin), "https://") {
-				secure = append(secure, origin)
-			}
-		}
-		return secure
-	}
-	return origins
-}
 
 // runMigrationsCommand applies every pending migration and reports the result.
 func runMigrationsCommand() error {
@@ -216,9 +177,13 @@ func main() {
 	// counters so a second account or a cleared cookie does not reset them.
 	limitGuard := service.NewLimitGuard(store.Limits(), cfg.JWTSecret)
 	handlers.ConfigureRateLimitStore(store.Limits())
+	handlers.ConfigureTrustedProxies(cfg.TrustedProxyCIDRs)
+	handlers.ConfigureWebSocketOrigins(cfg.AllowedOrigins, cfg.IsProduction())
+	service.ConfigureAllowedOrigins(cfg.AllowedOrigins, cfg.IsProduction())
+	service.ConfigureUnsubscribeSecret(cfg.DigestUnsubscribeSecret)
 
 	// Initialize Handlers
-	authHandler := handlers.NewAuthHandler(authService, cfg.Env == "production")
+	authHandler := handlers.NewAuthHandler(authService, cfg.IsProduction())
 	theoryHandler := handlers.NewTheoryHandler(theoryService)
 	testHandler := handlers.NewTestHandler(catService)
 	certHandler := handlers.NewCertificateHandler(certService)
@@ -274,19 +239,17 @@ func main() {
 
 	// Global Middlewares
 	r.Use(chiMiddleware.RequestID)
-	r.Use(chiMiddleware.RealIP)
-	r.Use(handlers.ClientIdentityMiddleware(limitGuard))
-	r.Use(chiMiddleware.RequestSize(30 << 20))
-	r.Use(handlers.MetricsMiddleware)
 	r.Use(chiMiddleware.Recoverer)
 	r.Use(observability.Middleware)
+	r.Use(handlers.MetricsMiddleware)
+	r.Use(handlers.ClientIdentityMiddleware(limitGuard))
+	r.Use(handlers.BodySizeLimitMiddleware(1<<20, 30<<20))
 	r.Use(chiMiddleware.Timeout(60 * time.Second))
 
 	// CORS configuration: Allow explicit trusted origins with credentials
-	allowedOrigins := corsOrigins()
-	r.Use(handlers.OriginGuardMiddleware(allowedOrigins))
+	r.Use(handlers.OriginGuardMiddleware(cfg.AllowedOrigins))
 	r.Use(cors.Handler(cors.Options{
-		AllowedOrigins:   allowedOrigins,
+		AllowedOrigins:   cfg.AllowedOrigins,
 		AllowedMethods:   []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
 		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type", "X-CSRF-Token", "X-Device-Id"},
 		ExposedHeaders:   []string{"Link"},
@@ -340,8 +303,9 @@ func main() {
 			r.With(handlers.AuthMiddleware(authService)).Post("/password", authHandler.SetPassword)
 		})
 
-		// Public unsubscribe link embedded in the weekly digest.
+		// Public unsubscribe confirmation (GET) and mutation (POST) embedded in weekly digest.
 		r.With(handlers.RateLimitMiddleware(30, time.Minute)).Get("/email/unsubscribe", emailHandler.Unsubscribe)
+		r.With(handlers.RateLimitMiddleware(30, time.Minute)).Post("/email/unsubscribe", emailHandler.Unsubscribe)
 
 		// User Study Plan, Error Notebook, SRS, and Skill Analytics
 		r.Route("/user", func(r chi.Router) {
@@ -416,7 +380,7 @@ func main() {
 
 		// Certificates routes (Public verification and retrieval)
 		r.Route("/certificates", func(r chi.Router) {
-			r.Get("/{id}", certHandler.GetByID)
+			r.With(handlers.RateLimitMiddleware(60, time.Minute)).Get("/{id}", certHandler.GetByID)
 			r.With(handlers.AuthMiddleware(authService)).Post("/", certHandler.IssueCertificate)
 			r.With(handlers.AuthMiddleware(authService)).Get("/user/me", certHandler.GetMyCertificates)
 		})
@@ -428,7 +392,7 @@ func main() {
 		// Ad Banners routes
 		r.Route("/banners", func(r chi.Router) {
 			r.Get("/", bannerHandler.GetBanners)
-			r.Post("/{id}/click", bannerHandler.RecordClick)
+			r.With(handlers.RateLimitMiddleware(30, time.Minute)).Post("/{id}/click", bannerHandler.RecordClick)
 		})
 
 		// Universities & Institutions accepting DET

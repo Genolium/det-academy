@@ -6,6 +6,7 @@ import (
 	"det-academy-backend/internal/service"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"strconv"
 
@@ -44,7 +45,8 @@ func (h *StudyHandler) GetGoals(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
-		RespondError(w, http.StatusInternalServerError, err.Error())
+		log.Printf("[Study] get goals error: %v", err)
+		RespondError(w, http.StatusInternalServerError, "failed to load study goals")
 		return
 	}
 
@@ -89,7 +91,8 @@ func (h *StudyHandler) GetStudyPlan(w http.ResponseWriter, r *http.Request) {
 			RespondJSON(w, http.StatusOK, models.StudyPlanResponse{Configured: false})
 			return
 		}
-		RespondError(w, http.StatusInternalServerError, err.Error())
+		log.Printf("[Study] get study plan error: %v", err)
+		RespondError(w, http.StatusInternalServerError, "failed to load study plan")
 		return
 	}
 
@@ -107,7 +110,8 @@ func (h *StudyHandler) GetSkillAnalytics(w http.ResponseWriter, r *http.Request)
 
 	analytics, err := h.studyService.GetSkillAnalytics(r.Context(), userID)
 	if err != nil {
-		RespondError(w, http.StatusInternalServerError, err.Error())
+		log.Printf("[Study] get skill analytics error: %v", err)
+		RespondError(w, http.StatusInternalServerError, "failed to load skill analytics")
 		return
 	}
 
@@ -125,7 +129,8 @@ func (h *StudyHandler) GetErrors(w http.ResponseWriter, r *http.Request) {
 
 	errorsList, err := h.studyService.GetErrors(r.Context(), userID)
 	if err != nil {
-		RespondError(w, http.StatusInternalServerError, err.Error())
+		log.Printf("[Study] get errors error: %v", err)
+		RespondError(w, http.StatusInternalServerError, "failed to load error notebook")
 		return
 	}
 
@@ -199,7 +204,8 @@ func (h *StudyHandler) DeleteError(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.studyService.DeleteError(r.Context(), userID, errorID); err != nil {
-		RespondError(w, http.StatusInternalServerError, err.Error())
+		log.Printf("[Study] delete error failed: %v", err)
+		RespondError(w, http.StatusInternalServerError, "failed to delete error entry")
 		return
 	}
 
@@ -217,7 +223,8 @@ func (h *StudyHandler) GetStreak(w http.ResponseWriter, r *http.Request) {
 	offset, _ := strconv.Atoi(r.URL.Query().Get("utc_offset_minutes"))
 	streak, err := h.studyService.GetStreak(r.Context(), userID, offset)
 	if err != nil {
-		RespondError(w, http.StatusInternalServerError, err.Error())
+		log.Printf("[Study] get streak error: %v", err)
+		RespondError(w, http.StatusInternalServerError, "failed to load streak")
 		return
 	}
 	RespondJSON(w, http.StatusOK, streak)
@@ -234,7 +241,8 @@ func (h *StudyHandler) GetDashboard(w http.ResponseWriter, r *http.Request) {
 	offset, _ := strconv.Atoi(r.URL.Query().Get("utc_offset_minutes"))
 	dashboard, err := h.studyService.GetDashboard(r.Context(), userID, offset)
 	if err != nil {
-		RespondError(w, http.StatusInternalServerError, err.Error())
+		log.Printf("[Study] get dashboard error: %v", err)
+		RespondError(w, http.StatusInternalServerError, "failed to load dashboard")
 		return
 	}
 	RespondJSON(w, http.StatusOK, dashboard)
@@ -250,7 +258,8 @@ func (h *StudyHandler) RecordActivity(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewDecoder(r.Body).Decode(&req)
 	streak, err := h.studyService.RecordActivity(r.Context(), userID, req.Source, req.UTCOffsetMinutes)
 	if err != nil {
-		RespondError(w, http.StatusInternalServerError, err.Error())
+		log.Printf("[Study] record activity error: %v", err)
+		RespondError(w, http.StatusInternalServerError, "failed to record activity")
 		return
 	}
 	RespondJSON(w, http.StatusOK, streak)
@@ -265,7 +274,8 @@ func (h *StudyHandler) GetSRSState(w http.ResponseWriter, r *http.Request) {
 
 	state, err := h.studyService.GetSRSState(r.Context(), userID)
 	if err != nil {
-		RespondError(w, http.StatusInternalServerError, err.Error())
+		log.Printf("[Study] get srs state error: %v", err)
+		RespondError(w, http.StatusInternalServerError, "failed to load srs state")
 		return
 	}
 
@@ -302,7 +312,8 @@ func (h *StudyHandler) GetWeeklyReport(w http.ResponseWriter, r *http.Request) {
 	}
 	report, err := h.studyService.GetWeeklyReport(r.Context(), userID)
 	if err != nil {
-		RespondError(w, http.StatusInternalServerError, err.Error())
+		log.Printf("[Study] get weekly report error: %v", err)
+		RespondError(w, http.StatusInternalServerError, "failed to load weekly report")
 		return
 	}
 	RespondJSON(w, http.StatusOK, report)
@@ -468,7 +479,8 @@ func (h *StudyHandler) RecordPracticeAttempt(w http.ResponseWriter, r *http.Requ
 			RespondError(w, http.StatusTooManyRequests, "Дневной лимит разговорных заданий исчерпан. Возвращайтесь завтра.")
 			return
 		}
-		RespondError(w, http.StatusInternalServerError, err.Error())
+		log.Printf("[Study] record practice attempt error: %v", err)
+		RespondError(w, http.StatusInternalServerError, "failed to record practice attempt")
 		return
 	}
 	limitConsumed = false
@@ -514,7 +526,8 @@ func (h *StudyHandler) GetTypingHistory(w http.ResponseWriter, r *http.Request) 
 
 	bestWPM, attempts, err := h.studyService.GetTypingHistory(r.Context(), userID)
 	if err != nil {
-		RespondError(w, http.StatusInternalServerError, err.Error())
+		log.Printf("[Study] get typing history error: %v", err)
+		RespondError(w, http.StatusInternalServerError, "failed to load typing history")
 		return
 	}
 
@@ -534,7 +547,8 @@ func (h *StudyHandler) GetSkillMastery(w http.ResponseWriter, r *http.Request) {
 
 	mastery, err := h.studyService.GetSkillMastery(r.Context(), userID)
 	if err != nil {
-		RespondError(w, http.StatusInternalServerError, err.Error())
+		log.Printf("[Study] get skill mastery error: %v", err)
+		RespondError(w, http.StatusInternalServerError, "failed to load skill mastery")
 		return
 	}
 	RespondJSON(w, http.StatusOK, mastery)

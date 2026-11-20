@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"crypto/rsa"
+	"crypto/subtle"
 	"det-academy-backend/internal/email"
 	"det-academy-backend/internal/models"
 	"det-academy-backend/internal/repository"
@@ -14,6 +15,7 @@ import (
 	"log"
 	"math/big"
 	"net/http"
+	"net/mail"
 	"net/url"
 	"os"
 	"strconv"
@@ -136,9 +138,48 @@ func normalizeEmail(email string) string {
 	return strings.ToLower(strings.TrimSpace(email))
 }
 
+func validateEmailAddress(raw string) (string, error) {
+	normalized := normalizeEmail(raw)
+	if normalized == "" || len(normalized) > 254 {
+		return "", errors.New("invalid email address")
+	}
+	parsed, err := mail.ParseAddress(normalized)
+	if err != nil || parsed.Address != normalized {
+		return "", errors.New("invalid email address")
+	}
+	parts := strings.Split(normalized, "@")
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+		return "", errors.New("invalid email address")
+	}
+	domain := parts[1]
+	if !strings.Contains(domain, ".") || strings.HasPrefix(domain, ".") || strings.HasSuffix(domain, ".") || strings.Contains(domain, "..") {
+		return "", errors.New("invalid email address")
+	}
+	return normalized, nil
+}
+
+func validateSafeHTTPURL(raw string) error {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil || parsed.User != nil || parsed.Host == "" {
+		return errors.New("url must be a valid http or https address")
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return errors.New("url scheme must be http or https")
+	}
+	return nil
+}
+
 func validatePassword(password string) error {
 	if len(password) < 8 {
 		return errors.New("password must contain at least 8 characters")
+	}
+	if len([]byte(password)) > 72 {
+		return errors.New("password must not exceed 72 bytes")
 	}
 	hasLetter, hasDigit := false, false
 	for _, char := range password {
@@ -172,7 +213,11 @@ func (s *AuthService) Register(ctx context.Context, req models.RegisterRequest) 
 	if req.Email == "" || req.Password == "" || req.Name == "" {
 		return nil, "", errors.New("email, password, and name are required")
 	}
-	req.Email = normalizeEmail(req.Email)
+	emailAddr, err := validateEmailAddress(req.Email)
+	if err != nil {
+		return nil, "", err
+	}
+	req.Email = emailAddr
 	if err := validatePassword(req.Password); err != nil {
 		return nil, "", err
 	}
@@ -214,6 +259,10 @@ func (s *AuthService) Register(ctx context.Context, req models.RegisterRequest) 
 		log.Printf("[Auth] failed to prepare verification email: %v", err)
 	} else {
 		s.deliverVerificationEmailAsync(user.Email, link)
+	}
+
+	if s.requireEmailVerification && !user.EmailVerified {
+		return user, "", nil
 	}
 
 	token, err := s.GenerateToken(user)
@@ -317,45 +366,44 @@ func parseVKIDTokenPayload(idToken string) (sub, email, name, avatar string) {
 	return sub, email, name, avatar
 }
 
-// exchangeYandexOAuth exchanges an authorization code or token with Yandex API and retrieves the candidate profile
+// exchangeYandexOAuth exchanges an authorization code with Yandex API and retrieves the candidate profile.
 func (s *AuthService) exchangeYandexOAuth(ctx context.Context, code string) (string, string, string, string, error) {
 	clientID := os.Getenv("YANDEX_CLIENT_ID")
 	if clientID == "" {
 		clientID = os.Getenv("NEXT_PUBLIC_YANDEX_CLIENT_ID")
 	}
 	clientSecret := os.Getenv("YANDEX_CLIENT_SECRET")
-
-	accessToken := code
-	client := &http.Client{Timeout: 10 * time.Second}
-
-	// If client secret is provided and code is an auth code, exchange it for access token
-	if clientSecret != "" && clientID != "" && !strings.HasPrefix(code, "yandex_token_") && !strings.HasPrefix(code, "y0_") {
-		data := url.Values{}
-		data.Set("grant_type", "authorization_code")
-		data.Set("code", code)
-		data.Set("client_id", clientID)
-		data.Set("client_secret", clientSecret)
-
-		req, err := http.NewRequestWithContext(ctx, "POST", envOr("YANDEX_TOKEN_URL", "https://oauth.yandex.ru/token"), strings.NewReader(data.Encode()))
-		if err == nil {
-			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-			resp, err := client.Do(req)
-			if err == nil {
-				defer resp.Body.Close()
-				if resp.StatusCode == http.StatusOK {
-					var tokenResp struct {
-						AccessToken string `json:"access_token"`
-					}
-					if err := json.NewDecoder(resp.Body).Decode(&tokenResp); err == nil && tokenResp.AccessToken != "" {
-						accessToken = tokenResp.AccessToken
-					}
-				} else {
-					_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1024))
-					log.Printf("[YandexOAuth] token exchange returned status %d", resp.StatusCode)
-				}
-			}
-		}
+	if clientID == "" || clientSecret == "" {
+		return "", "", "", "", errors.New("yandex oauth is not configured")
 	}
+
+	data := url.Values{}
+	data.Set("grant_type", "authorization_code")
+	data.Set("code", code)
+	data.Set("client_id", clientID)
+	data.Set("client_secret", clientSecret)
+
+	req, err := http.NewRequestWithContext(ctx, "POST", envOr("YANDEX_TOKEN_URL", "https://oauth.yandex.ru/token"), strings.NewReader(data.Encode()))
+	if err != nil {
+		return "", "", "", "", err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := s.httpClient.Do(req)
+	if err != nil {
+		return "", "", "", "", fmt.Errorf("failed to exchange yandex code: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		return "", "", "", "", fmt.Errorf("yandex token exchange returned status %d", resp.StatusCode)
+	}
+	var tokenResp struct {
+		AccessToken string `json:"access_token"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&tokenResp); err != nil || tokenResp.AccessToken == "" {
+		return "", "", "", "", errors.New("yandex token exchange did not return an access_token")
+	}
+	accessToken := tokenResp.AccessToken
 
 	// Fetch user profile from Yandex Login API
 	infoReq, err := http.NewRequestWithContext(ctx, "GET", envOr("YANDEX_USERINFO_URL", "https://login.yandex.ru/info?format=json"), nil)
@@ -364,15 +412,15 @@ func (s *AuthService) exchangeYandexOAuth(ctx context.Context, code string) (str
 	}
 	infoReq.Header.Set("Authorization", "OAuth "+accessToken)
 
-	resp, err := client.Do(infoReq)
+	infoResp, err := s.httpClient.Do(infoReq)
 	if err != nil {
 		return "", "", "", "", fmt.Errorf("failed to fetch yandex user info: %w", err)
 	}
-	defer resp.Body.Close()
+	defer infoResp.Body.Close()
 
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return "", "", "", "", fmt.Errorf("yandex api returned status %d: %s", resp.StatusCode, string(body))
+	if infoResp.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, io.LimitReader(infoResp.Body, 4096))
+		return "", "", "", "", fmt.Errorf("yandex userinfo api returned status %d", infoResp.StatusCode)
 	}
 
 	var profile struct {
@@ -388,7 +436,7 @@ func (s *AuthService) exchangeYandexOAuth(ctx context.Context, code string) (str
 		IsAvatarEmpty   bool     `json:"is_avatar_empty"`
 	}
 
-	if err := json.NewDecoder(resp.Body).Decode(&profile); err != nil {
+	if err := json.NewDecoder(io.LimitReader(infoResp.Body, 1<<20)).Decode(&profile); err != nil {
 		return "", "", "", "", fmt.Errorf("failed to parse yandex profile: %w", err)
 	}
 
@@ -437,17 +485,12 @@ func (s *AuthService) exchangeVKID(ctx context.Context, code, deviceID, codeVeri
 		clientID = os.Getenv("NEXT_PUBLIC_VK_CLIENT_ID")
 	}
 	if clientID == "" {
-		clientID = "54805089"
+		return "", "", "", "", errors.New("vk client id is not configured")
 	}
 	clientSecret := os.Getenv("VK_CLIENT_SECRET")
 	if redirectURI == "" {
 		redirectURI = "https://det-academy.ru/auth/callback"
 	}
-
-	accessToken := code
-	var tokenEmail string
-	var tokenUserID any
-	var tokenIDToken string
 
 	data := url.Values{}
 	data.Set("grant_type", "authorization_code")
@@ -466,36 +509,40 @@ func (s *AuthService) exchangeVKID(ctx context.Context, code, deviceID, codeVeri
 		data.Set("client_secret", clientSecret)
 	}
 
-	client := &http.Client{Timeout: 10 * time.Second}
 	req, err := http.NewRequestWithContext(ctx, "POST", envOr("VK_TOKEN_URL", "https://id.vk.ru/oauth2/auth"), strings.NewReader(data.Encode()))
-	if err == nil {
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		resp, err := client.Do(req)
-		if err == nil {
-			defer resp.Body.Close()
-			bodyBytes, _ := io.ReadAll(resp.Body)
-			if resp.StatusCode == http.StatusOK {
-				var tokenResp struct {
-					AccessToken string `json:"access_token"`
-					IDToken     string `json:"id_token"`
-					UserID      any    `json:"user_id"`
-					Email       string `json:"email"`
-					Error       string `json:"error"`
-					ErrorDesc   string `json:"error_description"`
-				}
-				if err := json.Unmarshal(bodyBytes, &tokenResp); err == nil {
-					if tokenResp.AccessToken != "" {
-						accessToken = tokenResp.AccessToken
-					}
-					tokenEmail = tokenResp.Email
-					tokenUserID = tokenResp.UserID
-					tokenIDToken = tokenResp.IDToken
-				}
-			} else {
-				log.Printf("[VKID] token exchange returned status %d", resp.StatusCode)
-			}
-		}
+	if err != nil {
+		return "", "", "", "", err
 	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := s.httpClient.Do(req)
+	if err != nil {
+		return "", "", "", "", fmt.Errorf("failed to exchange vk code: %w", err)
+	}
+	defer resp.Body.Close()
+	bodyBytes, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return "", "", "", "", fmt.Errorf("failed to read vk token response: %w", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		log.Printf("[VKID] token exchange returned status %d", resp.StatusCode)
+		return "", "", "", "", errors.New("vk token exchange rejected")
+	}
+	var tokenResp struct {
+		AccessToken string `json:"access_token"`
+		IDToken     string `json:"id_token"`
+		UserID      any    `json:"user_id"`
+		Email       string `json:"email"`
+		Error       string `json:"error"`
+		ErrorDesc   string `json:"error_description"`
+	}
+	if err := json.Unmarshal(bodyBytes, &tokenResp); err != nil || tokenResp.AccessToken == "" {
+		return "", "", "", "", errors.New("vk token exchange did not return an access_token")
+	}
+
+	accessToken := tokenResp.AccessToken
+	tokenEmail := tokenResp.Email
+	tokenUserID := tokenResp.UserID
+	tokenIDToken := tokenResp.IDToken
 
 	// 1. Try to extract user info from id_token JWT payload
 	var sub, jwtEmail, jwtName, jwtAvatar string
@@ -517,97 +564,69 @@ func (s *AuthService) exchangeVKID(ctx context.Context, code, deviceID, codeVeri
 	resolvedName := jwtName
 	resolvedAvatar := jwtAvatar
 
-	// 2. If access token exists, fetch user info from VK ID /oauth2/user_info
-	if accessToken != "" && accessToken != code {
-		userData := url.Values{}
-		userData.Set("client_id", clientID)
-		userData.Set("access_token", accessToken)
+	// 2. Fetch user info from VK ID /oauth2/user_info
+	userData := url.Values{}
+	userData.Set("client_id", clientID)
+	userData.Set("access_token", accessToken)
 
-		userReq, err := http.NewRequestWithContext(ctx, "POST", envOr("VK_USERINFO_URL", "https://id.vk.ru/oauth2/user_info"), strings.NewReader(userData.Encode()))
+	userReq, err := http.NewRequestWithContext(ctx, "POST", envOr("VK_USERINFO_URL", "https://id.vk.ru/oauth2/user_info"), strings.NewReader(userData.Encode()))
+	if err == nil {
+		userReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		userReq.Header.Set("Authorization", "Bearer "+accessToken)
+		userResp, err := s.httpClient.Do(userReq)
 		if err == nil {
-			userReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-			userReq.Header.Set("Authorization", "Bearer "+accessToken)
-			resp, err := client.Do(userReq)
-			if err == nil {
-				defer resp.Body.Close()
-				if resp.StatusCode == http.StatusOK {
-					var info struct {
-						User struct {
-							UserID    any    `json:"user_id"`
-							FirstName string `json:"first_name"`
-							LastName  string `json:"last_name"`
-							Email     string `json:"email"`
-							Avatar    string `json:"avatar"`
-						} `json:"user"`
+			defer userResp.Body.Close()
+			if userResp.StatusCode == http.StatusOK {
+				var info struct {
+					User struct {
+						UserID    any    `json:"user_id"`
 						FirstName string `json:"first_name"`
 						LastName  string `json:"last_name"`
 						Email     string `json:"email"`
 						Avatar    string `json:"avatar"`
+					} `json:"user"`
+					FirstName string `json:"first_name"`
+					LastName  string `json:"last_name"`
+					Email     string `json:"email"`
+					Avatar    string `json:"avatar"`
+				}
+				if err := json.NewDecoder(io.LimitReader(userResp.Body, 1<<20)).Decode(&info); err == nil {
+					fn := info.User.FirstName
+					if fn == "" {
+						fn = info.FirstName
 					}
-					if err := json.NewDecoder(resp.Body).Decode(&info); err == nil {
-						fn := info.User.FirstName
-						if fn == "" {
-							fn = info.FirstName
-						}
-						ln := info.User.LastName
-						if ln == "" {
-							ln = info.LastName
-						}
-						fetchedName := strings.TrimSpace(fn + " " + ln)
-						if fetchedName != "" {
-							resolvedName = fetchedName
-						}
-						fetchedEmail := info.User.Email
-						if fetchedEmail == "" {
-							fetchedEmail = info.Email
-						}
-						if fetchedEmail != "" {
-							resolvedEmail = fetchedEmail
-						}
-						fetchedAvatar := info.User.Avatar
-						if fetchedAvatar == "" {
-							fetchedAvatar = info.Avatar
-						}
-						if fetchedAvatar != "" {
-							resolvedAvatar = fetchedAvatar
-						}
-						fetchedUID := fmt.Sprintf("%v", info.User.UserID)
-						if fetchedUID != "" && fetchedUID != "<nil>" && fetchedUID != "0" {
-							uid = fetchedUID
-						}
+					ln := info.User.LastName
+					if ln == "" {
+						ln = info.LastName
+					}
+					fetchedName := strings.TrimSpace(fn + " " + ln)
+					if fetchedName != "" {
+						resolvedName = fetchedName
+					}
+					fetchedEmail := info.User.Email
+					if fetchedEmail == "" {
+						fetchedEmail = info.Email
+					}
+					if fetchedEmail != "" {
+						resolvedEmail = fetchedEmail
+					}
+					fetchedAvatar := info.User.Avatar
+					if fetchedAvatar == "" {
+						fetchedAvatar = info.Avatar
+					}
+					if fetchedAvatar != "" {
+						resolvedAvatar = fetchedAvatar
+					}
+					fetchedUID := fmt.Sprintf("%v", info.User.UserID)
+					if fetchedUID != "" && fetchedUID != "<nil>" && fetchedUID != "0" {
+						uid = fetchedUID
 					}
 				}
 			}
 		}
 	}
 
-	// 3. Fallback to classic users.get if access token is classic VK token
-	if uid == "" || uid == "<nil>" || uid == "0" {
-		apiURL := fmt.Sprintf("%s/method/users.get?v=5.131&fields=photo_200&access_token=%s", strings.TrimRight(envOr("VK_API_URL", "https://api.vk.com"), "/"), url.QueryEscape(accessToken))
-		reqAPI, err := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
-		if err == nil {
-			resp, err := client.Do(reqAPI)
-			if err == nil {
-				defer resp.Body.Close()
-				var classicResp struct {
-					Response []struct {
-						ID        int64  `json:"id"`
-						FirstName string `json:"first_name"`
-						LastName  string `json:"last_name"`
-						Photo200  string `json:"photo_200"`
-					} `json:"response"`
-				}
-				if err := json.NewDecoder(resp.Body).Decode(&classicResp); err == nil && len(classicResp.Response) > 0 {
-					u := classicResp.Response[0]
-					resolvedName = strings.TrimSpace(u.FirstName + " " + u.LastName)
-					uid = fmt.Sprintf("%d", u.ID)
-					resolvedAvatar = u.Photo200
-				}
-			}
-		}
-	}
-
-	// 4. Validate that we acquired a permanent VK user id
+	// 3. Validate that we acquired a permanent VK user id
 	if uid == "" || uid == "<nil>" || uid == "0" {
 		return "", "", "", "", errors.New("не удалось получить идентификатор пользователя VK ID")
 	}
@@ -622,10 +641,15 @@ func (s *AuthService) exchangeVKID(ctx context.Context, code, deviceID, codeVeri
 	return uid, resolvedEmail, resolvedName, resolvedAvatar, nil
 }
 
-// verifyGoogleToken verifies a Google ID token through tokeninfo and checks
-// issuer, audience, expiry and email_verified. The userinfo fallback is only
-// allowed outside production when no client ID is configured.
+// verifyGoogleToken verifies a Google ID token through tokeninfo.
 func (s *AuthService) verifyGoogleToken(ctx context.Context, token string) (uid, email, name, avatar string, err error) {
+	return s.verifyGoogleTokenWithNonce(ctx, token, "")
+}
+
+// verifyGoogleTokenWithNonce verifies a Google ID token through tokeninfo and checks
+// issuer, audience, expiry, optional nonce and email_verified. The userinfo fallback is only
+// allowed outside production when no client ID and no expected nonce are configured.
+func (s *AuthService) verifyGoogleTokenWithNonce(ctx context.Context, token, expectedNonce string) (uid, email, name, avatar string, err error) {
 	if token == "" {
 		return "", "", "", "", errors.New("google token is required")
 	}
@@ -646,6 +670,7 @@ func (s *AuthService) verifyGoogleToken(ctx context.Context, token string) (uid,
 					Iss           string          `json:"iss"`
 					Aud           json.RawMessage `json:"aud"`
 					Exp           json.RawMessage `json:"exp"`
+					Nonce         string          `json:"nonce"`
 				}
 				if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&info); err == nil && info.Sub != "" {
 					if info.Iss != "accounts.google.com" && info.Iss != "https://accounts.google.com" {
@@ -658,8 +683,12 @@ func (s *AuthService) verifyGoogleToken(ctx context.Context, token string) (uid,
 					} else if s.isProduction {
 						return "", "", "", "", errors.New("google client id is not configured")
 					}
-					if exp, ok := claimInt64(info.Exp); ok && time.Now().Unix() >= exp {
-						return "", "", "", "", errors.New("google token has expired")
+					exp, ok := claimInt64(info.Exp)
+					if !ok || time.Now().Unix() >= exp {
+						return "", "", "", "", errors.New("google token has invalid or expired expiration")
+					}
+					if expectedNonce != "" && subtle.ConstantTimeCompare([]byte(info.Nonce), []byte(expectedNonce)) != 1 {
+						return "", "", "", "", errors.New("google token nonce mismatch")
 					}
 					if !claimBool(info.EmailVerified) {
 						info.Email = ""
@@ -670,10 +699,10 @@ func (s *AuthService) verifyGoogleToken(ctx context.Context, token string) (uid,
 		}
 	}
 
-	// Access-token flow: valid only when no audience can be asserted. In
+	// Access-token flow: valid only when no audience or nonce can be asserted. In
 	// production this path is disabled so a token for another client cannot be
 	// used to sign in.
-	if s.isProduction || s.googleClientID != "" {
+	if s.isProduction || s.googleClientID != "" || expectedNonce != "" {
 		return "", "", "", "", errors.New("недействительный или неподтверждённый токен Google")
 	}
 	reqUI, err := http.NewRequestWithContext(ctx, "GET", s.googleUserInfoURL, nil)
@@ -862,9 +891,12 @@ func (s *AuthService) verifyAppleToken(ctx context.Context, token, expectedNonce
 	if sub == "" {
 		return "", "", errors.New("apple token has no subject")
 	}
+	if s.isProduction && expectedNonce == "" {
+		return "", "", errors.New("apple token nonce is required")
+	}
 	if expectedNonce != "" {
 		nonce, _ := claims["nonce"].(string)
-		if nonce != expectedNonce {
+		if subtle.ConstantTimeCompare([]byte(nonce), []byte(expectedNonce)) != 1 {
 			return "", "", errors.New("apple token nonce mismatch")
 		}
 	}
@@ -935,7 +967,7 @@ func (s *AuthService) OAuthLogin(ctx context.Context, req models.OAuthLoginReque
 	case "google":
 		var pUID, pEmail, pName, pAvatar string
 		var err error
-		if transaction != nil && !strings.Contains(authCodeOrToken, ".") {
+		if transaction != nil {
 			pUID, pEmail, pName, pAvatar, err = s.exchangeGoogleCode(ctx, transaction, authCodeOrToken)
 		} else {
 			pUID, pEmail, pName, pAvatar, err = s.verifyGoogleToken(ctx, authCodeOrToken)
@@ -947,8 +979,12 @@ func (s *AuthService) OAuthLogin(ctx context.Context, req models.OAuthLoginReque
 	case "apple":
 		var pUID, pEmail string
 		var err error
-		if transaction != nil && !strings.Contains(authCodeOrToken, ".") {
-			pUID, pEmail, err = s.exchangeAppleCode(ctx, transaction, authCodeOrToken)
+		if transaction != nil {
+			if s.appleTeamID != "" && s.appleKeyID != "" && s.applePrivateKey != "" {
+				pUID, pEmail, err = s.exchangeAppleCode(ctx, transaction, authCodeOrToken)
+			} else {
+				pUID, pEmail, err = s.verifyAppleToken(ctx, authCodeOrToken, transaction.Nonce)
+			}
 		} else {
 			pUID, pEmail, err = s.verifyAppleToken(ctx, authCodeOrToken, req.Nonce)
 		}
@@ -965,18 +1001,24 @@ func (s *AuthService) OAuthLogin(ctx context.Context, req models.OAuthLoginReque
 		return nil, "", errors.New("не удалось подтвердить личность у внешнего провайдера")
 	}
 
+	trustedEmail := trustedOAuthEmail(provider)
+
 	// Helper to upgrade placeholder names / emails on login
-	upgradeUserIfPlaceholder := func(u *models.User) {
+	upgradeUserIfPlaceholder := func(u *models.User, allowEmailUpgrade bool) {
 		modified := false
 		if resolvedName != "" && (u.Name == "" || u.Name == "Яндекс Студент" || u.Name == "VK Пользователь" || u.Name == "VK Студент" || u.Name == "OAuth Student") {
 			u.Name = resolvedName
 			modified = true
 		}
-		if resolvedEmail != "" && strings.Contains(u.Email, "@oauth.det-academy.com") && !strings.Contains(resolvedEmail, "@oauth.det-academy.com") {
-			u.Email = resolvedEmail
-			modified = true
+		if allowEmailUpgrade && resolvedEmail != "" && strings.Contains(u.Email, "@oauth.det-academy.com") && !strings.Contains(resolvedEmail, "@oauth.det-academy.com") {
+			normalizedResolved := normalizeEmail(resolvedEmail)
+			if existingByEmail, lookupErr := s.userRepo.GetByEmail(ctx, normalizedResolved); lookupErr != nil || existingByEmail == nil || existingByEmail.ID == u.ID {
+				u.Email = normalizedResolved
+				u.EmailVerified = true
+				modified = true
+			}
 		}
-		if resolvedAvatar != "" && (u.AvatarURL == "" || strings.Contains(u.AvatarURL, "unsplash")) {
+		if resolvedAvatar != "" && validateSafeHTTPURL(resolvedAvatar) == nil && (u.AvatarURL == "" || strings.Contains(u.AvatarURL, "unsplash")) {
 			u.AvatarURL = resolvedAvatar
 			modified = true
 		}
@@ -988,7 +1030,7 @@ func (s *AuthService) OAuthLogin(ctx context.Context, req models.OAuthLoginReque
 	// 1. Try to find user by linked social account first (permanent providerUID)
 	if sa, err := s.userRepo.GetSocialAccountByProviderUID(ctx, provider, providerUID); err == nil && sa != nil {
 		if user, err := s.userRepo.GetByID(ctx, sa.UserID); err == nil && user != nil {
-			upgradeUserIfPlaceholder(user)
+			upgradeUserIfPlaceholder(user, trustedEmail)
 			token, err := s.GenerateToken(user)
 			if err != nil {
 				return nil, "", fmt.Errorf("failed to generate token: %w", err)
@@ -1017,7 +1059,6 @@ func (s *AuthService) OAuthLogin(ctx context.Context, req models.OAuthLoginReque
 	}
 
 	resolvedEmail = normalizeEmail(resolvedEmail)
-	trustedEmail := trustedOAuthEmail(provider)
 
 	// 3. Only Google/Apple currently prove email ownership. For VK/Yandex,
 	// matching an existing password account by email would be an account
@@ -1032,17 +1073,19 @@ func (s *AuthService) OAuthLogin(ctx context.Context, req models.OAuthLoginReque
 			// account: an attacker could pre-register the victim's email.
 			return nil, "", errors.New("verify your email before linking a social provider")
 		}
-		upgradeUserIfPlaceholder(existingUser)
+		upgradeUserIfPlaceholder(existingUser, trustedEmail)
 
 		// Ensure social account link is stored
-		_ = s.userRepo.LinkSocialAccount(ctx, &models.SocialAccount{
+		if linkErr := s.userRepo.LinkSocialAccount(ctx, &models.SocialAccount{
 			ID:             uuid.New().String(),
 			UserID:         existingUser.ID,
 			Provider:       provider,
 			ProviderUserID: providerUID,
 			Email:          resolvedEmail,
 			CreatedAt:      time.Now().UTC(),
-		})
+		}); linkErr != nil {
+			return nil, "", fmt.Errorf("failed to link social account: %w", linkErr)
+		}
 
 		token, err := s.GenerateToken(existingUser)
 		if err != nil {
@@ -1056,7 +1099,7 @@ func (s *AuthService) OAuthLogin(ctx context.Context, req models.OAuthLoginReque
 		ID:            uuid.New().String(),
 		Email:         resolvedEmail,
 		PasswordHash:  "", // OAuth accounts do not have local passwords initially
-		EmailVerified: trustedEmail && resolvedEmail != "",
+		EmailVerified: trustedEmail && resolvedEmail != "" && !strings.HasSuffix(resolvedEmail, "@oauth.det-academy.com"),
 		Name:          resolvedName,
 		Role:          "student",
 		AvatarURL:     resolvedAvatar,
@@ -1197,7 +1240,7 @@ func (s *AuthService) LinkSocialAccount(ctx context.Context, userID string, req 
 	case "google":
 		var pUID, pEmail, pName, pAvatar string
 		var err error
-		if transaction != nil && !strings.Contains(token, ".") {
+		if transaction != nil {
 			pUID, pEmail, pName, pAvatar, err = s.exchangeGoogleCode(ctx, transaction, token)
 		} else {
 			pUID, pEmail, pName, pAvatar, err = s.verifyGoogleToken(ctx, token)
@@ -1209,8 +1252,12 @@ func (s *AuthService) LinkSocialAccount(ctx context.Context, userID string, req 
 	case "apple":
 		var pUID, pEmail string
 		var err error
-		if transaction != nil && !strings.Contains(token, ".") {
-			pUID, pEmail, err = s.exchangeAppleCode(ctx, transaction, token)
+		if transaction != nil {
+			if s.appleTeamID != "" && s.appleKeyID != "" && s.applePrivateKey != "" {
+				pUID, pEmail, err = s.exchangeAppleCode(ctx, transaction, token)
+			} else {
+				pUID, pEmail, err = s.verifyAppleToken(ctx, token, transaction.Nonce)
+			}
 		} else {
 			pUID, pEmail, err = s.verifyAppleToken(ctx, token, req.Nonce)
 		}
@@ -1267,6 +1314,9 @@ func (s *AuthService) LinkSocialAccount(ctx context.Context, userID string, req 
 }
 
 func (s *AuthService) UpdateProfile(ctx context.Context, userID string, req models.UpdateProfileRequest) (*models.User, error) {
+	if err := validateSafeHTTPURL(req.AvatarURL); err != nil {
+		return nil, errors.New("avatarUrl must use http or https")
+	}
 	user, err := s.userRepo.GetByID(ctx, userID)
 	if err != nil || user == nil {
 		return nil, errors.New("пользователь не найден")
@@ -1541,24 +1591,31 @@ func (s *AuthService) GenerateToken(user *models.User) (string, error) {
 }
 
 func (s *AuthService) ValidateToken(tokenString string) (*JWTClaims, error) {
+	return s.ValidateTokenContext(context.Background(), tokenString)
+}
+
+func (s *AuthService) ValidateTokenContext(ctx context.Context, tokenString string) (*JWTClaims, error) {
 	token, err := jwt.ParseWithClaims(tokenString, &JWTClaims{}, func(token *jwt.Token) (interface{}, error) {
 		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
 			return nil, fmt.Errorf("unexpected signing method: %v", token.Header["alg"])
 		}
 		return s.jwtSecret, nil
-	})
+	}, jwt.WithValidMethods([]string{"HS256"}), jwt.WithIssuer("det-academy"), jwt.WithExpirationRequired())
 
 	if err != nil {
 		return nil, err
 	}
 
-	if claims, ok := token.Claims.(*JWTClaims); ok && token.Valid {
-		user, userErr := s.userRepo.GetByID(context.Background(), claims.UserID)
-		if userErr != nil {
+	if claims, ok := token.Claims.(*JWTClaims); ok && token.Valid && claims.UserID != "" {
+		user, userErr := s.userRepo.GetByID(ctx, claims.UserID)
+		if userErr != nil || user == nil {
 			return nil, errors.New("user no longer exists")
 		}
 		if claims.TokenVersion != user.TokenVersion {
 			return nil, errors.New("token has been revoked")
+		}
+		if s.requireEmailVerification && !user.EmailVerified {
+			return nil, errors.New("email is not verified")
 		}
 		return claims, nil
 	}
@@ -1787,13 +1844,14 @@ func (s *AuthService) EnsureBootstrapAdmin(ctx context.Context, email, password,
 		name = "Administrator"
 	}
 	return s.userRepo.Create(ctx, &models.User{
-		ID:           uuid.New().String(),
-		Email:        email,
-		PasswordHash: string(hash),
-		Name:         name,
-		Role:         "superadmin",
-		Locale:       "ru",
-		CreatedAt:    time.Now().UTC(),
-		UpdatedAt:    time.Now().UTC(),
+		ID:            uuid.New().String(),
+		Email:         email,
+		PasswordHash:  string(hash),
+		EmailVerified: true,
+		Name:          name,
+		Role:          "superadmin",
+		Locale:        "ru",
+		CreatedAt:     time.Now().UTC(),
+		UpdatedAt:     time.Now().UTC(),
 	})
 }

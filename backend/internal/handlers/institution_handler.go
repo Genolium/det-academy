@@ -4,6 +4,7 @@ import (
 	"det-academy-backend/internal/models"
 	"det-academy-backend/internal/service"
 	"encoding/json"
+	"log"
 	"net/http"
 	"strconv"
 
@@ -33,7 +34,8 @@ func (h *InstitutionHandler) List(w http.ResponseWriter, r *http.Request) {
 
 	institutions, err := h.service.List(r.Context(), search, country, minScore, category)
 	if err != nil {
-		RespondError(w, http.StatusInternalServerError, err.Error())
+		log.Printf("[Institutions] list error: %v", err)
+		RespondError(w, http.StatusInternalServerError, "failed to load institutions")
 		return
 	}
 
@@ -83,7 +85,8 @@ func (h *InstitutionHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.service.Delete(r.Context(), id); err != nil {
-		RespondError(w, http.StatusInternalServerError, err.Error())
+		log.Printf("[Institutions] delete error: %v", err)
+		RespondError(w, http.StatusInternalServerError, "failed to delete institution")
 		return
 	}
 

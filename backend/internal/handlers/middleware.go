@@ -40,7 +40,7 @@ func AuthMiddleware(authService *service.AuthService) func(http.Handler) http.Ha
 				return
 			}
 
-			claims, err := authService.ValidateToken(tokenStr)
+			claims, err := authService.ValidateTokenContext(r.Context(), tokenStr)
 			if err != nil {
 				RespondError(w, http.StatusUnauthorized, "invalid or expired token")
 				return
@@ -62,7 +62,7 @@ func AdminMiddleware(authService *service.AuthService) func(http.Handler) http.H
 				return
 			}
 
-			claims, err := authService.ValidateToken(tokenStr)
+			claims, err := authService.ValidateTokenContext(r.Context(), tokenStr)
 			if err != nil {
 				RespondError(w, http.StatusUnauthorized, "invalid or expired token")
 				return
@@ -85,7 +85,7 @@ func OptionalAuthMiddleware(authService *service.AuthService) func(http.Handler)
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			tokenStr := extractToken(r)
 			if tokenStr != "" {
-				if claims, err := authService.ValidateToken(tokenStr); err == nil {
+				if claims, err := authService.ValidateTokenContext(r.Context(), tokenStr); err == nil {
 					ctx := context.WithValue(r.Context(), UserContextKey, claims)
 					ctx = context.WithValue(ctx, UserIDKey, claims.UserID)
 					next.ServeHTTP(w, r.WithContext(ctx))
@@ -98,13 +98,15 @@ func OptionalAuthMiddleware(authService *service.AuthService) func(http.Handler)
 }
 
 func extractToken(r *http.Request) string {
-	// 1. Authorization: Bearer <token>
-	authHeader := r.Header.Get("Authorization")
+	// 1. Authorization: Bearer <token>. If an Authorization header is explicitly
+	// provided, never silently fall back to cookies when it is malformed.
+	authHeader := strings.TrimSpace(r.Header.Get("Authorization"))
 	if authHeader != "" {
-		parts := strings.Split(authHeader, " ")
-		if len(parts) == 2 && strings.ToLower(parts[0]) == "bearer" {
+		parts := strings.Fields(authHeader)
+		if len(parts) == 2 && strings.EqualFold(parts[0], "bearer") {
 			return parts[1]
 		}
+		return ""
 	}
 
 	// 2. Cookie: det_token=<token>

@@ -4,6 +4,7 @@ import (
 	"det-academy-backend/internal/models"
 	"det-academy-backend/internal/service"
 	"encoding/json"
+	"log"
 	"net/http"
 	"strconv"
 
@@ -25,7 +26,8 @@ func NewAdminHandler(adminService *service.AdminService, authService *service.Au
 func (h *AdminHandler) GetStats(w http.ResponseWriter, r *http.Request) {
 	stats, err := h.adminService.GetStats(r.Context())
 	if err != nil {
-		RespondError(w, http.StatusInternalServerError, err.Error())
+		log.Printf("[Admin] get stats error: %v", err)
+		RespondError(w, http.StatusInternalServerError, "failed to load stats")
 		return
 	}
 	RespondJSON(w, http.StatusOK, stats)
@@ -48,7 +50,8 @@ func (h *AdminHandler) ListUsers(w http.ResponseWriter, r *http.Request) {
 
 	users, total, err := h.authService.ListUsers(r.Context(), page, limit, search, role)
 	if err != nil {
-		RespondError(w, http.StatusInternalServerError, err.Error())
+		log.Printf("[Admin] list users error: %v", err)
+		RespondError(w, http.StatusInternalServerError, "failed to load users")
 		return
 	}
 
@@ -117,7 +120,8 @@ func (h *AdminHandler) ListSessions(w http.ResponseWriter, r *http.Request) {
 
 	sessions, err := h.adminService.ListRecentSessions(r.Context(), limit)
 	if err != nil {
-		RespondError(w, http.StatusInternalServerError, err.Error())
+		log.Printf("[Admin] list sessions error: %v", err)
+		RespondError(w, http.StatusInternalServerError, "failed to load sessions")
 		return
 	}
 
@@ -130,7 +134,8 @@ func (h *AdminHandler) ListSessions(w http.ResponseWriter, r *http.Request) {
 func (h *AdminHandler) ListQuestions(w http.ResponseWriter, r *http.Request) {
 	questions, err := h.adminService.ListQuestions(r.Context())
 	if err != nil {
-		RespondError(w, http.StatusInternalServerError, err.Error())
+		log.Printf("[Admin] list questions error: %v", err)
+		RespondError(w, http.StatusInternalServerError, "failed to load questions")
 		return
 	}
 
@@ -164,7 +169,8 @@ func (h *AdminHandler) DeleteQuestion(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.adminService.DeleteQuestion(r.Context(), id); err != nil {
-		RespondError(w, http.StatusInternalServerError, err.Error())
+		log.Printf("[Admin] delete question error: %v", err)
+		RespondError(w, http.StatusInternalServerError, "failed to delete question")
 		return
 	}
 
@@ -174,7 +180,8 @@ func (h *AdminHandler) DeleteQuestion(w http.ResponseWriter, r *http.Request) {
 func (h *AdminHandler) ListBanners(w http.ResponseWriter, r *http.Request) {
 	banners, err := h.adminService.ListBanners(r.Context())
 	if err != nil {
-		RespondError(w, http.StatusInternalServerError, err.Error())
+		log.Printf("[Admin] list banners error: %v", err)
+		RespondError(w, http.StatusInternalServerError, "failed to load banners")
 		return
 	}
 
@@ -230,7 +237,8 @@ func (h *AdminHandler) DeleteBanner(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.adminService.DeleteBanner(r.Context(), id); err != nil {
-		RespondError(w, http.StatusInternalServerError, err.Error())
+		log.Printf("[Admin] delete banner error: %v", err)
+		RespondError(w, http.StatusInternalServerError, "failed to delete banner")
 		return
 	}
 

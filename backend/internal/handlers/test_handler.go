@@ -5,6 +5,7 @@ import (
 	"det-academy-backend/internal/service"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"strings"
 
@@ -49,7 +50,8 @@ func (h *TestHandler) StartSession(w http.ResponseWriter, r *http.Request) {
 			RespondError(w, http.StatusTooManyRequests, "Дневной лимит полных пробных тестов исчерпан. Возвращайтесь завтра.")
 			return
 		}
-		RespondError(w, http.StatusInternalServerError, err.Error())
+		log.Printf("[CAT] start session error: %v", err)
+		RespondError(w, http.StatusInternalServerError, "failed to start test session")
 		return
 	}
 

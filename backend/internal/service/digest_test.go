@@ -110,6 +110,7 @@ func TestWeeklyDigestIsSentOncePerUserPerWeek(t *testing.T) {
 }
 
 func TestDigestPreferencesRoundTripAndToken(t *testing.T) {
+	t.Setenv("JWT_SECRET", "test-digest-secret-1234567890")
 	store := memory.New()
 	ctx := context.Background()
 	user := &models.User{ID: "digest-pref-user", Email: "pref@example.com", Name: "Pref", EmailVerified: true}

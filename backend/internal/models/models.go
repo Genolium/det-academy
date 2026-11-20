@@ -389,8 +389,9 @@ type OAuthURLResponse struct {
 }
 
 type AuthResponse struct {
-	Token string `json:"token"`
-	User  User   `json:"user"`
+	Token                string `json:"token,omitempty"`
+	User                 User   `json:"user"`
+	VerificationRequired bool   `json:"verificationRequired,omitempty"`
 }
 
 type ToggleTheoryRequest struct {

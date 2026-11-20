@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"det-academy-backend/internal/ai"
+	"det-academy-backend/internal/config"
 )
 
 // TTSHandler synthesises speech and keeps every generated file forever.
@@ -219,24 +220,88 @@ func writeTTSAudio(w http.ResponseWriter, audio []byte, cacheState string) {
 	_, _ = w.Write(audio)
 }
 
-// clientIP resolves the address of the caller behind the reverse proxy. The
-// trusted nginx appends the real address to X-Forwarded-For, so the last entry
-// is used: the first one can be supplied by the client and would let a script
-// rotate its quota. The value is canonicalised so different textual forms of
-// the same IPv6 address share one counter.
+var (
+	trustedProxyMu   sync.RWMutex
+	trustedProxyNets = parseTrustedProxyNets(config.ParseTrustedProxyCIDRs(os.Getenv("TRUSTED_PROXY_CIDRS")))
+)
+
+// ConfigureTrustedProxies updates the CIDR/IP allowlist of reverse proxies
+// allowed to supply X-Forwarded-For headers.
+func ConfigureTrustedProxies(cidrs []string) {
+	nets := parseTrustedProxyNets(cidrs)
+	trustedProxyMu.Lock()
+	trustedProxyNets = nets
+	trustedProxyMu.Unlock()
+}
+
+func parseTrustedProxyNets(cidrs []string) []*net.IPNet {
+	nets := make([]*net.IPNet, 0, len(cidrs))
+	for _, raw := range cidrs {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			continue
+		}
+		if _, cidr, err := net.ParseCIDR(trimmed); err == nil {
+			nets = append(nets, cidr)
+			continue
+		}
+		if ip := net.ParseIP(trimmed); ip != nil {
+			maskBits := 128
+			if ip4 := ip.To4(); ip4 != nil {
+				ip = ip4
+				maskBits = 32
+			}
+			nets = append(nets, &net.IPNet{IP: ip, Mask: net.CIDRMask(maskBits, maskBits)})
+		}
+	}
+	return nets
+}
+
+func isTrustedProxyIP(ip net.IP) bool {
+	if ip == nil {
+		return false
+	}
+	trustedProxyMu.RLock()
+	nets := trustedProxyNets
+	trustedProxyMu.RUnlock()
+	for _, cidr := range nets {
+		if cidr.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// clientIP resolves the caller address only from X-Forwarded-For when the
+// immediate peer address belongs to a configured trusted proxy CIDR.
 func clientIP(r *http.Request) string {
+	peerRaw := strings.TrimSpace(r.RemoteAddr)
+	if host, _, err := net.SplitHostPort(peerRaw); err == nil {
+		peerRaw = strings.TrimSpace(host)
+	}
+	peerIP := net.ParseIP(peerRaw)
+	if peerIP == nil || !isTrustedProxyIP(peerIP) {
+		return canonicalIP(peerRaw)
+	}
+
 	if forwarded := r.Header.Get("X-Forwarded-For"); forwarded != "" {
 		parts := strings.Split(forwarded, ",")
 		for index := len(parts) - 1; index >= 0; index-- {
-			if candidate := strings.TrimSpace(parts[index]); candidate != "" {
-				return canonicalIP(candidate)
+			candidate := strings.TrimSpace(parts[index])
+			if candidate == "" {
+				continue
 			}
+			candidateIP := net.ParseIP(candidate)
+			if candidateIP == nil {
+				continue
+			}
+			if isTrustedProxyIP(candidateIP) {
+				continue
+			}
+			return candidateIP.String()
 		}
 	}
-	if host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr)); err == nil {
-		return canonicalIP(host)
-	}
-	return canonicalIP(strings.TrimSpace(r.RemoteAddr))
+	return peerIP.String()
 }
 
 func canonicalIP(value string) string {
