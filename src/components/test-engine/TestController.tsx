@@ -2,29 +2,31 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import dynamic from 'next/dynamic';
 import { useTestStore, StageName } from '@/store/useTestStore';
 import { useProgressStore } from '@/store/useProgressStore';
 import { useSettingsStore } from '@/store/useSettingsStore';
 import { translations } from '@/lib/translations';
 import { api, ApiError } from '@/lib/api';
 import { clearResponseOutbox, flushResponseOutbox } from '@/lib/response-outbox';
-import { ReadAndSelect } from './questions/ReadAndSelect';
-import { FillInTheBlanks } from './questions/FillInTheBlanks';
-import { ReadAndComplete } from './questions/ReadAndComplete';
-import { ListenAndType } from './questions/ListenAndType';
-import { InteractiveReading } from './questions/InteractiveReading';
-import { InteractiveListening } from './questions/InteractiveListening';
-import { WriteAboutPhoto } from './questions/WriteAboutPhoto';
-import { InteractiveWriting } from './questions/InteractiveWriting';
-import { SpeakAboutPhoto } from './questions/SpeakAboutPhoto';
-import { ReadThenSpeak } from './questions/ReadThenSpeak';
-import { InteractiveSpeaking } from './questions/InteractiveSpeaking';
-import { WritingSample } from './questions/WritingSample';
-import { SpeakingSample } from './questions/SpeakingSample';
-import { TestResultModal } from './TestResultModal';
 import { PillBadge } from '@/components/ui/PillBadge';
 import { Button } from '@/components/ui/Button';
 import { AlertTriangle, Clock, Loader2, RefreshCw, ShieldAlert, WifiOff, SkipForward } from 'lucide-react';
+
+const ReadAndSelect = dynamic(() => import('./questions/ReadAndSelect').then((m) => m.ReadAndSelect));
+const FillInTheBlanks = dynamic(() => import('./questions/FillInTheBlanks').then((m) => m.FillInTheBlanks));
+const ReadAndComplete = dynamic(() => import('./questions/ReadAndComplete').then((m) => m.ReadAndComplete));
+const ListenAndType = dynamic(() => import('./questions/ListenAndType').then((m) => m.ListenAndType));
+const InteractiveReading = dynamic(() => import('./questions/InteractiveReading').then((m) => m.InteractiveReading));
+const InteractiveListening = dynamic(() => import('./questions/InteractiveListening').then((m) => m.InteractiveListening));
+const WriteAboutPhoto = dynamic(() => import('./questions/WriteAboutPhoto').then((m) => m.WriteAboutPhoto));
+const InteractiveWriting = dynamic(() => import('./questions/InteractiveWriting').then((m) => m.InteractiveWriting));
+const SpeakAboutPhoto = dynamic(() => import('./questions/SpeakAboutPhoto').then((m) => m.SpeakAboutPhoto));
+const ReadThenSpeak = dynamic(() => import('./questions/ReadThenSpeak').then((m) => m.ReadThenSpeak));
+const InteractiveSpeaking = dynamic(() => import('./questions/InteractiveSpeaking').then((m) => m.InteractiveSpeaking));
+const WritingSample = dynamic(() => import('./questions/WritingSample').then((m) => m.WritingSample));
+const SpeakingSample = dynamic(() => import('./questions/SpeakingSample').then((m) => m.SpeakingSample));
+const TestResultModal = dynamic(() => import('./TestResultModal').then((m) => m.TestResultModal), { ssr: false });
 
 const STAGES_SEQUENCE: StageName[] = [
   'READ_SELECT',

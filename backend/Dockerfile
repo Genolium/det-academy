@@ -17,7 +17,7 @@ COPY . .
 RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-w -s" -o /app/bin/server ./cmd/server
 
 # Final stage
-FROM alpine:3.20
+FROM alpine:3.21
 
 WORKDIR /app
 
@@ -42,7 +42,7 @@ USER appuser
 
 EXPOSE 8080
 
-HEALTHCHECK --interval=5s --timeout=3s --retries=3 \
+HEALTHCHECK --interval=5s --timeout=3s --start-period=15s --retries=3 \
   CMD curl -f http://localhost:8080/api/v1/health || exit 1
 
 ENTRYPOINT ["/app/server"]

@@ -53,8 +53,8 @@ test('duplicate registration is explained without a dead end', async ({ page }) 
 
   await openAuthModal(page);
   await page.getByRole('button', { name: 'Создать аккаунт' }).click();
-  await page.getByLabel(/Ваше имя/).fill('Maria Bogatyreva');
-  await page.getByLabel('Email').fill('mariabogatyreva@icloud.com');
+  await page.getByLabel(/Ваше имя/).fill('Test Learner');
+  await page.getByLabel('Email').fill('learner@example.com');
   await page.getByLabel('Пароль', { exact: true }).fill('strongPassword123!');
   await page.getByRole('button', { name: 'Зарегистрироваться' }).click();
 

@@ -10,7 +10,9 @@ import (
 	"errors"
 	"log"
 	"os"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -57,23 +59,63 @@ func NewEvaluationQueue(
 	}
 }
 
+func evaluationWorkerCount() int {
+	raw := strings.TrimSpace(os.Getenv("AI_EVAL_WORKERS"))
+	if raw == "" {
+		return 3
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 1 {
+		return 1
+	}
+	if n > 8 {
+		return 8
+	}
+	return n
+}
+
 func (q *EvaluationQueue) Run(ctx context.Context) {
-	ticker := time.NewTicker(2 * time.Second)
+	workers := evaluationWorkerCount()
+	var wg sync.WaitGroup
+
+	// Start bounded worker goroutines polling ClaimEvaluationJob concurrently.
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func(workerID int) {
+			defer wg.Done()
+			ticker := time.NewTicker(1 * time.Second)
+			defer ticker.Stop()
+			for {
+				for {
+					if ctx.Err() != nil {
+						return
+					}
+					job, err := q.sessionRepo.ClaimEvaluationJob(ctx)
+					if err != nil {
+						break
+					}
+					q.processJob(ctx, job)
+				}
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+				}
+			}
+		}(i)
+	}
+
+	// Coordinator maintains stale-job recovery and atomic queue metrics.
+	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
+			wg.Wait()
 			return
 		case <-ticker.C:
 			_, _ = q.sessionRepo.ReapStaleEvaluationJobs(ctx)
 			q.refreshMetrics(ctx)
-			for {
-				job, err := q.sessionRepo.ClaimEvaluationJob(ctx)
-				if err != nil {
-					break
-				}
-				q.processJob(ctx, job)
-			}
 		}
 	}
 }

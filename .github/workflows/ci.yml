@@ -9,6 +9,9 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   frontend:
     runs-on: ubuntu-latest
@@ -175,8 +178,9 @@ jobs:
         run: |
           psql -h localhost -U postgres -d det_academy_test -f backend/db/init.sql
           for f in backend/db/migrations/*.sql; do psql -h localhost -U postgres -d det_academy_test -f "$f"; done
-          psql -h localhost -U postgres -d det_academy_test -f backend/db/03-content-seed.sql
-          psql -h localhost -U postgres -d det_academy_test -f backend/db/04-vocabulary-seed.sql
+          for f in backend/db/03-content-seed.sql backend/db/04-vocabulary-seed.sql backend/db/05-productive-question-bank.sql backend/db/06-level-bank.sql backend/db/07-theory-content.sql backend/db/08-productive-bank.sql backend/db/09-interactive-bank.sql backend/db/10-dictionary.sql; do
+            psql -h localhost -U postgres -d det_academy_test -v ON_ERROR_STOP=1 -f "$f"
+          done
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - name: Run full-stack E2E

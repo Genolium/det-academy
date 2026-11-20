@@ -17,7 +17,7 @@ trap 'rm -f "$rows" "$files"' EXIT
 docker compose exec -T postgres psql -U "$db_user" -d "$db_name" -Atc \
   "SELECT id || '|' || file_path FROM media_assets" >"$rows"
 
-docker run --rm -v det-academy_media_data:/data alpine:3.20 \
+docker run --rm -v det-academy_media_data:/data alpine:3.21 \
   sh -c 'find /data -type f ! -path "/data/tts/*" | sed "s#.*/##"' >"$files"
 
 missing=0

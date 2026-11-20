@@ -2756,3 +2756,58 @@ func (r *UserRepo) RecordAdminAudit(ctx context.Context, actorID, action, target
 	`, actorID, action, targetID, ip)
 	return err
 }
+
+// TopMockLeaderboard fetches the top users ordered by best completed mock score
+// in a single SQL query instead of N+1 per-user session lookups.
+func (r *SessionRepo) TopMockLeaderboard(ctx context.Context, limit int) ([]repository.LeaderboardUserScore, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	rows, err := execer(ctx, r.db).QueryContext(ctx, `
+		SELECT u.id::text, COALESCE(u.name, ''), COALESCE(u.avatar_url, ''), COALESCE(MAX(ts.overall_score), 0) AS best_score
+		FROM users u
+		LEFT JOIN test_sessions ts
+		       ON ts.user_id = u.id
+		      AND ts.status = 'COMPLETED'
+		GROUP BY u.id, u.name, u.avatar_url, u.created_at
+		ORDER BY best_score DESC, u.created_at ASC
+		LIMIT $1
+	`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]repository.LeaderboardUserScore, 0, limit)
+	for rows.Next() {
+		var row repository.LeaderboardUserScore
+		if err := rows.Scan(&row.UserID, &row.Name, &row.AvatarURL, &row.BestScore); err != nil {
+			return nil, err
+		}
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}
+
+// CleanupExpiredData removes expired tokens, stale unconsumed assignments, and
+// old counter windows to keep database growth bounded.
+func (s *PostgresStorage) CleanupExpiredData(ctx context.Context) (int64, error) {
+	queries := []string{
+		`DELETE FROM refresh_tokens WHERE expires_at < NOW() - INTERVAL '7 days'`,
+		`DELETE FROM oauth_transactions WHERE expires_at < NOW()`,
+		`DELETE FROM password_reset_tokens WHERE expires_at < NOW()`,
+		`DELETE FROM practice_assignments WHERE consumed_at IS NULL AND created_at < NOW() - INTERVAL '48 hours'`,
+		`DELETE FROM rate_limit_counters WHERE window_start < NOW() - INTERVAL '2 days'`,
+		`DELETE FROM daily_limit_counters WHERE window_start < NOW() - INTERVAL '7 days'`,
+	}
+	var total int64
+	for _, query := range queries {
+		res, err := s.db.ExecContext(ctx, query)
+		if err != nil {
+			return total, err
+		}
+		if affected, affErr := res.RowsAffected(); affErr == nil {
+			total += affected
+		}
+	}
+	return total, nil
+}

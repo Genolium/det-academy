@@ -2,11 +2,16 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
+import dynamic from 'next/dynamic';
 import { useAuthStore } from '@/store/useAuthStore';
 import { api, AIUsageSummary, AdminStats, User, BackendTestSession, AdBannerData, BackendQuestion, Institution } from '@/lib/api';
 import { PillBadge } from '@/components/ui/PillBadge';
-import { AdminAnalyticsDashboard } from '@/components/admin/AdminAnalyticsDashboard';
 import { useFocusTrap } from '@/lib/useFocusTrap';
+
+const AdminAnalyticsDashboard = dynamic(
+  () => import('@/components/admin/AdminAnalyticsDashboard').then((mod) => mod.AdminAnalyticsDashboard),
+  { ssr: false }
+);
 import {
   Users,
   Award,

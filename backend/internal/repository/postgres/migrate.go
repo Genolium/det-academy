@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"os"
@@ -9,9 +10,10 @@ import (
 	"strings"
 )
 
-// RunMigrations applies every *.sql file in dir exactly once. It is safe on an
-// existing database because each migration is recorded in schema_migrations
-// and the SQL files themselves use IF NOT EXISTS where possible.
+const schemaMigrationAdvisoryLockID = int64(0x4445544143414431) // "DETACAD1"
+
+// RunMigrations applies every *.sql file in dir exactly once under a Postgres
+// session advisory lock so concurrent replicas or CLI runs never race.
 func (s *PostgresStorage) RunMigrations(dir string) error {
 	dir = strings.TrimSpace(dir)
 	if dir == "" {
@@ -29,22 +31,21 @@ func (s *PostgresStorage) RunMigrations(dir string) error {
 	}
 	sort.Strings(names)
 
-	// The canonical base schema is idempotent: every statement uses
-	// CREATE ... IF NOT EXISTS and the seed uses ON CONFLICT DO NOTHING. It is
-	// applied on every start so that a database which was created from an
-	// older revision of init.sql gets the tables that were added later.
-	// Without this a drifted database keeps missing tables and the first
-	// migration that touches them fails.
-	initPath := filepath.Join(filepath.Dir(dir), "init.sql")
-	body, err := os.ReadFile(initPath)
+	ctx := context.Background()
+	conn, err := s.db.Conn(ctx)
 	if err != nil {
-		return fmt.Errorf("base schema %s is required: %w", initPath, err)
+		return fmt.Errorf("acquire migration connection: %w", err)
 	}
-	if _, err := s.db.Exec(string(body)); err != nil {
-		return fmt.Errorf("apply base schema %s: %w", initPath, err)
-	}
+	defer conn.Close()
 
-	if _, err := s.db.Exec(`
+	if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_lock($1)`, schemaMigrationAdvisoryLockID); err != nil {
+		return fmt.Errorf("acquire migration advisory lock: %w", err)
+	}
+	defer func() {
+		_, _ = conn.ExecContext(context.Background(), `SELECT pg_advisory_unlock($1)`, schemaMigrationAdvisoryLockID)
+	}()
+
+	if _, err := conn.ExecContext(ctx, `
 		CREATE TABLE IF NOT EXISTS schema_migrations (
 			version TEXT PRIMARY KEY,
 			applied_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
@@ -53,9 +54,31 @@ func (s *PostgresStorage) RunMigrations(dir string) error {
 		return fmt.Errorf("create schema_migrations: %w", err)
 	}
 
+	var appliedCount int
+	var hasUsersTable bool
+	if err := conn.QueryRowContext(ctx, `
+		SELECT (SELECT COUNT(*) FROM schema_migrations),
+		       to_regclass('public.users') IS NOT NULL
+	`).Scan(&appliedCount, &hasUsersTable); err != nil {
+		return fmt.Errorf("inspect migration state: %w", err)
+	}
+
+	// Only apply canonical init.sql when bootstrapping a fresh database without
+	// existing core tables/migrations; incremental migrations handle evolution.
+	if appliedCount == 0 || !hasUsersTable {
+		initPath := filepath.Join(filepath.Dir(dir), "init.sql")
+		body, err := os.ReadFile(initPath)
+		if err != nil {
+			return fmt.Errorf("base schema %s is required: %w", initPath, err)
+		}
+		if _, err := conn.ExecContext(ctx, string(body)); err != nil {
+			return fmt.Errorf("apply base schema %s: %w", initPath, err)
+		}
+	}
+
 	for _, name := range names {
 		var exists bool
-		if err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version = $1)`, name).Scan(&exists); err != nil {
+		if err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version = $1)`, name).Scan(&exists); err != nil {
 			return fmt.Errorf("check migration %s: %w", name, err)
 		}
 		if exists {
@@ -65,15 +88,15 @@ func (s *PostgresStorage) RunMigrations(dir string) error {
 		if err != nil {
 			return fmt.Errorf("read migration %s: %w", name, err)
 		}
-		tx, err := s.db.Begin()
+		tx, err := conn.BeginTx(ctx, nil)
 		if err != nil {
 			return fmt.Errorf("begin migration %s: %w", name, err)
 		}
-		if _, err := tx.Exec(string(body)); err != nil {
+		if _, err := tx.ExecContext(ctx, string(body)); err != nil {
 			_ = tx.Rollback()
 			return fmt.Errorf("apply migration %s: %w", name, err)
 		}
-		if _, err := tx.Exec(`INSERT INTO schema_migrations (version) VALUES ($1)`, name); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations (version) VALUES ($1)`, name); err != nil {
 			_ = tx.Rollback()
 			return fmt.Errorf("record migration %s: %w", name, err)
 		}

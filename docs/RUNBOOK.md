@@ -2,7 +2,7 @@
 
 ## Deploying to production
 
-The production host is `5.42.220.14`. The deploy is a git pull plus a Docker
+The production host is `<VPS_HOST>`. The deploy is a git pull plus a Docker
 rebuild; the repository ships an idempotent script for it:
 
 ```bash

@@ -9,8 +9,12 @@ import { useSettingsStore } from '@/store/useSettingsStore';
 import { translations } from '@/lib/translations';
 
 import { useState } from 'react';
-import { DuolingoRegistry } from '@/components/institutions/DuolingoRegistry';
 import { Map, BookOpen } from 'lucide-react';
+
+const DuolingoRegistry = dynamic(
+  () => import('@/components/institutions/DuolingoRegistry').then((mod) => mod.DuolingoRegistry),
+  { ssr: false }
+);
 
 const InstitutionsMap = dynamic(
   () => import('@/components/institutions/InstitutionsMap').then((mod) => mod.InstitutionsMap),

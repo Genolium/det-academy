@@ -293,7 +293,7 @@ func MetricsMiddleware(next http.Handler) http.Handler {
 		if recorder.status >= 500 {
 			metricErrors.Add(1)
 		}
-		if r.URL.Path != "/metrics" {
+		if r.URL.Path != "/metrics" && r.URL.Path != "/api/v1/metrics" {
 			// Keep a compact structured line without query strings or bodies.
 			fmt.Printf("{\"level\":\"info\",\"msg\":\"request\",\"method\":%q,\"path\":%q,\"status\":%d,\"duration_ms\":%d,\"request_id\":%q}\n",
 				r.Method, r.URL.Path, recorder.status, time.Since(start).Milliseconds(), chimiddleware.GetReqID(r.Context()))

@@ -8,7 +8,7 @@ node scripts/edge_preflight.mjs
 
 | Check | `det-academy.ru` | `directus.det-academy.ru` |
 |---|---|---|
-| DNS | `5.42.220.14` | `5.42.220.14` |
+| DNS | `<VPS_HOST>` | `<VPS_HOST>` |
 | TLS hostname | valid | **mismatch** (certificate SAN only contains `det-academy.ru`, `www.det-academy.ru`) |
 | Certificate expiry | 2027-01-03 (73 days) | 2027-01-03 (73 days) |
 | HTTP/2 (ALPN) | yes | yes |
@@ -30,7 +30,7 @@ cover the subdomain. The repository already contains the corrected config:
 
 ## Required server-side steps
 
-These steps need SSH access to `5.42.220.14` (or another authorized deployment
+These steps need SSH access to `<VPS_HOST>` (or another authorized deployment
 channel) and were **not executed** by this repository change:
 
 ```bash

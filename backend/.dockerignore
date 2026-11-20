@@ -1,7 +1,13 @@
 .git
+.env
+.env.*
 *.exe
 *.log
 bin/
 tmp/
+tests/
+*_test.go
+db/0*.sql
+db/1*.sql
 .vscode/
 .idea/

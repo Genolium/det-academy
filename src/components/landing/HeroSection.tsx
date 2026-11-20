@@ -10,8 +10,8 @@ import { ArrowRight } from 'lucide-react';
 import { AuthModal } from '@/components/auth/AuthModal';
 
 export const HeroSection: React.FC = () => {
-  const { locale } = useSettingsStore();
-  const { isAuthenticated } = useAuthStore();
+  const locale = useSettingsStore((s) => s.locale);
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const t = translations[locale].hero;
   const [authOpen, setAuthOpen] = useState(false);
 

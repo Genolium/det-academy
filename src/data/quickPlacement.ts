@@ -1,5 +1,3 @@
-import { readSelectBank } from '@/data/questionBank';
-
 export type QuickPlacementQuestion = {
   id: string;
   word: string;
@@ -7,24 +5,21 @@ export type QuickPlacementQuestion = {
   level: 'B1' | 'B2' | 'C1';
 };
 
-const real = (level: 'B1' | 'B2' | 'C1') =>
-  readSelectBank.filter((word) => word.isReal && word.difficulty === level);
-const fake = (level: 'B1' | 'B2' | 'C1') =>
-  readSelectBank.filter((word) => !word.isReal && word.difficulty === level);
-
-const mix = [
-  real('B1')[0], fake('B1')[0], real('B1')[1], real('B1')[2],
-  fake('B2')[0], real('B2')[0], real('B2')[1], fake('B2')[1],
-  real('C1')[0], fake('C1')[0], real('C1')[1], real('C1')[2],
-];
-
 /** Twelve Read & Select items: a 2-minute vocabulary-based level check. */
-export const quickPlacementQuestions: QuickPlacementQuestion[] = mix.map((word, index) => ({
-  id: `qp-${index + 1}`,
-  word: word.word,
-  isReal: word.isReal,
-  level: word.difficulty as QuickPlacementQuestion['level'],
-}));
+export const quickPlacementQuestions: QuickPlacementQuestion[] = [
+  { id: 'qp-1', word: 'adequate', isReal: true, level: 'B1' },
+  { id: 'qp-2', word: 'conseptual', isReal: false, level: 'B1' },
+  { id: 'qp-3', word: 'coherent', isReal: true, level: 'B1' },
+  { id: 'qp-4', word: 'reinforce', isReal: true, level: 'B1' },
+  { id: 'qp-5', word: 'counterbrain', isReal: false, level: 'B2' },
+  { id: 'qp-6', word: 'ambiguous', isReal: true, level: 'B2' },
+  { id: 'qp-7', word: 'consequent', isReal: true, level: 'B2' },
+  { id: 'qp-8', word: 'sploration', isReal: false, level: 'B2' },
+  { id: 'qp-9', word: 'empirical', isReal: true, level: 'C1' },
+  { id: 'qp-10', word: 'dehumanics', isReal: false, level: 'C1' },
+  { id: 'qp-11', word: 'infrastructure', isReal: true, level: 'C1' },
+  { id: 'qp-12', word: 'intrinsic', isReal: true, level: 'C1' },
+];
 
 export type QuickPlacementResult = {
   level: 'A2' | 'B1' | 'B2' | 'C1';

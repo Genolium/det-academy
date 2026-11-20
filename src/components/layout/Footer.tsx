@@ -11,8 +11,8 @@ import { ShieldCheck, Award, Terminal, ArrowUpRight } from 'lucide-react';
 
 export const Footer: React.FC = () => {
   const pathname = usePathname();
-  const { locale } = useSettingsStore();
-  const { user } = useAuthStore();
+  const locale = useSettingsStore((s) => s.locale);
+  const user = useAuthStore((s) => s.user);
   const t = translations[locale].footer;
 
   if (pathname.startsWith('/test/session')) {

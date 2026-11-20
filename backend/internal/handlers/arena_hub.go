@@ -651,7 +651,47 @@ func (h *ArenaHandler) GetLeaderboard(w http.ResponseWriter, r *http.Request) {
 
 	entries := []LeaderboardEntry{}
 
-	if h.userRepo != nil {
+	buildEntry := func(userID, name, avatarURL string, bestScore int) LeaderboardEntry {
+		// Rating is derived from the best completed mock test. It is
+		// not a match rating: duels are not persisted yet, so no win
+		// rate is reported for anyone.
+		elo := 1200 + (bestScore-95)*16
+		if elo < 1000 {
+			elo = 1000
+		}
+
+		league := "Silver"
+		if elo >= 2050 {
+			league = "Grandmaster"
+		} else if elo >= 1900 {
+			league = "Master"
+		} else if elo >= 1750 {
+			league = "Diamond"
+		} else if elo >= 1600 {
+			league = "Platinum"
+		} else if elo >= 1400 {
+			league = "Gold"
+		}
+
+		return LeaderboardEntry{
+			UserID:       userID,
+			Name:         name,
+			Elo:          elo,
+			League:       league,
+			WinRate:      "",
+			Avatar:       avatarURL,
+			RatingSource: "practice",
+			BestScore:    bestScore,
+		}
+	}
+
+	if fastRepo, ok := h.sessionRepo.(repository.LeaderboardQueryRepository); ok {
+		if rows, err := fastRepo.TopMockLeaderboard(r.Context(), 50); err == nil {
+			for _, row := range rows {
+				entries = append(entries, buildEntry(row.UserID, row.Name, row.AvatarURL, row.BestScore))
+			}
+		}
+	} else if h.userRepo != nil {
 		users, _, err := h.userRepo.ListAll(r.Context(), 1, 50, "", "")
 		if err == nil {
 			for _, u := range users {
@@ -664,38 +704,7 @@ func (h *ArenaHandler) GetLeaderboard(w http.ResponseWriter, r *http.Request) {
 						}
 					}
 				}
-
-				// Rating is derived from the best completed mock test. It is
-				// not a match rating: duels are not persisted yet, so no win
-				// rate is reported for anyone.
-				elo := 1200 + (bestScore-95)*16
-				if elo < 1000 {
-					elo = 1000
-				}
-
-				league := "Silver"
-				if elo >= 2050 {
-					league = "Grandmaster"
-				} else if elo >= 1900 {
-					league = "Master"
-				} else if elo >= 1750 {
-					league = "Diamond"
-				} else if elo >= 1600 {
-					league = "Platinum"
-				} else if elo >= 1400 {
-					league = "Gold"
-				}
-
-				entries = append(entries, LeaderboardEntry{
-					UserID:       u.ID,
-					Name:         u.Name,
-					Elo:          elo,
-					League:       league,
-					WinRate:      "",
-					Avatar:       u.AvatarURL,
-					RatingSource: "practice",
-					BestScore:    bestScore,
-				})
+				entries = append(entries, buildEntry(u.ID, u.Name, u.AvatarURL, bestScore))
 			}
 		}
 	}

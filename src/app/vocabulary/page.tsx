@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { readSelectBank, fillBlanksBank } from '@/data/questionBank';
+import type { ReadSelectWord, FillBlanksQuestion } from '@/data/questionBank';
 import { api, VocabularyEntry } from '@/lib/api';
 import { ArrowRight, BookOpen, Search, Sparkles } from 'lucide-react';
 import { PronounceButton } from '@/components/vocabulary/PronounceButton';
@@ -78,6 +78,23 @@ export default function VocabularyPage() {
     [query, level, source, locale]
   );
 
+  const [readSelectBankData, setReadSelectBankData] = useState<ReadSelectWord[]>([]);
+  const [fillBlanksBankData, setFillBlanksBankData] = useState<FillBlanksQuestion[]>([]);
+
+  useEffect(() => {
+    if (tab !== 'read-select' && tab !== 'fill-blanks') return;
+    if (readSelectBankData.length > 0 && fillBlanksBankData.length > 0) return;
+    let mounted = true;
+    void import('@/data/questionBank').then((mod) => {
+      if (!mounted) return;
+      setReadSelectBankData(mod.readSelectBank);
+      setFillBlanksBankData(mod.fillBlanksBank);
+    });
+    return () => {
+      mounted = false;
+    };
+  }, [tab, readSelectBankData.length, fillBlanksBankData.length]);
+
   useEffect(() => {
     if (tab !== 'dictionary') return;
     const timer = setTimeout(() => {
@@ -88,17 +105,17 @@ export default function VocabularyPage() {
 
   const readSelectWords = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    return [...readSelectBank]
+    return [...readSelectBankData]
       .filter((word) => (needle ? word.word.toLowerCase().includes(needle) : true))
       .sort((a, b) => a.word.localeCompare(b.word));
-  }, [query]);
+  }, [query, readSelectBankData]);
 
   const fillWords = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    return [...fillBlanksBank]
+    return [...fillBlanksBankData]
       .filter((item) => (needle ? item.fullWord.toLowerCase().includes(needle) : true))
       .sort((a, b) => a.fullWord.localeCompare(b.fullWord));
-  }, [query]);
+  }, [query, fillBlanksBankData]);
 
   const hint =
     source === 'awl' && level === 'B1'
@@ -138,8 +155,8 @@ export default function VocabularyPage() {
               {(
                 [
                   ['dictionary', `${copy.tabs.dictionary} (${loading ? '…' : total})`],
-                  ['read-select', `${copy.tabs.readSelect} (${readSelectBank.length})`],
-                  ['fill-blanks', `${copy.tabs.fillBlanks} (${fillBlanksBank.length})`],
+                  ['read-select', `${copy.tabs.readSelect} (${readSelectBankData.length > 0 ? readSelectBankData.length : '…'})`],
+                  ['fill-blanks', `${copy.tabs.fillBlanks} (${fillBlanksBankData.length > 0 ? fillBlanksBankData.length : '…'})`],
                 ] as const
               ).map(([key, label]) => (
                 <button

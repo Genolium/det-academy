@@ -178,11 +178,16 @@ func main() {
 	catService.SetEvaluationQueue(evaluationQueue)
 	queueCtx, queueCancel := context.WithCancel(context.Background())
 	defer queueCancel()
-	go evaluationQueue.Run(queueCtx)
+	queueDone := make(chan struct{})
+	go func() {
+		defer close(queueDone)
+		evaluationQueue.Run(queueCtx)
+	}()
 
 	studyService := service.NewStudyService(store, theoryService, catService)
 	digestService := service.NewDigestService(store, studyService, email.NewFromEnv())
 	go digestService.Run(queueCtx)
+	go service.RunJanitor(queueCtx, store)
 	vocabularyService := service.NewVocabularyService(store.Vocabulary())
 
 	// IP/device daily quotas for the expensive endpoints. The per-user
@@ -450,9 +455,9 @@ func main() {
 		Addr:              ":" + cfg.Port,
 		Handler:           r,
 		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      15 * time.Second,
-		IdleTimeout:       60 * time.Second,
+		ReadTimeout:       90 * time.Second,
+		WriteTimeout:      90 * time.Second,
+		IdleTimeout:       120 * time.Second,
 	}
 
 	// Server runner in background
@@ -474,6 +479,13 @@ func main() {
 
 	if err := server.Shutdown(ctx); err != nil {
 		log.Fatalf("Server forced to shutdown: %v", err)
+	}
+
+	queueCancel()
+	select {
+	case <-queueDone:
+	case <-time.After(5 * time.Second):
+		log.Println("Evaluation queue did not drain within 5s timeout")
 	}
 
 	log.Println("Server exiting properly.")

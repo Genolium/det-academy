@@ -2,6 +2,7 @@
 
 import React, { use, useState, useEffect } from 'react';
 import Link from 'next/link';
+import dynamic from 'next/dynamic';
 import { notFound } from 'next/navigation';
 import { lessonsData, LessonGuide } from '@/data/theoryContent';
 import { api } from '@/lib/api';
@@ -11,8 +12,12 @@ import { BentoCard } from '@/components/ui/BentoCard';
 import { PillBadge } from '@/components/ui/PillBadge';
 import { Button } from '@/components/ui/Button';
 import { translations } from '@/lib/translations';
-import { InteractiveLessonDrill } from '@/components/practice/InteractiveLessonDrill';
 import { InteractiveTheoryExample } from '@/components/theory/InteractiveTheoryExample';
+
+const InteractiveLessonDrill = dynamic(
+  () => import('@/components/practice/InteractiveLessonDrill').then((mod) => mod.InteractiveLessonDrill),
+  { ssr: false }
+);
 import {
   ArrowLeft,
   CheckCircle2,

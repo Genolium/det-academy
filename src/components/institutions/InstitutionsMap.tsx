@@ -73,6 +73,8 @@ export const InstitutionsMap: React.FC = () => {
   const mapInstanceRef = useRef<any>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const markersRef = useRef<any[]>([]);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const leafletRef = useRef<any>(null);
 
   // 1. Fetch institutions: merge comprehensive dataset with Directus & Go backend
   useEffect(() => {
@@ -89,7 +91,7 @@ export const InstitutionsMap: React.FC = () => {
         let catalog: { institutions?: Institution[]; stats?: CatalogStats } | null = null;
         for (let attempt = 0; attempt < 3 && !catalog; attempt += 1) {
           try {
-            const catalogResponse = await fetch('/registry/institutions-map', { cache: 'no-store' });
+            const catalogResponse = await fetch('/registry/institutions-map', { cache: 'force-cache' });
             if (!catalogResponse.ok) throw new Error(`catalog ${catalogResponse.status}`);
             catalog = await catalogResponse.json();
           } catch {
@@ -198,9 +200,10 @@ export const InstitutionsMap: React.FC = () => {
     // Load leaflet css dynamically if not already loaded
     let isSubscribed = true;
 
-    // Dynamically import Leaflet
+    // Dynamically import Leaflet once and cache module reference
     import('leaflet').then((L) => {
       if (!isSubscribed || !mapContainerRef.current) return;
+      leafletRef.current = L;
 
       // Clean existing map instance if any
       if (mapInstanceRef.current) {
@@ -253,15 +256,25 @@ export const InstitutionsMap: React.FC = () => {
     filteredInstitutionsRef.current = filteredInstitutions;
   }, [filteredInstitutions]);
 
-  // 4. Update markers on map when filteredInstitutions changes
+  // 4. Debounced marker update reusing cached Leaflet module reference
   useEffect(() => {
     if (!mapInstanceRef.current || typeof window === 'undefined') return;
-
-    import('leaflet').then((L) => {
-      if (!mapInstanceRef.current) return;
-      // eslint-disable-next-line react-hooks/immutability
-      updateMarkers(L, mapInstanceRef.current, filteredInstitutions);
-    });
+    const timer = setTimeout(() => {
+      const render = (L: unknown) => {
+        if (!mapInstanceRef.current) return;
+        // eslint-disable-next-line react-hooks/immutability
+        updateMarkers(L, mapInstanceRef.current, filteredInstitutions);
+      };
+      if (leafletRef.current) {
+        render(leafletRef.current);
+      } else {
+        void import('leaflet').then((L) => {
+          leafletRef.current = L;
+          render(L);
+        });
+      }
+    }, 200);
+    return () => clearTimeout(timer);
   }, [filteredInstitutions]);
 
   // Helper to render individual university badge marker

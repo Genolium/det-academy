@@ -6,7 +6,7 @@ The AI Studio invoice on 29.10–01.11 was 185.20 ₽ before a 185.12 ₽ discou
 ## 1. Console
 
 1. Open **Yandex Cloud → Billing → Budgets**.
-2. Create a budget for the `cloud-learnkit` account:
+2. Create a budget for the `<CLOUD_BILLING_ACCOUNT>` account:
    - amount: **500 ₽ / month** (a safe first threshold);
    - period: monthly;
    - notify at **50%**, **80%** and **100%**.

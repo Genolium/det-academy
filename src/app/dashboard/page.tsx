@@ -8,7 +8,6 @@ import { useProgressStore, TOTAL_LESSONS } from '@/store/useProgressStore';
 import { useSettingsStore } from '@/store/useSettingsStore';
 import { theoryIndex } from '@/data/theoryIndex';
 import { SkillRadarChart } from '@/components/dashboard/SkillRadarChart';
-import { SrsFlashcards } from '@/components/dashboard/SrsFlashcards';
 import { ErrorNotebookWidget } from '@/components/dashboard/ErrorNotebookWidget';
 import { WeeklyReportCard } from '@/components/dashboard/WeeklyReportCard';
 import { EmailVerificationBanner } from '@/components/dashboard/EmailVerificationBanner';

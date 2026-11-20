@@ -237,6 +237,20 @@ type AnalyticsRepository interface {
 	AnalyticsRetention(ctx context.Context, from, to, now time.Time) ([]models.RetentionCohort, error)
 }
 
+// LeaderboardUserScore holds aggregated user mock performance for the arena leaderboard.
+type LeaderboardUserScore struct {
+	UserID    string
+	Name      string
+	AvatarURL string
+	BestScore int
+}
+
+// LeaderboardQueryRepository provides single-query aggregated leaderboard data
+// so ArenaHandler avoids N+1 per-user session lookups.
+type LeaderboardQueryRepository interface {
+	TopMockLeaderboard(ctx context.Context, limit int) ([]LeaderboardUserScore, error)
+}
+
 type Storage interface {
 	Users() UserRepository
 	Theory() TheoryRepository

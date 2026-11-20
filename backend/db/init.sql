@@ -306,6 +306,7 @@ CREATE TABLE IF NOT EXISTS refresh_tokens (
 );
 
 CREATE INDEX IF NOT EXISTS idx_refresh_tokens_user ON refresh_tokens(user_id, expires_at);
+CREATE INDEX IF NOT EXISTS idx_refresh_tokens_expires ON refresh_tokens(expires_at);
 
 -- Daily study plan task completions
 CREATE TABLE IF NOT EXISTS study_plan_task_completions (
@@ -385,6 +386,7 @@ CREATE INDEX IF NOT EXISTS idx_theory_progress_user ON theory_progress(user_id);
 CREATE INDEX IF NOT EXISTS idx_questions_type_diff ON questions(type, difficulty_band, is_active);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_lower ON users (LOWER(email));
 CREATE INDEX IF NOT EXISTS idx_test_sessions_user ON test_sessions(user_id);
+CREATE INDEX IF NOT EXISTS idx_test_sessions_user_status_completed ON test_sessions(user_id, status, completed_at DESC) WHERE status = 'COMPLETED';
 CREATE INDEX IF NOT EXISTS idx_question_responses_session ON question_responses(session_id);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_question_responses_session_question ON question_responses(session_id, question_id);
 CREATE INDEX IF NOT EXISTS idx_media_assets_session ON media_assets(session_id);
@@ -399,6 +401,7 @@ CREATE INDEX IF NOT EXISTS idx_certificates_user ON certificates(user_id);
 CREATE INDEX IF NOT EXISTS idx_ad_banners_placement ON ad_banners(placement, is_active);
 CREATE INDEX IF NOT EXISTS idx_institutions_country ON institutions(country, min_score);
 CREATE INDEX IF NOT EXISTS idx_user_errors_user ON user_errors(user_id, mastered);
+CREATE INDEX IF NOT EXISTS idx_user_errors_user_created ON user_errors(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_user_errors_category ON user_errors(user_id, error_category);
 CREATE INDEX IF NOT EXISTS idx_plan_task_completions_user_date ON study_plan_task_completions(user_id, task_date);
 CREATE INDEX IF NOT EXISTS idx_user_srs_cards_due ON user_srs_cards(user_id, due_date);
@@ -499,6 +502,9 @@ END $$;
 
 CREATE INDEX IF NOT EXISTS idx_practice_assignments_user_created
     ON practice_assignments(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_practice_assignments_expiry
+    ON practice_assignments(created_at)
+    WHERE consumed_at IS NULL;
 
 CREATE TABLE IF NOT EXISTS email_preferences (
     user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
@@ -531,6 +537,7 @@ CREATE TABLE IF NOT EXISTS password_reset_tokens (
     created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS idx_password_reset_user ON password_reset_tokens (user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_password_reset_expires ON password_reset_tokens (expires_at);
 
 CREATE TABLE IF NOT EXISTS typing_attempts (
     id UUID PRIMARY KEY,

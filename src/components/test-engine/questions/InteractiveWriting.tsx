@@ -1,13 +1,17 @@
 'use client';
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { interactiveWritingBank } from '@/data/questionBank';
 import { useTestStore } from '@/store/useTestStore';
 import { useSettingsStore } from '@/store/useSettingsStore';
 import { translations } from '@/lib/translations';
 import { submitOrQueueResponse } from '@/lib/response-outbox';
 import { Button } from '@/components/ui/Button';
 import { ArrowRight, Clock, Lock } from 'lucide-react';
+
+const DEFAULT_PART1_PROMPT =
+  'Many universities now offer hybrid and fully online courses alongside traditional in-person lectures. Do you think online coursework should become a permanent part of undergraduate degree programs? Support your view with reasons and examples.';
+const DEFAULT_PART2_PROMPT =
+  'Describe a personal experience or academic situation that illustrates your position on remote versus in-person learning.';
 
 interface InteractiveWritingProps {
   onComplete: () => void;
@@ -24,8 +28,8 @@ export const InteractiveWriting: React.FC<InteractiveWritingProps> = ({ onComple
     part2Prompt?: string;
   };
   const q = {
-    part1Prompt: serverPayload.part1Prompt || interactiveWritingBank[0].part1Prompt,
-    part2Prompt: serverPayload.part2Prompt || interactiveWritingBank[0].part2Prompt,
+    part1Prompt: serverPayload.part1Prompt || DEFAULT_PART1_PROMPT,
+    part2Prompt: serverPayload.part2Prompt || DEFAULT_PART2_PROMPT,
   };
 
   // Part 1: 5 mins (300s), Part 2: 3 mins (180s)

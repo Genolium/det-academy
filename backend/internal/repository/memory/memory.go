@@ -3221,3 +3221,36 @@ func (r *userMemoryRepo) RecordAdminAudit(_ context.Context, actorID, action, ta
 	})
 	return nil
 }
+
+// CleanupExpiredData removes expired in-memory tokens and stale unconsumed assignments.
+func (s *MemoryStorage) CleanupExpiredData(_ context.Context) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now().UTC()
+	var total int64
+	for hash, tok := range s.refreshTokens {
+		if tok.ExpiresAt.Add(7 * 24 * time.Hour).Before(now) {
+			delete(s.refreshTokens, hash)
+			total++
+		}
+	}
+	for hash, tx := range s.oauthTransactions {
+		if tx.ExpiresAt.Before(now) {
+			delete(s.oauthTransactions, hash)
+			total++
+		}
+	}
+	for hash, pr := range s.passwordResets {
+		if pr.ExpiresAt.Before(now) {
+			delete(s.passwordResets, hash)
+			total++
+		}
+	}
+	for id, asgn := range s.practiceAssignments {
+		if asgn.ConsumedAt == nil && !asgn.CreatedAt.IsZero() && now.Sub(asgn.CreatedAt) > 48*time.Hour {
+			delete(s.practiceAssignments, id)
+			total++
+		}
+	}
+	return total, nil
+}

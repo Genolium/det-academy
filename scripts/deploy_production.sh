@@ -116,27 +116,11 @@ for service in backend frontend; do
   fi
 done
 
-log "Applying migrations (a failed migration aborts the deployment)"
-docker compose exec -T backend /app/server migrate
-
-if [ "$SEED" = true ]; then
-  log "Applying the content and vocabulary seeds"
-  db_user="$(docker compose exec -T postgres printenv POSTGRES_USER | tr -d '\r')"
-  db_name="$(docker compose exec -T postgres printenv POSTGRES_DB | tr -d '\r')"
-  # Read the host file through stdin. The postgres container mounts individual
-  # seed files as bind mounts; after a `git pull` replaces a file, the existing
-  # container can still point at the old inode. Stdin always applies the file
-  # from the commit being deployed.
-  for seed in 03-content-seed.sql 04-vocabulary-seed.sql 05-productive-question-bank.sql 06-level-bank.sql 07-theory-content.sql 08-productive-bank.sql 09-interactive-bank.sql 10-dictionary.sql; do
-    docker compose exec -T postgres psql -U "$db_user" -d "$db_name" \
-      -v ON_ERROR_STOP=1 < "backend/db/$seed"
-  done
-fi
-
-log "Waiting for the backend to become healthy"
+log "Waiting for the backend and frontend to become healthy"
 healthy=false
 for _ in $(seq 1 60); do
-  if curl -fsS --max-time 3 http://127.0.0.1:18080/api/v1/health >/dev/null 2>&1; then
+  if curl -fsS --max-time 3 http://127.0.0.1:18080/api/v1/health >/dev/null 2>&1 && \
+     curl -fsS --max-time 3 http://127.0.0.1:13000/ >/dev/null 2>&1; then
     healthy=true
     break
   fi
@@ -144,9 +128,22 @@ for _ in $(seq 1 60); do
 done
 
 if [ "$healthy" != true ]; then
-  echo "backend did not become healthy; last 60 log lines:" >&2
-  docker compose logs --tail=60 backend >&2 || true
+  echo "stack did not become healthy; last 60 log lines:" >&2
+  docker compose logs --tail=60 backend frontend >&2 || true
   exit 1
+fi
+
+log "Verifying database migrations"
+docker compose exec -T backend /app/server migrate
+
+if [ "$SEED" = true ]; then
+  log "Applying the content and vocabulary seeds"
+  db_user="$(docker compose exec -T postgres printenv POSTGRES_USER | tr -d '\r')"
+  db_name="$(docker compose exec -T postgres printenv POSTGRES_DB | tr -d '\r')"
+  for seed in 03-content-seed.sql 04-vocabulary-seed.sql 05-productive-question-bank.sql 06-level-bank.sql 07-theory-content.sql 08-productive-bank.sql 09-interactive-bank.sql 10-dictionary.sql; do
+    docker compose exec -T postgres psql -U "$db_user" -d "$db_name" \
+      -v ON_ERROR_STOP=1 < "backend/db/$seed"
+  done
 fi
 
 log "Verifying the critical endpoints"

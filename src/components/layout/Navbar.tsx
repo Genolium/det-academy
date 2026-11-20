@@ -34,9 +34,13 @@ import { LeagueBadge } from '@/components/ui/LeagueBadge';
 
 export const Navbar: React.FC = () => {
   const pathname = usePathname();
-  const { locale, setLocale } = useSettingsStore();
-  const { user, isAuthenticated, logout } = useAuthStore();
-  const { streakDays, pvpElo } = useProgressStore();
+  const locale = useSettingsStore((s) => s.locale);
+  const setLocale = useSettingsStore((s) => s.setLocale);
+  const user = useAuthStore((s) => s.user);
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  const logout = useAuthStore((s) => s.logout);
+  const streakDays = useProgressStore((s) => s.streakDays);
+  const pvpElo = useProgressStore((s) => s.pvpElo);
   
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);

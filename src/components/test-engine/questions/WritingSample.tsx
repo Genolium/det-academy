@@ -1,13 +1,15 @@
 'use client';
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { writingSampleBank } from '@/data/questionBank';
 import { useTestStore } from '@/store/useTestStore';
 import { useSettingsStore } from '@/store/useSettingsStore';
 import { translations } from '@/lib/translations';
 import { submitOrQueueResponse } from '@/lib/response-outbox';
 import { Button } from '@/components/ui/Button';
 import { ArrowRight, Clock, Award } from 'lucide-react';
+
+const DEFAULT_WRITING_SAMPLE_PROMPT =
+  'In many cities, governments are investing heavily in public transit to reduce traffic congestion and carbon emissions. Discuss the advantages and disadvantages of prioritizing public transportation over highway expansion. Provide specific reasons and examples.';
 
 interface WritingSampleProps {
   onComplete: () => void;
@@ -20,7 +22,7 @@ export const WritingSample: React.FC<WritingSampleProps> = ({ onComplete }) => {
 
   const serverQ = serverQuestions.find((q) => q.type === 'WRITING_SAMPLE');
   const serverPayload = (serverQ?.contentPayload || {}) as { prompt?: string };
-  const promptTopic = serverPayload.prompt || writingSampleBank[0].prompt;
+  const promptTopic = serverPayload.prompt || DEFAULT_WRITING_SAMPLE_PROMPT;
 
   const [essayText, setEssayText] = useState('');
   const [timeLeft, setTimeLeft] = useState(300); // 5 minutes = 300s
