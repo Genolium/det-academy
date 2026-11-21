@@ -12,7 +12,7 @@ test.beforeEach(async ({ page }) => {
 test('read-and-select theory example checks Yes/No and explains the trap', async ({ page }) => {
   await page.goto('/theory/read-and-select');
   await expect(page.getByText(/Звучит аудиозапись/)).toHaveCount(0);
-  await expect(page.getByText(/20 Vocabulary Tests/)).toBeVisible();
+  await expect(page.getByText(/20 Vocabulary Tests|Материалы курса/)).toHaveCount(0);
   await expect(page.getByRole('link', { name: /Практиковать этот тип/ })).toHaveAttribute(
     'href',
     '/practice?drill=read-and-select'
