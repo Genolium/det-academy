@@ -364,8 +364,8 @@ export const Navbar: React.FC = () => {
             </div>
 
             {/* Auth Actions in Mobile Menu */}
-            <div className="pt-2 border-t border-neutral-100">
-              {isAuthenticated && user ? (
+            {isAuthenticated && user && (
+              <div className="pt-2 border-t border-neutral-100">
                 <div className="space-y-2 px-1">
                   <div className="flex items-center justify-between pb-2 border-b border-neutral-100">
                     <p className="text-xs font-bold text-neutral-900 truncate">{user.name || user.email || (locale === 'ru' ? 'Студент' : 'Student')}</p>
@@ -396,19 +396,8 @@ export const Navbar: React.FC = () => {
                     <span>{locale === 'ru' ? 'Настройки профиля' : 'Account Settings'}</span>
                   </Link>
                 </div>
-              ) : (
-                <button
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    setAuthModalOpen(true);
-                  }}
-                  className="w-full py-2.5 px-4 rounded-xl bg-[#D2F544] hover:bg-[#C4F22C] text-[#0C2418] font-black text-xs flex items-center justify-center gap-2 shadow-sm transition-all cursor-pointer"
-                >
-                  <UserIcon className="w-3.5 h-3.5" />
-                  <span>{t.login}</span>
-                </button>
-              )}
-            </div>
+              </div>
+            )}
           </div>
         )}
       </header>

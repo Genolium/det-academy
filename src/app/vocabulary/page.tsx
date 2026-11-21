@@ -155,9 +155,15 @@ export default function VocabularyPage() {
             <div className="flex max-w-full flex-wrap items-center gap-1 rounded-xl bg-neutral-100 p-1">
               {(
                 [
-                  ['dictionary', `${copy.tabs.dictionary} (${loading ? '…' : total})`],
-                  ['read-select', `${copy.tabs.readSelect} (${readSelectBankData.length > 0 ? readSelectBankData.length : '…'})`],
-                  ['fill-blanks', `${copy.tabs.fillBlanks} (${fillBlanksBankData.length > 0 ? fillBlanksBankData.length : '…'})`],
+                  ['dictionary', `${copy.tabs.dictionary}${!loading ? ` (${total})` : ''}`],
+                  [
+                    'read-select',
+                    `${copy.tabs.readSelect}${readSelectBankData.length > 0 ? ` (${readSelectBankData.length})` : ''}`,
+                  ],
+                  [
+                    'fill-blanks',
+                    `${copy.tabs.fillBlanks}${fillBlanksBankData.length > 0 ? ` (${fillBlanksBankData.length})` : ''}`,
+                  ],
                 ] as const
               ).map(([key, label]) => (
                 <button

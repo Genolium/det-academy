@@ -91,7 +91,7 @@ export const BentoGrid: React.FC = () => {
             </div>
 
             <div className="mt-6 p-3 rounded-2xl bg-neutral-900 border border-neutral-800 flex items-center justify-between text-xs">
-              <span className="text-neutral-400">DET Vocabulary:</span>
+              <span className="text-neutral-200 font-medium">DET Vocabulary:</span>
               <span className="text-[#D2F544] font-bold">{t.vocabCount}</span>
             </div>
           </Link>
