@@ -56,17 +56,17 @@ export default function InstitutionsPage() {
           </p>
 
           {/* Quick Stats Grid */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 mt-8 text-left">
-            <div className="bg-white p-4 rounded-2xl border border-neutral-200 shadow-sm">
-              <span className="text-2xl font-black text-[#0E1012] block">{t.statsWorld}</span>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-8 text-left">
+            <div className="bg-white p-4 rounded-2xl border border-neutral-200 shadow-sm min-w-0">
+              <span className="text-xl sm:text-2xl font-black text-[#0E1012] block break-words">{t.statsWorld}</span>
               <span className="text-xs text-neutral-500">{t.statsWorldLabel}</span>
             </div>
-            <div className="bg-white p-4 rounded-2xl border border-neutral-200 shadow-sm">
-              <span className="text-2xl font-black text-emerald-600 block">{t.statsIvy}</span>
+            <div className="bg-white p-4 rounded-2xl border border-neutral-200 shadow-sm min-w-0">
+              <span className="text-xl sm:text-2xl font-black text-emerald-600 block break-words">{t.statsIvy}</span>
               <span className="text-xs text-neutral-500">{t.statsIvyLabel}</span>
             </div>
-            <div className="bg-white p-4 rounded-2xl border border-neutral-200 shadow-sm">
-              <span className="text-2xl font-black text-[#0C2418] block">{t.statsReports}</span>
+            <div className="bg-white p-4 rounded-2xl border border-neutral-200 shadow-sm min-w-0">
+              <span className="text-xl sm:text-2xl font-black text-[#0C2418] block break-words">{t.statsReports}</span>
               <span className="text-xs text-neutral-500">{t.statsReportsLabel}</span>
             </div>
           </div>

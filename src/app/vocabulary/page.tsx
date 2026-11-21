@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link';
 import type { ReadSelectWord, FillBlanksQuestion } from '@/data/questionBank';
 import { api, VocabularyEntry } from '@/lib/api';
+import { slugify } from '@/lib/seo/slug';
 import { ArrowRight, BookOpen, Search, Sparkles } from 'lucide-react';
 import { PronounceButton } from '@/components/vocabulary/PronounceButton';
 import { vocabularyCopy } from '@/lib/vocabularyCopy';
@@ -245,48 +246,71 @@ export default function VocabularyPage() {
             ) : (
               <>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  {entries.map((entry) => (
-                    <article
-                      key={entry.id}
-                      className="flex flex-col gap-3 rounded-3xl border border-neutral-200 bg-white p-5 shadow-sm"
-                    >
-                      <div className="flex items-start justify-between gap-3">
-                        <div>
-                          <h2 className="text-xl font-black tracking-tight text-[#0E1012]">{entry.word}</h2>
-                          <p className="mt-0.5 text-[11px] text-neutral-500">
-                            {entry.ipa || '—'} {entry.pos ? `· ${entry.pos}` : ''}
-                          </p>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <span className={`rounded-full border px-2 py-0.5 text-[10px] font-black ${levelBadge(entry.level)}`}>
-                            {entry.level}
-                          </span>
-                          <PronounceButton word={entry.word} size="sm" />
-                        </div>
-                      </div>
-
-                      <p className="text-sm font-semibold leading-snug text-[#0E1012]">
-                        {locale === 'ru' ? entry.meaningRu : entry.definitionEn}
-                      </p>
-                      {locale === 'ru' && (
-                        <p className="text-xs leading-relaxed text-neutral-600">{entry.definitionEn}</p>
-                      )}
-                      {entry.example && (
-                        <p className="border-l-2 border-[#D2F544] pl-3 text-xs italic leading-relaxed text-neutral-500">
-                          {entry.example}
-                        </p>
-                      )}
-                      {entry.collocations && entry.collocations.length > 0 && (
-                        <div className="flex flex-wrap gap-1">
-                          {entry.collocations.map((collocation) => (
-                            <span key={collocation} className="rounded-full bg-neutral-100 px-2 py-0.5 text-[10px] font-semibold text-neutral-600">
-                              {collocation}
+                  {entries.map((entry) => {
+                    const displayWord =
+                      entry.word.length > 0
+                        ? entry.word.charAt(0).toUpperCase() + entry.word.slice(1)
+                        : entry.word;
+                    const detailHref = `/vocabulary/${slugify(entry.word.trim().toLowerCase())}`;
+                    return (
+                      <article
+                        key={entry.id}
+                        className="flex flex-col gap-3 rounded-3xl border border-neutral-200 bg-white p-5 shadow-sm transition-colors hover:border-neutral-300"
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div>
+                            <h2 className="text-xl font-black tracking-tight text-[#0E1012]">
+                              <Link
+                                href={detailHref}
+                                className="hover:text-[#0C2418] hover:underline underline-offset-4"
+                              >
+                                {displayWord}
+                              </Link>
+                            </h2>
+                            <p className="mt-0.5 text-[11px] text-neutral-500">
+                              {entry.ipa || '—'} {entry.pos ? `· ${entry.pos}` : ''}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <span className={`rounded-full border px-2 py-0.5 text-[10px] font-black ${levelBadge(entry.level)}`}>
+                              {entry.level}
                             </span>
-                          ))}
+                            <PronounceButton word={entry.word} size="sm" />
+                          </div>
                         </div>
-                      )}
-                    </article>
-                  ))}
+
+                        <p className="text-sm font-semibold leading-snug text-[#0E1012]">
+                          {locale === 'ru' ? entry.meaningRu : entry.definitionEn}
+                        </p>
+                        {locale === 'ru' && (
+                          <p className="text-xs leading-relaxed text-neutral-600">{entry.definitionEn}</p>
+                        )}
+                        {entry.example && (
+                          <p className="border-l-2 border-[#D2F544] pl-3 text-xs italic leading-relaxed text-neutral-500">
+                            {entry.example}
+                          </p>
+                        )}
+                        {entry.collocations && entry.collocations.length > 0 && (
+                          <div className="flex flex-wrap gap-1">
+                            {entry.collocations.map((collocation) => (
+                              <span key={collocation} className="rounded-full bg-neutral-100 px-2 py-0.5 text-[10px] font-semibold text-neutral-600">
+                                {collocation}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                        <div className="mt-auto pt-1">
+                          <Link
+                            href={detailHref}
+                            className="inline-flex items-center gap-1 text-xs font-bold text-[#0C2418] hover:underline underline-offset-4"
+                          >
+                            <span>{locale === 'ru' ? 'Подробнее' : 'Word details'}</span>
+                            <ArrowRight className="h-3.5 w-3.5" />
+                          </Link>
+                        </div>
+                      </article>
+                    );
+                  })}
                 </div>
 
                 <div className="mt-6 flex flex-col items-center gap-3">

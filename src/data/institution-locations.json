@@ -1841,7 +1841,7 @@
   "country": "Bangladesh"
  },
  "Universidade Federal do Rio Grande do Sul": {
-  "city": "Zabelê",
+  "city": "Porto Alegre",
   "state": "Rio Grande do Sul",
   "country": "Brazil"
  },
@@ -2098,7 +2098,7 @@
   "region": "NY"
  },
  "Edith Cowan University": {
-  "city": "Canberra",
+  "city": "Perth",
   "state": "Western Australia",
   "country": "Australia"
  },
@@ -2239,7 +2239,7 @@
   "region": "TN"
  },
  "Universidade Federal de Santa Maria": {
-  "city": "Zabelê",
+  "city": "Santa Maria",
   "state": "Rio Grande do Sul",
   "country": "Brazil"
  },
@@ -3160,7 +3160,7 @@
   "country": "Australia"
  },
  "Universidade de São Paulo": {
-  "city": "Zabelê",
+  "city": "São Paulo",
   "state": "São Paulo",
   "country": "Brazil"
  },
@@ -3657,7 +3657,7 @@
   "country": "South Africa"
  },
  "Universidade Federal Fluminense": {
-  "city": "Zabelê",
+  "city": "Niterói",
   "state": "Rio de Janeiro",
   "country": "Brazil"
  },
@@ -4262,7 +4262,7 @@
   "country": "United States"
  },
  "Universidade Federal de Rondônia": {
-  "city": "Zabelê",
+  "city": "Porto Velho",
   "state": "Rondônia",
   "country": "Brazil"
  },
@@ -4932,7 +4932,7 @@
   "country": "Canada"
  },
  "University of Western Australia": {
-  "city": "Canberra",
+  "city": "Perth",
   "state": "Western Australia",
   "country": "Australia"
  },
@@ -5664,8 +5664,8 @@
   "country": "United States"
  },
  "Universidad Nacional de Santiago del Estero": {
-  "city": "Zárate",
-  "state": "Juan Francisco Borges Departament",
+  "city": "Santiago del Estero",
+  "state": "Santiago del Estero",
   "country": "Argentina"
  },
  "Touro University California": {
@@ -6319,7 +6319,7 @@
   "region": "Bergen County"
  },
  "Universidade Federal do Rio Grande do Norte": {
-  "city": "Zabelê",
+  "city": "Natal",
   "state": "Rio Grande do Norte",
   "country": "Brazil"
  },
@@ -6901,7 +6901,7 @@
   "region": "United States"
  },
  "Pontifícia Universidade Católica de São Paulo": {
-  "city": "Zabelê",
+  "city": "São Paulo",
   "state": "São Paulo",
   "country": "Brazil"
  },
@@ -7360,7 +7360,7 @@
   "region": "Caledonia County"
  },
  "Universidade Luterana do Brasil": {
-  "city": "Zabelê",
+  "city": "Canoas",
   "state": "Rio Grande do Sul",
   "country": "Brazil"
  },
@@ -8039,8 +8039,8 @@
   "region": "ID"
  },
  "Universidade Federal de Pernambuco": {
-  "city": "Zabelê",
-  "state": "",
+  "city": "Recife",
+  "state": "Pernambuco",
   "country": "Brazil"
  },
  "Laurel Springs School": {
@@ -9376,7 +9376,7 @@
   "region": "NC"
  },
  "Pontifícia Universidade Católica do Rio de Janeiro": {
-  "city": "Zabelê",
+  "city": "Rio de Janeiro",
   "state": "Rio de Janeiro",
   "country": "Brazil"
  },
@@ -11189,7 +11189,7 @@
   "country": "Germany"
  },
  "Pontifícia Universidade Católica do Rio Grande do Sul": {
-  "city": "Zabelê",
+  "city": "Porto Alegre",
   "state": "Rio Grande do Sul",
   "country": "Brazil"
  },
@@ -11216,8 +11216,8 @@
   "region": "MT"
  },
  "Universidade Federal do Espírito Santo": {
-  "city": "Zabelê",
-  "state": "Brazil",
+  "city": "Vitória",
+  "state": "Espírito Santo",
   "country": "Brazil"
  },
  "Holland Christian High School": {
@@ -12266,7 +12266,7 @@
   "region": "MI"
  },
  "Pontifícia Universidade Católica de Minas Gerais": {
-  "city": "Zabelê",
+  "city": "Belo Horizonte",
   "state": "Minas Gerais",
   "country": "Brazil"
  },

@@ -554,8 +554,8 @@ export const InstitutionsMap: React.FC = () => {
         {catalogStats && (
           <p className="text-[11px] text-neutral-500 leading-relaxed">
             {locale === 'ru'
-              ? `На карте ${catalogStats.total.toLocaleString('ru-RU')} официальных вузов Duolingo в ${catalogStats.countries} странах. Координаты и города подтверждены по Wikipedia/Wikidata. Пороги DET и категории — ориентировочные данные каталога: проверяйте их на сайте приёмной комиссии.`
-              : `${catalogStats.total.toLocaleString('en-US')} official Duolingo institutions in ${catalogStats.countries} countries. Coordinates and cities are verified against Wikipedia/Wikidata. DET score thresholds and categories are catalogue estimates — verify them with the university.`}
+              ? `На карте ${(institutions.length || catalogStats.total).toLocaleString('ru-RU')} вузов каталога в ${(institutions.length > 0 ? new Set(institutions.map((item) => item.country).filter(Boolean)).size : catalogStats.countries)} странах. Координаты и города подтверждены по Wikipedia/Wikidata. Пороги DET и категории — ориентировочные данные каталога: проверяйте их на сайте приёмной комиссии.`
+              : `${(institutions.length || catalogStats.total).toLocaleString('en-US')} catalogue institutions across ${(institutions.length > 0 ? new Set(institutions.map((item) => item.country).filter(Boolean)).size : catalogStats.countries)} countries. Coordinates and cities are verified against Wikipedia/Wikidata. DET score thresholds and categories are catalogue estimates — verify them with the university.`}
           </p>
         )}
 
