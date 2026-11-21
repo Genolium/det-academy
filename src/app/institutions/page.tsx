@@ -125,10 +125,11 @@ export default function InstitutionsPage() {
               <Button href="/diagnostic" variant="primary" size="lg" icon={<ArrowRight className="w-4 h-4" />}>
                 {t.ctaTestBtn}
               </Button>
-              <Link href="/theory">
-                <button className="px-6 py-3.5 rounded-full text-xs font-bold text-neutral-300 hover:text-white border border-neutral-700 hover:border-neutral-500 transition-colors cursor-pointer">
-                  {t.ctaTheoryBtn}
-                </button>
+              <Link
+                href="/theory"
+                className="px-6 py-3.5 rounded-full text-xs font-bold text-neutral-300 hover:text-white border border-neutral-700 hover:border-neutral-500 transition-colors cursor-pointer"
+              >
+                {t.ctaTheoryBtn}
               </Link>
             </div>
           </div>

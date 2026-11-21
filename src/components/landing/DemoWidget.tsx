@@ -46,6 +46,16 @@ export const DemoWidget: React.FC = () => {
   const [score, setScore] = useState(0);
   const [completed, setCompleted] = useState(false);
   const [lastFeedback, setLastFeedback] = useState<{ isCorrect: boolean; text: string } | null>(null);
+  const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearFeedbackTimer = () => {
+    if (feedbackTimerRef.current) {
+      clearTimeout(feedbackTimerRef.current);
+      feedbackTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => () => clearFeedbackTimer(), []);
 
   const handleAnswer = (userChoseYes: boolean, isTimeout = false) => {
     if (!isStarted || completed) return;
@@ -54,6 +64,7 @@ export const DemoWidget: React.FC = () => {
     const explanation = locale === 'ru' ? currentWord.explanationRu : currentWord.explanationEn;
     const isCorrect = !isTimeout && userChoseYes === currentWord.isReal;
 
+    clearFeedbackTimer();
     if (isCorrect) {
       if (soundEnabled) sound.playSuccessChime();
       setScore((s) => s + 1);
@@ -65,11 +76,16 @@ export const DemoWidget: React.FC = () => {
         text: isTimeout ? `${t.timeoutPrefix} ${explanation}` : `${t.errorPrefix} ${explanation}`,
       });
     }
+    feedbackTimerRef.current = setTimeout(() => {
+      setLastFeedback(null);
+      feedbackTimerRef.current = null;
+    }, 1800);
 
     if (currentIndex + 1 < DEMO_WORDS.length) {
       setCurrentIndex((i) => i + 1);
       setTimeLeft(5.0);
     } else {
+      clearFeedbackTimer();
       setCompleted(true);
     }
   };
@@ -98,6 +114,7 @@ export const DemoWidget: React.FC = () => {
   }, [isStarted, currentIndex, completed]);
 
   const handleStart = () => {
+    clearFeedbackTimer();
     setIsStarted(true);
     setCurrentIndex(0);
     setTimeLeft(5.0);
@@ -107,6 +124,7 @@ export const DemoWidget: React.FC = () => {
   };
 
   const restart = () => {
+    clearFeedbackTimer();
     setIsStarted(false);
     setCurrentIndex(0);
     setTimeLeft(5.0);

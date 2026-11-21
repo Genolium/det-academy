@@ -296,22 +296,27 @@ export const TypingEngine: React.FC = () => {
       {!isFinished ? (
         <div
           onClick={() => inputRef.current?.focus()}
-          className="bg-white rounded-3xl p-8 sm:p-12 border-2 border-neutral-200 shadow-xl cursor-text relative min-h-[300px] flex flex-col justify-between"
+          className="bg-white rounded-3xl p-5 sm:p-12 border-2 border-neutral-200 shadow-xl cursor-text relative min-h-[300px] flex flex-col justify-between"
         >
           {/* Header live counter */}
-          <div className="flex items-center justify-between mb-8 pb-4 border-b border-neutral-100 text-sm">
-            <div className="flex items-center gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 mb-6 sm:mb-8 pb-4 border-b border-neutral-100 text-sm">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
               <span className="font-mono text-2xl font-black text-[#D2F544] bg-[#0E1012] px-3.5 py-1 rounded-xl">
                 {mode === 'time' ? `${timeLeft}s` : `${currentWordIndex}/${wordLimit}`}
               </span>
-              <span className="text-neutral-400 font-mono text-sm">
+              <span className="text-neutral-500 font-mono text-sm">
                 {t.liveWpm} <strong className="text-neutral-900">{currentWpm} WPM</strong>
               </span>
             </div>
-            <div className="text-neutral-400 font-mono text-sm">
+            <div className="text-neutral-500 font-mono text-sm">
               {t.accuracyLabel} <strong className="text-emerald-700">{accuracy}%</strong>
             </div>
           </div>
+          <p className="sm:hidden text-xs font-medium text-neutral-500 mb-3">
+            {locale === 'ru'
+              ? 'Нажмите на текст ниже, чтобы открыть клавиатуру и начать ввод.'
+              : 'Tap the text area below to open your keyboard and start typing.'}
+          </p>
 
           {/* Word Stream Display (windowed around currentWordIndex in 40-word pages) */}
           <div className="text-2xl sm:text-3xl leading-relaxed tracking-wide font-mono select-none flex flex-wrap gap-x-3 gap-y-2 mb-8">

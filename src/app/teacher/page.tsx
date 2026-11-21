@@ -601,8 +601,18 @@ function TeacherPortalContent() {
 }
 
 export default function TeacherPortalPage() {
+  const locale = useSettingsStore((s) => s.locale);
+  const ru = locale === 'ru';
   return (
-    <AuthRequiredGuard>
+    <AuthRequiredGuard
+      badge={ru ? 'Кабинет преподавателя' : 'Teacher & School Portal'}
+      title={ru ? 'Вход для преподавателей и школ' : 'Teacher & School Sign-In'}
+      subtitle={
+        ru
+          ? 'Создавайте учебные группы по коду, выдавайте задания и проверяйте Writing/Speaking работы учеников бесплатно.'
+          : 'Create free student cohorts with invite codes, post study milestones, and review Writing & Speaking responses with rubric overrides.'
+      }
+    >
       <TeacherPortalContent />
     </AuthRequiredGuard>
   );

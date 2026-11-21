@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 import { EditProfileNameModal } from '@/components/profile/EditProfileNameModal';
 import { PrivacyCenterCard } from '@/components/profile/PrivacyCenterCard';
+import { AuthRequiredGuard } from '@/components/auth/AuthRequiredGuard';
 import { UniversityMatchWidget } from '@/components/institutions/UniversityMatchWidget';
 import { SkillRadarChart } from '@/components/dashboard/SkillRadarChart';
 import { profileCopy } from '@/lib/profileCopy';
@@ -42,7 +43,7 @@ function ProfileContent() {
   const c = profileCopy[locale];
   const ru = locale === 'ru';
   const searchParams = useSearchParams();
-  const { user, isAuthenticated, isLoading, logout, updateProfile } = useAuthStore();
+  const { user, isAuthenticated, logout, updateProfile } = useAuthStore();
   const { completedLessons, bestTypingWpm, testResults, setCandidateName } = useProgressStore();
 
   const [providerData, setProviderData] = useState<LinkedProvidersResponse | null>(null);
@@ -284,36 +285,8 @@ function ProfileContent() {
     }
   };
 
-  if (isLoading) {
-    return (
-      <div className="min-h-[70vh] flex items-center justify-center p-4" role="status">
-        <Loader2 className="w-8 h-8 animate-spin text-[#D2F544]" />
-      </div>
-    );
-  }
-
   if (!isAuthenticated || !user) {
-    return (
-      <div className="min-h-[70vh] flex items-center justify-center p-4">
-        <div className="text-center space-y-4 max-w-sm">
-          <div className="w-16 h-16 rounded-3xl bg-neutral-900 border border-neutral-800 text-neutral-400 mx-auto flex items-center justify-center">
-            <UserIcon className="w-8 h-8" />
-          </div>
-          <h1 className="text-xl font-bold text-white">{c.authTitle}</h1>
-          <p className="text-xs text-neutral-400">
-            {c.authText}
-          </p>
-          <div className="pt-2">
-            <button
-              onClick={() => router.push('/')}
-              className="px-6 py-2.5 rounded-full bg-[#D2F544] text-[#0C2418] text-xs font-black hover:bg-[#bce336] transition-all cursor-pointer"
-            >
-              {c.home}
-            </button>
-          </div>
-        </div>
-      </div>
-    );
+    return null;
   }
 
   const linkedList = providerData?.providers || [];
@@ -1060,7 +1033,9 @@ export default function ProfilePage() {
         </div>
       }
     >
-      <ProfileContent />
+      <AuthRequiredGuard badge="Account Settings">
+        <ProfileContent />
+      </AuthRequiredGuard>
     </Suspense>
   );
 }

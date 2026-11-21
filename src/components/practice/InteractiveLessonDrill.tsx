@@ -19,6 +19,7 @@ import { PillBadge } from '@/components/ui/PillBadge';
 import { CountdownTimer } from '@/components/ui/CountdownTimer';
 import { api, PracticeAssignment } from '@/lib/api';
 import { hasAuthSession } from '@/lib/auth-session';
+import { useSettingsStore } from '@/store/useSettingsStore';
 import { 
   Sparkles, 
   CheckCircle2, 
@@ -72,6 +73,8 @@ export const InteractiveLessonDrill: React.FC<InteractiveLessonDrillProps> = ({
   lessonSlug,
   onDrillCompleted,
 }) => {
+  const locale = useSettingsStore((s) => s.locale);
+  const ru = locale === 'ru';
   // Map the practice drill to the current 13 DET task types.
   const isReadSelect = lessonSlug === 'read-and-select';
   const isFillBlanks = lessonSlug === 'fill-in-the-blanks';
@@ -869,7 +872,9 @@ export const InteractiveLessonDrill: React.FC<InteractiveLessonDrillProps> = ({
             {!rsFinished ? (
               <div className="text-center py-6">
                 <div className="text-xs font-bold text-neutral-400 mb-2">
-                  Слово {rsIndex + 1} из {rsWords.length} · Сложность {rsWords[rsIndex].difficulty}
+                  {ru
+                    ? `Слово ${rsIndex + 1} из ${rsWords.length} · Сложность ${rsWords[rsIndex].difficulty}`
+                    : `Word ${rsIndex + 1} of ${rsWords.length} · Level ${rsWords[rsIndex].difficulty}`}
                 </div>
                 <div className="text-3xl sm:text-4xl font-black text-neutral-900 tracking-wider mb-8">
                   {rsWords[rsIndex].word}
@@ -881,13 +886,13 @@ export const InteractiveLessonDrill: React.FC<InteractiveLessonDrillProps> = ({
                     className="flex-1 border-neutral-300 hover:border-red-500 text-red-700 font-bold py-3 text-sm cursor-pointer"
                     onClick={() => handleRsChoice(false)}
                   >
-                    <XCircle className="w-4 h-4 mr-1.5" /> Фейк (No)
+                    <XCircle className="w-4 h-4 mr-1.5" /> {ru ? 'Фейк (No)' : 'Fake (No)'}
                   </Button>
                   <Button
                     className="flex-1 bg-[#D2F544] text-neutral-900 font-bold hover:bg-[#c3e839] py-3 text-sm cursor-pointer"
                     onClick={() => handleRsChoice(true)}
                   >
-                    <CheckCircle2 className="w-4 h-4 mr-1.5" /> Реальное (Yes)
+                    <CheckCircle2 className="w-4 h-4 mr-1.5" /> {ru ? 'Реальное (Yes)' : 'Real (Yes)'}
                   </Button>
                 </div>
               </div>
@@ -895,15 +900,25 @@ export const InteractiveLessonDrill: React.FC<InteractiveLessonDrillProps> = ({
               <div>
                 <div className="text-center py-4 mb-4">
                   <Trophy className="w-10 h-10 text-amber-500 mx-auto mb-2" />
-                  <h4 className="text-lg font-black text-neutral-900">Раунд завершен!</h4>
+                  <h4 className="text-lg font-black text-neutral-900">
+                    {ru ? 'Раунд завершен!' : 'Round complete!'}
+                  </h4>
                   <p className="text-xs text-neutral-600">
-                    Верно отвечено: <b>{rsAnswers.filter(Boolean).length} из {rsWords.length} слов</b>
+                    {ru ? (
+                      <>
+                        Верно отвечено: <b>{rsAnswers.filter(Boolean).length} из {rsWords.length} слов</b>
+                      </>
+                    ) : (
+                      <>
+                        Correct answers: <b>{rsAnswers.filter(Boolean).length} of {rsWords.length} words</b>
+                      </>
+                    )}
                   </p>
                 </div>
 
                 <div className="bg-white rounded-2xl border border-neutral-200 overflow-hidden mb-5">
                   <div className="px-4 py-3 bg-neutral-50 border-b border-neutral-200 font-bold text-xs uppercase tracking-wider text-neutral-600">
-                    Детальный разбор каждого слова:
+                    {ru ? 'Детальный разбор каждого слова:' : 'Word-by-word breakdown:'}
                   </div>
                   <div className="divide-y divide-neutral-200">
                     {rsWords.map((item, idx) => {
@@ -917,7 +932,13 @@ export const InteractiveLessonDrill: React.FC<InteractiveLessonDrillProps> = ({
                               <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
                                 item.isReal ? 'bg-green-100 text-green-900' : 'bg-amber-100 text-amber-900'
                               }`}>
-                                {item.isReal ? 'Реальное слово (C1/C2)' : 'DET Trap (Псевдослово)'}
+                                {item.isReal
+                                  ? ru
+                                    ? 'Реальное слово (C1/C2)'
+                                    : 'Real word (C1/C2)'
+                                  : ru
+                                    ? 'DET Trap (Псевдослово)'
+                                    : 'DET Trap (Pseudo-word)'}
                               </span>
                             </div>
                             <p className="text-neutral-600 mt-1 text-xs leading-relaxed">{item.definition}</p>
@@ -926,7 +947,13 @@ export const InteractiveLessonDrill: React.FC<InteractiveLessonDrillProps> = ({
                             <span className={`font-bold px-2.5 py-1 rounded-lg text-xs ${
                               isCorrect ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'
                             }`}>
-                              {isCorrect ? '✓ Верно' : `✕ Ошибка (Вы: ${userChoice ? 'Yes' : 'No'})`}
+                              {isCorrect
+                                ? ru
+                                  ? '✓ Верно'
+                                  : '✓ Correct'
+                                : ru
+                                  ? `✕ Ошибка (Вы: ${userChoice ? 'Yes' : 'No'})`
+                                  : `✕ Incorrect (You: ${userChoice ? 'Yes' : 'No'})`}
                             </span>
                           </div>
                         </div>

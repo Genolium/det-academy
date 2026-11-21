@@ -386,7 +386,15 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
               <button
                 type="button"
                 onClick={() => setShowPassword((value) => !value)}
-                aria-label={showPassword ? 'Скрыть пароль' : 'Показать пароль'}
+                aria-label={
+                  showPassword
+                    ? locale === 'ru'
+                      ? 'Скрыть пароль'
+                      : 'Hide password'
+                    : locale === 'ru'
+                      ? 'Показать пароль'
+                      : 'Show password'
+                }
                 className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg p-2 text-neutral-500 hover:text-white hover:bg-neutral-800 transition-colors"
               >
                 {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
@@ -394,7 +402,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
             </div>
             {isRegister && (
               <p className="mt-1.5 text-[11px] leading-relaxed text-neutral-500">
-                Минимум 8 символов, хотя бы одна буква и одна цифра.
+                {locale === 'ru'
+                  ? 'Минимум 8 символов, хотя бы одна буква и одна цифра.'
+                  : 'At least 8 characters, including one letter and one digit.'}
               </p>
             )}
             {!isRegister && (
@@ -438,7 +448,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
               onClick={() => handleOAuthLogin('google')}
               disabled={isLoading}
               className="flex items-center justify-center gap-2 py-2.5 px-2 rounded-xl bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 hover:border-neutral-700 text-xs font-semibold text-white transition-all active:scale-95 disabled:opacity-50 cursor-pointer shadow-sm group"
-              title="Войти через Google"
+              title={locale === 'ru' ? 'Войти через Google' : 'Sign in with Google'}
             >
               <svg className="w-4 h-4 shrink-0 transition-transform group-hover:scale-110" viewBox="0 0 24 24">
                 <path
@@ -467,7 +477,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
               onClick={() => handleOAuthLogin('vk')}
               disabled={isLoading}
               className="flex items-center justify-center gap-2 py-2.5 px-2 rounded-xl bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 hover:border-neutral-700 text-xs font-semibold text-white transition-all active:scale-95 disabled:opacity-50 cursor-pointer shadow-sm group"
-              title="Войти через VK ID"
+              title={locale === 'ru' ? 'Войти через VK ID' : 'Sign in with VK ID'}
             >
               <svg className="w-4 h-4 shrink-0 rounded-sm transition-transform group-hover:scale-110" viewBox="0 0 24 24" fill="none">
                 <rect width="24" height="24" rx="5" fill="#0077FF" />
@@ -482,13 +492,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
               onClick={() => handleOAuthLogin('yandex')}
               disabled={isLoading}
               className="flex items-center justify-center gap-2 py-2.5 px-2 rounded-xl bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 hover:border-neutral-700 text-xs font-semibold text-white transition-all active:scale-95 disabled:opacity-50 cursor-pointer shadow-sm group"
-              title="Войти через Яндекс ID"
+              title={locale === 'ru' ? 'Войти через Яндекс ID' : 'Sign in with Yandex ID'}
             >
               <svg className="w-4 h-4 shrink-0 transition-transform group-hover:scale-110" viewBox="0 0 24 24" fill="none">
                 <circle cx="12" cy="12" r="12" fill="#FC3F1D" />
                 <path d="M14.5 19H12.2V13.8H10.5L8.2 19H5.7L8.6 12.8C7.1 12.3 6.2 11.1 6.2 9.5C6.2 6.8 8.1 5 11.8 5H14.5V19ZM12.2 7.1H11.5C9.7 7.1 8.6 8 8.6 9.4C8.6 10.9 9.7 11.8 11.5 11.8H12.2V7.1Z" fill="white" />
               </svg>
-              <span>Яндекс</span>
+              <span>{locale === 'ru' ? 'Яндекс' : 'Yandex'}</span>
             </button>
           </div>
         </div>

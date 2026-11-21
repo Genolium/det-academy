@@ -2,7 +2,6 @@
 
 import React, { useEffect, useState } from 'react';
 import dynamic from 'next/dynamic';
-import Link from 'next/link';
 import { BentoCard } from '@/components/ui/BentoCard';
 import { Button } from '@/components/ui/Button';
 import { PillBadge } from '@/components/ui/PillBadge';
@@ -329,11 +328,12 @@ export default function PracticeHubPage() {
               </div>
 
               {cat.href ? (
-                <Link href={cat.href}>
-                  <Button className="w-full bg-[#D2F544] hover:bg-[#C4F22C] text-[#0C2418] font-bold text-xs flex items-center justify-center gap-2 shadow-sm">
-                    {cat.actionText} <ArrowRight className="w-4 h-4" />
-                  </Button>
-                </Link>
+                <Button
+                  href={cat.href}
+                  className="w-full bg-[#D2F544] hover:bg-[#C4F22C] text-[#0C2418] font-bold text-xs flex items-center justify-center gap-2 shadow-sm"
+                >
+                  {cat.actionText} <ArrowRight className="w-4 h-4" />
+                </Button>
               ) : cat.isErrorModal ? (
                 <Button
                   onClick={() => setIsErrorBankOpen(true)}

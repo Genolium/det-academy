@@ -58,25 +58,6 @@ const PRACTICE_LINKS: Record<string, string> = {
   'speaking-sample': '/practice?drill=speaking-sample',
 };
 
-const THEORY_SOURCES: Record<string, string> = {
-  'start-here': 'THEORY.MD · DET Preparation Tips & Timetable.pdf',
-  'rules-and-technicalities': 'THEORY.MD · Full Test 3 Duolingo English Test.pdf',
-  'subscores-and-cat-engine': 'Subscores explained.pdf · Copy of Production Score.pdf',
-  'read-and-select': '20 Vocabulary Tests.pdf · HEDWIG-VOCABULARY.pdf',
-  'fill-in-the-blanks': '5 C test (easy) x 84.pdf · 5 C test (hard) x 92.pdf',
-  'read-and-complete': '5 C test (easy) x 84.pdf · 5 C test (hard) x 92.pdf',
-  'listen-and-type': 'Difficult Dictation 20 Tests.pdf · Dictation Tips.pdf',
-  'interactive-reading': 'Full Test 3 Duolingo English Test.pdf · Full test 4.pdf',
-  'interactive-listening': '6 interview listen (speaking).pdf · Full test 5.pdf',
-  'write-about-photo': 'Copy of Writing - Descrive a picture.pdf · 2 writing image.pdf',
-  'interactive-writing': '3 Writing Interview.pdf · Copy of Writing- Tips _ Argument .pdf',
-  'writing-sample': '5 writing tips.pdf · Copy of Writing  - Recount.pdf',
-  'speak-about-photo': '7 speaking describe image.pdf · Duolingo-short description of image_.pdf',
-  'read-then-speak': 'THEORY.MD · 9 speaking interview read.pdf',
-  'interactive-speaking': 'THEORY.MD · DET Scoring Guide for Teachers (2026).pdf',
-  'speaking-sample': 'Speaking - 90 seconds about a topic.pdf · speaking and writing template.pdf',
-};
-
 const INTERACTIVE_EXAMPLE_SLUGS = new Set([
   'read-and-select',
   'fill-in-the-blanks',
@@ -148,21 +129,21 @@ export default function LessonDetailsPage({ params }: LessonPageProps) {
     <div className="min-h-screen py-10 ambient-glow">
         <div className="max-w-4xl mx-auto px-4 sm:px-6">
           {/* Back navigation */}
-          <div className="flex items-center justify-between mb-8">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-8">
             <Link
               href="/theory"
-              className="inline-flex items-center gap-2 text-xs font-bold text-neutral-500 hover:text-black bg-white px-4 py-2 rounded-full border border-neutral-200 transition-colors shadow-sm"
+              className="inline-flex items-center gap-2 text-xs font-bold text-neutral-500 hover:text-black bg-white px-4 py-2 rounded-full border border-neutral-200 transition-colors shadow-sm whitespace-nowrap"
             >
-              <ArrowLeft className="w-4 h-4" /> {t.backToList}
+              <ArrowLeft className="w-4 h-4 shrink-0" /> {t.backToList}
             </Link>
 
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-2">
               {isCompleted ? (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap">
                   <CheckCircle2 className="w-3.5 h-3.5" /> {t.studiedBadge}
                 </span>
               ) : (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-neutral-100 text-neutral-500 border border-neutral-200">
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-neutral-100 text-neutral-500 border border-neutral-200 whitespace-nowrap">
                   {t.inProgressBadge}
                 </span>
               )}
@@ -191,14 +172,8 @@ export default function LessonDetailsPage({ params }: LessonPageProps) {
             <p className="text-sm text-neutral-400 max-w-2xl leading-relaxed">
               {format}
             </p>
-            <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <p className="text-[11px] text-neutral-500">
-                <span className="font-bold uppercase tracking-wider text-neutral-400">
-                  {locale === 'ru' ? 'Материалы курса' : 'Course source'}:
-                </span>{' '}
-                theory/{THEORY_SOURCES[lesson.slug] || 'THEORY.MD'}
-              </p>
-              {PRACTICE_LINKS[lesson.slug] ? (
+            {PRACTICE_LINKS[lesson.slug] ? (
+              <div className="mt-5 flex justify-end">
                 <Link
                   href={PRACTICE_LINKS[lesson.slug]}
                   className="inline-flex items-center justify-center gap-2 rounded-full bg-[#D2F544] px-4 py-2.5 text-xs font-black text-[#0C2418] hover:bg-[#C4F22C]"
@@ -206,8 +181,8 @@ export default function LessonDetailsPage({ params }: LessonPageProps) {
                   {locale === 'ru' ? 'Практиковать этот тип' : 'Practice this task'}
                   <ArrowRight className="h-3.5 w-3.5" />
                 </Link>
-              ) : null}
-            </div>
+              </div>
+            ) : null}
           </div>
 
           {/* Content Modules */}
