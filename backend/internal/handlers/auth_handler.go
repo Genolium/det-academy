@@ -154,6 +154,11 @@ func (h *AuthHandler) StartOAuth(w http.ResponseWriter, r *http.Request) {
 		RespondError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
+	if strings.EqualFold(strings.TrimSpace(req.Action), "link") &&
+		requiresCookieCSRF(r) && !hasValidDoubleSubmitCSRF(r) {
+		RespondErrorCode(w, http.StatusForbidden, "csrf_invalid", "request verification failed; refresh the page and try again")
+		return
+	}
 	userID := GetUserIDFromContext(r.Context())
 	response, err := h.authService.StartOAuth(r.Context(), req, userID)
 	if err != nil {
@@ -254,6 +259,7 @@ func (h *AuthHandler) Refresh(w http.ResponseWriter, r *http.Request) {
 	}
 	user, access, refreshToken, err := h.authService.RefreshSession(r.Context(), cookie.Value)
 	if err != nil {
+		h.clearAuthCookies(w)
 		RespondError(w, http.StatusUnauthorized, "refresh token is invalid or expired")
 		return
 	}

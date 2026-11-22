@@ -13,30 +13,36 @@ import (
 func CSRFMiddleware() func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if isSafeMethod(r.Method) || hasBearerAuthorization(r) || csrfExemptPath(r.URL.Path) {
+			if isSafeMethod(r.Method) || csrfExemptPath(r.URL.Path) || !requiresCookieCSRF(r) {
 				next.ServeHTTP(w, r)
 				return
 			}
 
-			// Only enforce CSRF when the request actually carries an access or
-			// refresh cookie. Anonymous public POSTs have nothing to protect.
-			_, accessErr := r.Cookie("det_token")
-			_, refreshErr := r.Cookie("det_refresh")
-			if accessErr != nil && refreshErr != nil {
-				next.ServeHTTP(w, r)
-				return
-			}
-
-			cookie, err := r.Cookie("det_csrf")
-			header := r.Header.Get("X-CSRF-Token")
-			if err != nil || cookie.Value == "" || header == "" ||
-				subtle.ConstantTimeCompare([]byte(cookie.Value), []byte(header)) != 1 {
+			if !hasValidDoubleSubmitCSRF(r) {
 				RespondErrorCode(w, http.StatusForbidden, "csrf_invalid", "request verification failed; refresh the page and try again")
 				return
 			}
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+func requiresCookieCSRF(r *http.Request) bool {
+	if hasBearerAuthorization(r) {
+		return false
+	}
+	// Only enforce CSRF when the request actually carries an access or
+	// refresh cookie. Anonymous public POSTs have nothing to protect.
+	_, accessErr := r.Cookie("det_token")
+	_, refreshErr := r.Cookie("det_refresh")
+	return accessErr == nil || refreshErr == nil
+}
+
+func hasValidDoubleSubmitCSRF(r *http.Request) bool {
+	cookie, err := r.Cookie("det_csrf")
+	header := r.Header.Get("X-CSRF-Token")
+	return err == nil && cookie.Value != "" && header != "" &&
+		subtle.ConstantTimeCompare([]byte(cookie.Value), []byte(header)) == 1
 }
 
 func isSafeMethod(method string) bool {
@@ -57,6 +63,7 @@ func csrfExemptPath(path string) bool {
 	case "/api/v1/auth/login",
 		"/api/v1/auth/register",
 		"/api/v1/auth/oauth",
+		"/api/v1/auth/oauth/start",
 		"/api/v1/auth/verify-email",
 		"/api/v1/auth/resend-verification-by-email",
 		"/api/v1/auth/forgot-password",
