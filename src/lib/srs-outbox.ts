@@ -47,6 +47,7 @@ function isPermanentSRSRejection(err: unknown): boolean {
   if (!(err instanceof ApiError)) return false;
   if (err.status >= 500 || err.status === 0) return false;
   if (err.status === 401 || err.status === 408 || err.status === 429) return false;
+  if (err.status === 403 && err.code === 'csrf_invalid') return false;
   if (err.status === 400 && !err.code) return false;
   return err.status >= 400 && err.status < 500;
 }

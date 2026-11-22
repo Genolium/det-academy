@@ -254,10 +254,10 @@ func (r *UserRepo) GetByEmail(ctx context.Context, email string) (*models.User, 
 }
 
 func (r *UserRepo) Update(ctx context.Context, u *models.User) error {
-	query := `UPDATE users SET email = $1, name = $2, avatar_url = $3, locale = $4, updated_at = $5 WHERE id = $6`
+	query := `UPDATE users SET email = $1, name = $2, avatar_url = $3, locale = $4, email_verified = $5, updated_at = $6 WHERE id = $7`
 	u.Email = strings.ToLower(strings.TrimSpace(u.Email))
 	u.UpdatedAt = time.Now().UTC()
-	_, err := execer(ctx, r.db).ExecContext(ctx, query, u.Email, u.Name, u.AvatarURL, u.Locale, u.UpdatedAt, u.ID)
+	_, err := execer(ctx, r.db).ExecContext(ctx, query, u.Email, u.Name, u.AvatarURL, u.Locale, u.EmailVerified, u.UpdatedAt, u.ID)
 	return err
 }
 
@@ -447,6 +447,8 @@ func (r *UserRepo) ListAll(ctx context.Context, page, limit int, search, role st
 
 	if page < 1 {
 		page = 1
+	} else if page > 10000 {
+		page = 10000
 	}
 	if limit < 1 || limit > 100 {
 		limit = 50

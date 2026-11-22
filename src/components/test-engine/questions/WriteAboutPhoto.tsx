@@ -79,6 +79,7 @@ export const WriteAboutPhoto: React.FC<WriteAboutPhotoProps> = ({ onComplete }) 
     }
 
     if (photoIndex + 1 < photos.length) {
+      setCurrentText('');
       setPhotoIndex((p) => p + 1);
     } else {
       isAdvancingRef.current = true;
@@ -91,11 +92,10 @@ export const WriteAboutPhoto: React.FC<WriteAboutPhotoProps> = ({ onComplete }) 
     handleNextPhotoRef.current = handleNextPhoto;
   }, [handleNextPhoto]);
 
-  // 60-second deadline-based timer per photo
+  // 60-second deadline-based timer per photo (keep any restored draft intact on mount)
   useEffect(() => {
     const limit = currentPhoto?.timeLimitSec || 60;
     setTimeLeft(limit);
-    setCurrentText('');
     const deadline = Date.now() + limit * 1000;
 
     const timer = setInterval(() => {

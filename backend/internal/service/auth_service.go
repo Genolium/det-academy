@@ -529,12 +529,12 @@ func (s *AuthService) exchangeVKID(ctx context.Context, code, deviceID, codeVeri
 		return "", "", "", "", errors.New("vk token exchange rejected")
 	}
 	var tokenResp struct {
-		AccessToken string `json:"access_token"`
-		IDToken     string `json:"id_token"`
-		UserID      any    `json:"user_id"`
-		Email       string `json:"email"`
-		Error       string `json:"error"`
-		ErrorDesc   string `json:"error_description"`
+		AccessToken string          `json:"access_token"`
+		IDToken     string          `json:"id_token"`
+		UserID      json.RawMessage `json:"user_id"`
+		Email       string          `json:"email"`
+		Error       string          `json:"error"`
+		ErrorDesc   string          `json:"error_description"`
 	}
 	if err := json.Unmarshal(bodyBytes, &tokenResp); err != nil || tokenResp.AccessToken == "" {
 		return "", "", "", "", errors.New("vk token exchange did not return an access_token")
@@ -542,7 +542,7 @@ func (s *AuthService) exchangeVKID(ctx context.Context, code, deviceID, codeVeri
 
 	accessToken := tokenResp.AccessToken
 	tokenEmail := tokenResp.Email
-	tokenUserID := tokenResp.UserID
+	tokenUserID := jsonIDToString(tokenResp.UserID)
 	tokenIDToken := tokenResp.IDToken
 
 	// 1. Try to extract user info from id_token JWT payload
@@ -552,10 +552,8 @@ func (s *AuthService) exchangeVKID(ctx context.Context, code, deviceID, codeVeri
 	}
 
 	uid := sub
-	if uid == "" || uid == "<nil>" || uid == "0" {
-		if tokenUserID != nil {
-			uid = fmt.Sprintf("%v", tokenUserID)
-		}
+	if uid == "" || uid == "0" {
+		uid = tokenUserID
 	}
 
 	resolvedEmail := tokenEmail
@@ -580,11 +578,11 @@ func (s *AuthService) exchangeVKID(ctx context.Context, code, deviceID, codeVeri
 			if userResp.StatusCode == http.StatusOK {
 				var info struct {
 					User struct {
-						UserID    any    `json:"user_id"`
-						FirstName string `json:"first_name"`
-						LastName  string `json:"last_name"`
-						Email     string `json:"email"`
-						Avatar    string `json:"avatar"`
+						UserID    json.RawMessage `json:"user_id"`
+						FirstName string          `json:"first_name"`
+						LastName  string          `json:"last_name"`
+						Email     string          `json:"email"`
+						Avatar    string          `json:"avatar"`
 					} `json:"user"`
 					FirstName string `json:"first_name"`
 					LastName  string `json:"last_name"`
@@ -618,8 +616,8 @@ func (s *AuthService) exchangeVKID(ctx context.Context, code, deviceID, codeVeri
 					if fetchedAvatar != "" {
 						resolvedAvatar = fetchedAvatar
 					}
-					fetchedUID := fmt.Sprintf("%v", info.User.UserID)
-					if fetchedUID != "" && fetchedUID != "<nil>" && fetchedUID != "0" {
+					fetchedUID := jsonIDToString(info.User.UserID)
+					if fetchedUID != "" && fetchedUID != "0" {
 						uid = fetchedUID
 					}
 				}
@@ -640,6 +638,22 @@ func (s *AuthService) exchangeVKID(ctx context.Context, code, deviceID, codeVeri
 	}
 
 	return uid, resolvedEmail, resolvedName, resolvedAvatar, nil
+}
+
+func jsonIDToString(raw json.RawMessage) string {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return ""
+	}
+	var str string
+	if err := json.Unmarshal(raw, &str); err == nil {
+		return strings.TrimSpace(str)
+	}
+	var num json.Number
+	if err := json.Unmarshal(raw, &num); err == nil {
+		return strings.TrimSpace(num.String())
+	}
+	return ""
 }
 
 // verifyGoogleToken verifies a Google ID token through tokeninfo.
@@ -1095,6 +1109,10 @@ func (s *AuthService) OAuthLogin(ctx context.Context, req models.OAuthLoginReque
 		return existingUser, token, nil
 	}
 
+	if resolvedAvatar != "" && validateSafeHTTPURL(resolvedAvatar) != nil {
+		resolvedAvatar = ""
+	}
+
 	// 4. User does not exist -> Create new OAuth user
 	newUser := &models.User{
 		ID:            uuid.New().String(),
@@ -1541,6 +1559,10 @@ func (s *AuthService) ResendVerification(ctx context.Context, userID string) err
 	if user.EmailVerified {
 		return nil
 	}
+	if user.EmailVerificationExpires != nil &&
+		user.EmailVerificationExpires.After(time.Now().Add(24*time.Hour-time.Minute)) {
+		return nil
+	}
 	return s.sendVerificationEmail(ctx, user)
 }
 
@@ -1726,12 +1748,33 @@ func (s *AuthService) RevokeSessionByID(ctx context.Context, userID, tokenID str
 	return s.refreshRepo.RevokeByID(ctx, userID, tokenID)
 }
 
+var ErrRefreshGraceReplay = errors.New("refresh token replay inside grace window")
+
 func (s *AuthService) DeleteOwnAccount(ctx context.Context, userID string) error {
 	if userID == "" {
 		return errors.New("user id is required")
 	}
-	_ = s.RevokeUserTokens(ctx, userID)
-	return s.userRepo.Delete(ctx, userID)
+	if err := s.userRepo.WithUserLock(ctx, "admin:roles", func(ctx context.Context) error {
+		user, err := s.userRepo.GetByID(ctx, userID)
+		if err != nil {
+			return errors.New("user not found")
+		}
+		if user.Role == "superadmin" {
+			if err := s.ensureAnotherSuperadmin(ctx); err != nil {
+				return err
+			}
+		}
+		if user.Role == "admin" {
+			if err := s.ensureAnotherAdmin(ctx); err != nil {
+				return err
+			}
+		}
+		_ = s.RevokeUserTokens(ctx, userID)
+		return s.userRepo.Delete(ctx, userID)
+	}); err != nil {
+		return err
+	}
+	return nil
 }
 
 // RevokeRefreshToken invalidates a refresh token even when the caller has no
@@ -1790,8 +1833,8 @@ func (s *AuthService) RefreshSession(ctx context.Context, rawToken string) (*mod
 		return nil
 	})
 	if err != nil {
-		if staleReuse {
-			s.revokeFamilyOnStaleReuse(ctx, hash)
+		if staleReuse && s.revokeFamilyOnStaleReuse(ctx, hash) {
+			return nil, "", "", ErrRefreshGraceReplay
 		}
 		return nil, "", "", err
 	}
@@ -1801,16 +1844,17 @@ func (s *AuthService) RefreshSession(ctx context.Context, rawToken string) (*mod
 // revokeFamilyOnStaleReuse invalidates every refresh token only when a revoked
 // token is replayed after the grace window. A replay inside the window is
 // treated as a concurrent-tab race and leaves the newly issued family alive.
-func (s *AuthService) revokeFamilyOnStaleReuse(ctx context.Context, tokenHash string) {
+func (s *AuthService) revokeFamilyOnStaleReuse(ctx context.Context, tokenHash string) bool {
 	old, err := s.refreshRepo.GetByHash(ctx, tokenHash)
 	if err != nil || old.RevokedAt == nil {
-		return
+		return false
 	}
 	if time.Since(*old.RevokedAt) <= refreshReuseGrace {
-		return
+		return true
 	}
 	_ = s.refreshRepo.RevokeAllForUser(ctx, old.UserID)
 	_ = s.userRepo.IncrementTokenVersion(ctx, old.UserID)
+	return false
 }
 
 func (s *AuthService) GetUserByID(ctx context.Context, id string) (*models.User, error) {

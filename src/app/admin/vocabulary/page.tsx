@@ -8,7 +8,7 @@ import { useAuthStore } from '@/store/useAuthStore';
 const STATUSES = ['draft', 'reviewed', 'published', 'archived'] as const;
 
 export default function AdminVocabularyPage() {
-  const { user, isAuthenticated } = useAuthStore();
+  const { user, isAuthenticated, authChecked } = useAuthStore();
   const [entries, setEntries] = useState<VocabularyEntry[]>([]);
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(true);
@@ -49,6 +49,14 @@ export default function AdminVocabularyPage() {
       setUpdating(null);
     }
   };
+
+  if (!authChecked) {
+    return (
+      <div className="min-h-[60vh] flex items-center justify-center text-sm text-neutral-400">
+        Загрузка...
+      </div>
+    );
+  }
 
   if (!isAuthenticated || (user?.role !== 'admin' && user?.role !== 'superadmin')) {
     return (

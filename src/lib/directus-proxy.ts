@@ -148,6 +148,18 @@ export function buildSafeDirectusUpstreamUrl(
       if (!ASSET_TRANSFORM_PARAM_KEYS.has(key) || !/^[a-zA-Z0-9_-]{1,32}$/.test(value)) {
         return;
       }
+      if (key === 'width' || key === 'height') {
+        const px = Number.parseInt(value, 10);
+        if (!Number.isFinite(px) || px < 1) return;
+        upstream.searchParams.set(key, String(Math.min(px, 2000)));
+        return;
+      }
+      if (key === 'quality') {
+        const q = Number.parseInt(value, 10);
+        if (!Number.isFinite(q) || q < 1) return;
+        upstream.searchParams.set(key, String(Math.min(q, 100)));
+        return;
+      }
       upstream.searchParams.append(key, value);
       return;
     }

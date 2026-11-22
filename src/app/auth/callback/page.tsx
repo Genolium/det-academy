@@ -68,6 +68,9 @@ function CallbackContent() {
       const idToken = hashParams?.get('id_token') || '';
       const accessToken = hashParams?.get('access_token') || '';
       const authCodeOrToken = code || idToken || accessToken;
+      if (typeof window !== 'undefined' && (window.location.search || window.location.hash)) {
+        window.history.replaceState({}, '', window.location.pathname);
+      }
       if (!authCodeOrToken) {
         setStatus('error');
         setMessage(t('Код авторизации или токен не был получен от сервиса', 'No authorization code or token was returned by the provider'));

@@ -1603,15 +1603,22 @@ func (s *StudyService) BuildCoachReport(ctx context.Context, sessionID, userID s
 		if evaluation.Status != "COMPLETED" {
 			failed++
 			report.Items = append(report.Items, models.CoachItem{
-				QuestionID:   evaluation.QuestionID,
-				QuestionType: evaluation.QuestionType,
-				Status:       evaluation.Status,
-				Provider:     evaluation.Provider,
-				PracticeURL:  coachPracticeURL(evaluation.QuestionType),
+				QuestionID:      evaluation.QuestionID,
+				QuestionType:    evaluation.QuestionType,
+				Status:          evaluation.Status,
+				Provider:        evaluation.Provider,
+				Improvements:    []string{},
+				Evidence:        []models.CoachEvidence{},
+				Recommendations: []string{},
+				PracticeURL:     coachPracticeURL(evaluation.QuestionType),
 			})
 			continue
 		}
 
+		recommendations := evaluation.Recommendations
+		if recommendations == nil {
+			recommendations = []string{}
+		}
 		item := models.CoachItem{
 			QuestionID:       evaluation.QuestionID,
 			QuestionType:     evaluation.QuestionType,
@@ -1622,7 +1629,9 @@ func (s *StudyService) BuildCoachReport(ctx context.Context, sessionID, userID s
 			EvaluatorVersion: evaluation.EvaluatorVersion,
 			Feedback:         evaluation.Feedback,
 			TranscriptSource: evaluation.TranscriptSource,
-			Recommendations:  evaluation.Recommendations,
+			Improvements:     []string{},
+			Evidence:         []models.CoachEvidence{},
+			Recommendations:  recommendations,
 			PracticeURL:      coachPracticeURL(evaluation.QuestionType),
 		}
 		for _, span := range evaluation.EvidenceSpans {
@@ -2145,8 +2154,13 @@ func (s *StudyService) RecordTypingAttempt(ctx context.Context, userID string, w
 	_ = s.storage.Study().RecordActivity(ctx, userID, today, "typing")
 
 	// Award XP for typing: 10 XP if duration >= 15s, accuracy >= 70%, WPM >= 20, within 50 XP/day cap
-	if durationSec >= 15 && accuracy >= 70.0 && wpm >= 20 && s.dailyXPAllowed(ctx, userID, "typing", 50) {
-		_, _ = s.AwardXP(ctx, userID, "typing", "typing:"+attemptID, 10)
+	if durationSec >= 15 && accuracy >= 70.0 && wpm >= 20 {
+		_ = s.storage.Users().WithUserLock(ctx, userID, func(ctx context.Context) error {
+			if s.dailyXPAllowed(ctx, userID, "typing", 50) {
+				_, _ = s.AwardXP(ctx, userID, "typing", "typing:"+attemptID, 10)
+			}
+			return nil
+		})
 	}
 	emitLearningEvent(ctx, s.storage.Study(), userID, "typing_submitted", "typing:"+attemptID, map[string]any{
 		"wpm":      wpm,

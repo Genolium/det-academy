@@ -831,6 +831,19 @@ class ApiClient {
         return res;
       }
       res = await send();
+      return res;
+    }
+
+    if (res.status === 403) {
+      const errData = await res.clone().json().catch(() => null);
+      if (errData && errData.code === 'csrf_invalid') {
+        try {
+          await this.refreshSession();
+          res = await send();
+        } catch {
+          return res;
+        }
+      }
     }
     return res;
   }
@@ -1019,10 +1032,24 @@ class ApiClient {
   }
 
   async logout(): Promise<void> {
-    await this.publicFetch(`${API_BASE_URL}/api/v1/auth/logout`, {
-      method: 'POST',
-    }).catch(() => {});
-    clearAuthToken();
+    try {
+      let res = await this.publicFetch(`${API_BASE_URL}/api/v1/auth/logout`, {
+        method: 'POST',
+      });
+      if (res.status === 403) {
+        const errData = await res.clone().json().catch(() => null);
+        if (errData?.code === 'csrf_invalid') {
+          await this.refreshSession().catch(() => null);
+          res = await this.publicFetch(`${API_BASE_URL}/api/v1/auth/logout`, {
+            method: 'POST',
+          });
+        }
+      }
+    } catch {
+      // Best-effort server revocation; always clear local session state below.
+    } finally {
+      clearAuthToken();
+    }
   }
 
   async getLinkedProviders(): Promise<LinkedProvidersResponse> {
@@ -1169,7 +1196,7 @@ class ApiClient {
     });
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
-      throw new ApiError(data.error || 'Failed to complete stage on backend', res.status);
+      throw new ApiError(data.error || 'Failed to complete stage on backend', res.status, data.code);
     }
     return res.json();
   }
@@ -2018,7 +2045,8 @@ class ApiClient {
       body: JSON.stringify({ cardId, quality }),
     });
     if (!res.ok) {
-      throw new ApiError('Failed to review SRS card', res.status);
+      const data = await res.json().catch(() => ({}));
+      throw new ApiError(data.error || 'Failed to review SRS card', res.status, data.code);
     }
     return res.json();
   }

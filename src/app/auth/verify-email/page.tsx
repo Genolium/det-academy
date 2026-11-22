@@ -12,6 +12,7 @@ function VerifyEmailContent() {
   const { locale } = useSettingsStore();
   const t = (ruText: string, enText: string) => (locale === 'ru' ? ruText : enText);
   const token = searchParams.get('token') || '';
+  const [resolvedToken] = useState(token);
   const [status, setStatus] = useState<'loading' | 'success' | 'error'>('loading');
   const [message, setMessage] = useState(t('Проверяем ссылку...', 'Verifying the link...'));
   const submittedTokenRef = useRef<string | null>(null);
@@ -19,15 +20,19 @@ function VerifyEmailContent() {
   useEffect(() => {
     const loc = useSettingsStore.getState().locale;
     const msg = (ruText: string, enText: string) => (loc === 'ru' ? ruText : enText);
-    if (!token) {
+    const activeToken = resolvedToken || token;
+    if (!activeToken) {
       setStatus('error');
       setMessage(msg('В ссылке нет токена подтверждения.', 'The link does not contain a verification token.'));
       return;
     }
-    if (submittedTokenRef.current === token) return;
-    submittedTokenRef.current = token;
+    if (typeof window !== 'undefined' && (window.location.search || window.location.hash)) {
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+    if (submittedTokenRef.current === activeToken) return;
+    submittedTokenRef.current = activeToken;
     api
-      .verifyEmail(token)
+      .verifyEmail(activeToken)
       .then(() => {
         setStatus('success');
         setMessage(msg('Email подтверждён. Теперь прогресс и отчёты будут сохраняться.', 'Email verified. Your progress and reports will now be saved.'));
@@ -36,7 +41,7 @@ function VerifyEmailContent() {
         setStatus('error');
         setMessage(error instanceof Error ? error.message : msg('Ссылка недействительна или истекла.', 'The link is invalid or has expired.'));
       });
-  }, [token]);
+  }, [resolvedToken, token]);
 
   return (
     <div className="min-h-[70vh] flex items-center justify-center px-4">

@@ -3,6 +3,7 @@ package handlers
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -112,7 +113,11 @@ func (h *TTSHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if wait, ok := h.allowNewSynthesis(clientIP(r)); !ok {
-		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())))
+		retryAfterSec := int(math.Ceil(wait.Seconds()))
+		if retryAfterSec < 1 {
+			retryAfterSec = 1
+		}
+		w.Header().Set("Retry-After", strconv.Itoa(retryAfterSec))
 		RespondError(w, http.StatusTooManyRequests, "speech synthesis limit reached")
 		return
 	}

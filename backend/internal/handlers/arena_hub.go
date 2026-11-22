@@ -174,6 +174,8 @@ func (c *ArenaClient) getRoom() *ArenaRoom {
 func (c *ArenaClient) setRoom(room *ArenaRoom) {
 	c.mu.Lock()
 	c.Room = room
+	c.IsFinished = false
+	c.Result = nil
 	c.mu.Unlock()
 }
 

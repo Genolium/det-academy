@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -267,7 +268,16 @@ func main() {
 	r.Use(handlers.MetricsMiddleware)
 	r.Use(handlers.ClientIdentityMiddleware(limitGuard))
 	r.Use(handlers.BodySizeLimitMiddleware(1<<20, 30<<20))
-	r.Use(chiMiddleware.Timeout(60 * time.Second))
+	r.Use(func(next http.Handler) http.Handler {
+		withTimeout := chiMiddleware.Timeout(60 * time.Second)(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			if strings.EqualFold(req.Header.Get("Upgrade"), "websocket") || strings.HasSuffix(req.URL.Path, "/arena/ws") {
+				next.ServeHTTP(w, req)
+				return
+			}
+			withTimeout.ServeHTTP(w, req)
+		})
+	})
 
 	// CORS configuration: Allow explicit trusted origins with credentials
 	r.Use(handlers.OriginGuardMiddleware(cfg.AllowedOrigins))
@@ -377,13 +387,13 @@ func main() {
 			r.Delete("/coach/{sessionId}/audio", mediaHandler.DeleteSessionAudio)
 			r.Get("/sessions", authHandler.ListActiveSessions)
 			r.Delete("/sessions/{id}", authHandler.RevokeActiveSession)
-			r.Get("/export", studyHandler.ExportMyData)
+			r.With(handlers.RateLimitMiddleware(10, time.Minute)).Get("/export", studyHandler.ExportMyData)
 			r.Delete("/account", authHandler.DeleteMyAccount)
 			r.Get("/shortlist", studyHandler.GetShortlist)
 			r.Put("/shortlist", studyHandler.SaveShortlistItem)
 			r.Delete("/shortlist/{id}", studyHandler.DeleteShortlistItem)
 			r.Get("/cohorts", cohortHandler.ListMyStudentCohorts)
-			r.Post("/cohorts/join", cohortHandler.JoinCohort)
+			r.With(handlers.RateLimitMiddleware(20, time.Minute)).Post("/cohorts/join", cohortHandler.JoinCohort)
 		})
 
 		// Teacher & School Cohort Portal (Free & open for all educators)
@@ -411,10 +421,10 @@ func main() {
 			// Session routes strictly require authentication
 			r.Group(func(r chi.Router) {
 				r.Use(handlers.AuthMiddleware(authService))
-				r.Post("/sessions", testHandler.StartSession)
+				r.With(handlers.RateLimitMiddleware(20, time.Minute)).Post("/sessions", testHandler.StartSession)
 				r.Get("/sessions/me", testHandler.GetMySessions)
 				r.Get("/sessions/{id}", testHandler.GetSession)
-				r.Post("/sessions/{id}/respond", testHandler.RecordResponse)
+				r.With(handlers.RateLimitMiddleware(120, time.Minute)).Post("/sessions/{id}/respond", testHandler.RecordResponse)
 				r.Post("/sessions/{id}/stage-complete", testHandler.CompleteStage)
 				r.Post("/sessions/{id}/complete", testHandler.CompleteSession)
 				r.Post("/sessions/{id}/audio", mediaHandler.UploadAudio)
@@ -434,7 +444,7 @@ func main() {
 		})
 
 		// Multiplayer Arena WebSocket & Leaderboard
-		r.With(handlers.AuthMiddleware(authService)).Get("/arena/ws", arenaHandler.HandleWebSocket)
+		r.With(handlers.RateLimitMiddleware(20, time.Minute), handlers.AuthMiddleware(authService)).Get("/arena/ws", arenaHandler.HandleWebSocket)
 		r.Get("/arena/leaderboard", arenaHandler.GetLeaderboard)
 
 		// Ad Banners routes

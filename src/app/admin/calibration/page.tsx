@@ -104,7 +104,7 @@ function MetricsPanel({ title, metrics }: { title: string; metrics: CalibrationS
 }
 
 export default function AdminCalibrationPage() {
-  const { user, isAuthenticated } = useAuthStore();
+  const { user, isAuthenticated, authChecked } = useAuthStore();
   const [tab, setTab] = useState<CalibrationTab>('speaking');
   const [items, setItems] = useState<CalibrationQueueItem[]>([]);
   const [report, setReport] = useState<CalibrationReportResponse | null>(null);
@@ -170,6 +170,14 @@ export default function AdminCalibrationPage() {
       setSubmittingId(null);
     }
   };
+
+  if (!authChecked) {
+    return (
+      <div className="min-h-[60vh] flex items-center justify-center" role="status" aria-live="polite">
+        <div className="w-8 h-8 border-2 border-neutral-600 border-t-[#D2F544] rounded-full animate-spin" />
+      </div>
+    );
+  }
 
   if (!isAdmin) {
     return (

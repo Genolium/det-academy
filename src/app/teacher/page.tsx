@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   api,
   CohortSummary,
@@ -50,6 +50,7 @@ function TeacherPortalContent() {
   const [reviewDrafts, setReviewDrafts] = useState<
     Record<string, { score: string; comment: string; saving: boolean }>
   >({});
+  const workspaceReqIdRef = useRef(0);
 
   const loadCohorts = async (preferId?: string) => {
     setLoading(true);
@@ -72,8 +73,10 @@ function TeacherPortalContent() {
   };
 
   const loadWorkspace = async (cohortId: string) => {
+    const reqId = ++workspaceReqIdRef.current;
     try {
       const ws = await api.getCohortWorkspace(cohortId);
+      if (reqId !== workspaceReqIdRef.current) return;
       setWorkspace(ws);
       const drafts: Record<string, { score: string; comment: string; saving: boolean }> = {};
       for (const item of ws.reviews) {
@@ -85,6 +88,7 @@ function TeacherPortalContent() {
       }
       setReviewDrafts(drafts);
     } catch {
+      if (reqId !== workspaceReqIdRef.current) return;
       setErrorMsg(ru ? 'Не удалось открыть группу.' : 'Could not load cohort details.');
     }
   };
@@ -170,17 +174,17 @@ function TeacherPortalContent() {
       setStatusMsg(ru ? 'Оценка и комментарий сохранены.' : 'Review feedback saved.');
       if (selectedId) {
         await loadWorkspace(selectedId);
+      } else {
+        setReviewDrafts((prev) => ({
+          ...prev,
+          [item.evaluationId]: { ...(prev[item.evaluationId] ?? draft), saving: false },
+        }));
       }
     } catch {
       setErrorMsg(ru ? 'Не удалось сохранить проверку.' : 'Could not save teacher review.');
-    } finally {
       setReviewDrafts((prev) => ({
         ...prev,
-        [item.evaluationId]: {
-          score: draft.score,
-          comment: draft.comment,
-          saving: false,
-        },
+        [item.evaluationId]: { ...(prev[item.evaluationId] ?? draft), saving: false },
       }));
     }
   };

@@ -23,6 +23,7 @@ import {
 } from '@/lib/directus-proxy';
 
 const UPSTREAM_TIMEOUT_MS = 4_000;
+const MAX_UPSTREAM_BYTES = 10 * 1024 * 1024; // 10 MB cap to prevent OOM in 768 MB container
 
 function directusBaseUrl(): string {
   const internal = process.env.DIRECTUS_INTERNAL_URL?.trim();
@@ -116,7 +117,21 @@ async function proxy(request: NextRequest, path: string[]): Promise<Response> {
       );
     }
 
+    const declaredLen = Number.parseInt(response.headers.get('content-length') || '', 10);
+    if (Number.isFinite(declaredLen) && declaredLen > MAX_UPSTREAM_BYTES) {
+      return Response.json(
+        { error: 'payload_too_large', message: 'upstream asset exceeds maximum allowed size' },
+        { status: 413, headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
+
     const body = method === 'HEAD' ? null : await response.arrayBuffer();
+    if (body && body.byteLength > MAX_UPSTREAM_BYTES) {
+      return Response.json(
+        { error: 'payload_too_large', message: 'upstream asset exceeds maximum allowed size' },
+        { status: 413, headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
 
     return new Response(body, {
       status: response.status,

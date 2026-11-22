@@ -41,8 +41,9 @@ export function proxy(request: NextRequest) {
   }
 
   let response: NextResponse;
-  if (isEnglish) {
-    const stripped = pathname === '/en' ? '/' : pathname.slice(3);
+  const stripped = pathname === '/en' ? '/' : pathname.startsWith('/en/') ? pathname.slice(3) : pathname;
+  const skipLocaleRewrite = stripped.startsWith('/api/') || stripped.startsWith('/directus/');
+  if (isEnglish && !skipLocaleRewrite) {
     const url = request.nextUrl.clone();
     url.pathname = stripped || '/';
     url.searchParams.set('lang', 'en');

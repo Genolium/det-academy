@@ -537,10 +537,10 @@ export const TestResultModal: React.FC<TestResultModalProps> = ({
 
                   {item.status === 'COMPLETED' ? (
                     <>
-                      {item.improvements.map((line, index) => (
+                      {(item.improvements || []).map((line, index) => (
                         <p key={index} className="text-xs text-neutral-300">{line}</p>
                       ))}
-                      {item.evidence.map((evidence, index) => (
+                      {(item.evidence || []).map((evidence, index) => (
                         <p key={index} className="text-[11px] text-neutral-400">
                           <span className="text-neutral-500">«{evidence.span}»</span> · {evidence.rule} →{' '}
                           <span className="text-neutral-200">{evidence.fix}</span>

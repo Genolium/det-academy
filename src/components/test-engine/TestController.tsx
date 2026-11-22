@@ -448,6 +448,7 @@ export const TestController: React.FC = () => {
       );
     } finally {
       advanceInFlightRef.current = false;
+      setDeadlineNotice(false);
     }
   }, [
     currentStage,

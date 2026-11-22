@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import Link from 'next/link';
 import {
   Swords,
@@ -122,6 +122,8 @@ export default function MultiplayerArenaPage() {
   const timerRef = useRef<NodeJS.Timeout | null>(null);
   const countdownTimerRef = useRef<NodeJS.Timeout | null>(null);
   const inputsRef = useRef<string[]>([]);
+  const durationRef = useRef<number>(60);
+  const duelFinishedRef = useRef(false);
 
   useEffect(() => {
     inputsRef.current = inputs;
@@ -186,6 +188,8 @@ export default function MultiplayerArenaPage() {
             if (msg.payload.challenge) {
               const incoming = msg.payload.challenge as Challenge;
               const count = incoming.blanksCount || incoming.blankLengths?.length || Math.max(0, incoming.passage.split(/_{3,}/).length - 1);
+              const nextDuration = incoming.durationSec || 60;
+              durationRef.current = nextDuration;
               setChallenge({
                 ...incoming,
                 blanksCount: count,
@@ -194,8 +198,10 @@ export default function MultiplayerArenaPage() {
               const emptyInputs = new Array(count).fill('');
               inputsRef.current = emptyInputs;
               setInputs(emptyInputs);
+              startCountdown(nextDuration);
+              return;
             }
-            startCountdown();
+            startCountdown(durationRef.current);
           } else if (msg.type === 'opponent_progress') {
             setOpponent((prev) => ({
               ...prev,
@@ -233,9 +239,10 @@ export default function MultiplayerArenaPage() {
     }
   };
 
-  const startCountdown = () => {
+  const startCountdown = (durationSec: number) => {
     setState('COUNTDOWN');
     setCountdown(3);
+    duelFinishedRef.current = false;
 
     let count = 3;
     if (countdownTimerRef.current) clearInterval(countdownTimerRef.current);
@@ -246,22 +253,23 @@ export default function MultiplayerArenaPage() {
       } else {
         if (countdownTimerRef.current) clearInterval(countdownTimerRef.current);
         countdownTimerRef.current = null;
-        startDuel();
+        startDuel(durationSec);
       }
     }, 1000);
   };
 
-  const startDuel = () => {
+  const startDuel = (durationSec: number) => {
     setState('DUELING');
-    setTimeLeft(challenge.durationSec || 60);
+    setTimeLeft(durationSec || 60);
     setStartTime(Date.now());
+    duelFinishedRef.current = false;
 
-    // Timer countdown
+    if (timerRef.current) clearInterval(timerRef.current);
     timerRef.current = setInterval(() => {
       setTimeLeft((prev) => {
         if (prev <= 1) {
-          clearInterval(timerRef.current!);
-          finishDuel();
+          if (timerRef.current) clearInterval(timerRef.current);
+          timerRef.current = null;
           return 0;
         }
         return prev - 1;
@@ -300,8 +308,13 @@ export default function MultiplayerArenaPage() {
     }
   };
 
-  const finishDuel = () => {
-    if (timerRef.current) clearInterval(timerRef.current);
+  const finishDuel = useCallback(() => {
+    if (duelFinishedRef.current) return;
+    duelFinishedRef.current = true;
+    if (timerRef.current) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
 
     if (socketRef.current && socketRef.current.readyState === WebSocket.OPEN) {
       socketRef.current.send(
@@ -317,6 +330,23 @@ export default function MultiplayerArenaPage() {
       // locally or invent a match result.
       setState('OFFLINE');
     }
+  }, []);
+
+  useEffect(() => {
+    if (state === 'DUELING' && timeLeft === 0 && !duelFinishedRef.current) {
+      finishDuel();
+    }
+  }, [state, timeLeft, finishDuel]);
+
+  const handleCancelSearch = () => {
+    if (socketRef.current) {
+      socketRef.current.onclose = null;
+      socketRef.current.close();
+      socketRef.current = null;
+    }
+    if (timerRef.current) clearInterval(timerRef.current);
+    if (countdownTimerRef.current) clearInterval(countdownTimerRef.current);
+    setState('LOBBY');
   };
 
   const handleRematch = () => {
@@ -586,7 +616,7 @@ export default function MultiplayerArenaPage() {
             </div>
 
             <button
-              onClick={() => setState('LOBBY')}
+              onClick={handleCancelSearch}
               className="px-6 py-2.5 rounded-xl border border-neutral-800 hover:border-neutral-700 text-xs font-bold text-neutral-400 hover:text-white transition-colors cursor-pointer"
             >
               {t('Отмена', 'Cancel')}

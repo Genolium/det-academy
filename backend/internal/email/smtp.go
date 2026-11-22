@@ -75,6 +75,9 @@ func (s *SMTPSender) Send(ctx context.Context, msg Message) error {
 	if strings.TrimSpace(msg.To) == "" {
 		return errors.New("smtp: recipient is empty")
 	}
+	if containsCRLF(s.From) || containsCRLF(msg.To) || containsCRLF(msg.Subject) {
+		return errors.New("smtp: invalid header characters")
+	}
 
 	from, err := senderAddress(s.From)
 	if err != nil {
@@ -184,6 +187,10 @@ func senderAddress(from string) (string, error) {
 		return "", err
 	}
 	return parsed.Address, nil
+}
+
+func containsCRLF(value string) bool {
+	return strings.ContainsAny(value, "\r\n")
 }
 
 // buildRawMessage renders a MIME message. The subject is RFC 2047 encoded and

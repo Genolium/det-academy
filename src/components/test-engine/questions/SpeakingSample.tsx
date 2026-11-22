@@ -81,6 +81,11 @@ export const SpeakingSample: React.FC<SpeakingSampleProps> = ({ onComplete, isSt
   const [hasDraft, setHasDraft] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  const hasDraftRef = useRef(false);
+  useEffect(() => {
+    hasDraftRef.current = hasDraft;
+  }, [hasDraft]);
+
   const transcriptRef = useRef(transcript);
   useEffect(() => {
     transcriptRef.current = transcript;
@@ -286,7 +291,7 @@ export const SpeakingSample: React.FC<SpeakingSampleProps> = ({ onComplete, isSt
         );
       }
 
-      if (remaining <= SPEAK_SECONDS && phaseRef.current === 'prep' && !autoStartFailedRef.current) {
+      if (remaining <= SPEAK_SECONDS && phaseRef.current === 'prep' && !autoStartFailedRef.current && !hasDraftRef.current) {
         void startRecordingRef.current();
       }
 
@@ -375,13 +380,22 @@ export const SpeakingSample: React.FC<SpeakingSampleProps> = ({ onComplete, isSt
                   <AlertCircle className="w-4 h-4" />
                   {micError}
                 </span>
-                <button
-                  type="button"
-                  onClick={() => void startRecording()}
-                  className="rounded-lg border border-amber-500/40 px-3 py-1.5 font-bold hover:bg-amber-500/10"
-                >
-                  Попробовать снова
-                </button>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void startRecording()}
+                    className="rounded-lg border border-amber-500/40 px-3 py-1.5 font-bold hover:bg-amber-500/10"
+                  >
+                    Попробовать снова
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleContinueWithoutAudio}
+                    className="rounded-lg border border-neutral-600 px-3 py-1.5 font-bold text-neutral-200 hover:border-neutral-400"
+                  >
+                    Продолжить без аудио
+                  </button>
+                </div>
               </div>
             )}
           </div>

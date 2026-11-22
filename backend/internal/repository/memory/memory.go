@@ -1577,6 +1577,8 @@ func (r *userMemoryRepo) ListAll(ctx context.Context, page, limit int, search, r
 	total := len(result)
 	if page < 1 {
 		page = 1
+	} else if page > 10000 {
+		page = 10000
 	}
 	if limit < 1 || limit > 100 {
 		limit = 50

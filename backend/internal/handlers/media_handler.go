@@ -103,6 +103,10 @@ func (h *MediaHandler) UploadAudio(w http.ResponseWriter, r *http.Request) {
 
 	questionID := r.FormValue("questionId")
 	transcript := strings.TrimSpace(r.FormValue("transcript"))
+	if len(transcript) > 32768 {
+		RespondError(w, http.StatusBadRequest, "Transcript exceeds maximum length")
+		return
+	}
 	var durationSec float64
 	if durStr := strings.TrimSpace(r.FormValue("durationSec")); durStr != "" {
 		d, err := strconv.ParseFloat(durStr, 64)
@@ -139,8 +143,8 @@ func (h *MediaHandler) UploadAudio(w http.ResponseWriter, r *http.Request) {
 		pronunciation = nil
 	}
 
-	// Determine file extension and MIME type
-	contentType := fileHeader.Header.Get("Content-Type")
+	// Determine file extension and MIME type safely within VARCHAR(50).
+	contentType := normalizeMediaMIME(fileHeader.Header.Get("Content-Type"))
 	ext := ".webm"
 	switch {
 	case strings.Contains(contentType, "wav"):
@@ -211,6 +215,17 @@ func (h *MediaHandler) UploadAudio(w http.ResponseWriter, r *http.Request) {
 		"url":        audioURL,
 		"evaluation": eval,
 	})
+}
+
+func normalizeMediaMIME(raw string) string {
+	mime := strings.ToLower(strings.TrimSpace(strings.Split(raw, ";")[0]))
+	if mime == "" {
+		mime = "audio/webm"
+	}
+	if len(mime) > 50 {
+		mime = mime[:50]
+	}
+	return mime
 }
 
 // ServeAudio streams the recorded student audio with HTTP Range support.

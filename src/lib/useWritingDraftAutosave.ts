@@ -19,10 +19,14 @@ export function useWritingDraftAutosave({ sessionId, questionKey, value, onResto
   const [savedAt, setSavedAt] = useState<string | null>(null);
   const valueRef = useRef(value);
   const lastSavedValueRef = useRef<string | null>(null);
+  const clearedRef = useRef(false);
   const onRestoreRef = useRef(onRestore);
 
   useEffect(() => {
     valueRef.current = value;
+    if (value.trim().length > 0) {
+      clearedRef.current = false;
+    }
   }, [value]);
 
   useEffect(() => {
@@ -32,6 +36,7 @@ export function useWritingDraftAutosave({ sessionId, questionKey, value, onResto
   useEffect(() => {
     if (typeof window === 'undefined' || !questionKey) return;
     lastSavedValueRef.current = null;
+    clearedRef.current = false;
     try {
       const raw = localStorage.getItem(draftStorageKey(sessionId, questionKey));
       if (!raw) return;
@@ -50,7 +55,7 @@ export function useWritingDraftAutosave({ sessionId, questionKey, value, onResto
   }, [sessionId, questionKey]);
 
   const flush = useCallback(() => {
-    if (typeof window === 'undefined' || !questionKey) return;
+    if (typeof window === 'undefined' || !questionKey || clearedRef.current) return;
     const text = valueRef.current;
     if (text === lastSavedValueRef.current) return;
     if (!text.trim()) return;
@@ -79,6 +84,7 @@ export function useWritingDraftAutosave({ sessionId, questionKey, value, onResto
 
   const clearDraft = useCallback(() => {
     if (typeof window === 'undefined' || !questionKey) return;
+    clearedRef.current = true;
     try {
       localStorage.removeItem(draftStorageKey(sessionId, questionKey));
       lastSavedValueRef.current = null;

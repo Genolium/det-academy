@@ -37,6 +37,33 @@ interface AuthState {
 
 let checkAuthPromise: Promise<void> | null = null;
 
+function clearWritingDraftsFromStorage(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && (k.startsWith('det_writing_draft:') || k === 'det_active_test_attempt_v2' || k === 'det_active_test_session_id')) {
+        keysToRemove.push(k);
+      }
+    }
+    for (const k of keysToRemove) {
+      localStorage.removeItem(k);
+    }
+  } catch {
+    // Ignore storage errors in restricted contexts.
+  }
+}
+
+function resetClientSessionArtifacts(): void {
+  useProgressStore.getState().resetProgressState();
+  useErrorNotebookStore.getState().resetForUser();
+  clearAllResponseOutbox();
+  clearOfflineData({ clearPages: true });
+  useTestStore.getState().startNewSession();
+  clearWritingDraftsFromStorage();
+}
+
 export const useAuthStore = create<AuthState>((set) => ({
   user: null,
   isAuthenticated: false,
@@ -52,7 +79,7 @@ export const useAuthStore = create<AuthState>((set) => ({
     set({ isLoading: true, error: null, errorCode: null, verificationEmail: null });
     try {
       const resp = await api.login({ email, password });
-      set({ user: resp.user, isAuthenticated: true, isLoading: false });
+      set({ user: resp.user, isAuthenticated: true, isLoading: false, authChecked: true });
       clearOfflineData({ clearPages: true });
       cacheUser(resp.user);
       await useProgressStore.getState().syncWithBackend(resp.user.id);
@@ -84,7 +111,7 @@ export const useAuthStore = create<AuthState>((set) => ({
         });
         return false;
       }
-      set({ user: resp.user, isAuthenticated: true, isLoading: false, verificationEmail: null });
+      set({ user: resp.user, isAuthenticated: true, isLoading: false, authChecked: true, verificationEmail: null });
       clearOfflineData({ clearPages: true });
       cacheUser(resp.user);
       await useProgressStore.getState().syncWithBackend(resp.user.id);
@@ -107,7 +134,7 @@ export const useAuthStore = create<AuthState>((set) => ({
     set({ isLoading: true, error: null });
     try {
       const resp = await api.oauthLogin(params);
-      set({ user: resp.user, isAuthenticated: true, isLoading: false });
+      set({ user: resp.user, isAuthenticated: true, isLoading: false, authChecked: true });
       clearOfflineData({ clearPages: true });
       cacheUser(resp.user);
       await useProgressStore.getState().syncWithBackend(resp.user.id);
@@ -146,16 +173,8 @@ export const useAuthStore = create<AuthState>((set) => ({
     try {
       await api.logout();
     } finally {
-      useProgressStore.getState().resetProgressState();
-      useErrorNotebookStore.getState().resetForUser();
-      clearAllResponseOutbox();
-      clearOfflineData({ clearPages: true });
-      useTestStore.getState().startNewSession();
-      if (typeof window !== 'undefined') {
-        localStorage.removeItem('det_active_test_attempt_v2');
-        localStorage.removeItem('det_active_test_session_id');
-      }
-      set({ user: null, isAuthenticated: false, isLoading: false, error: null, errorCode: null });
+      resetClientSessionArtifacts();
+      set({ user: null, isAuthenticated: false, isLoading: false, authChecked: true, error: null, errorCode: null });
     }
   },
 
@@ -186,9 +205,9 @@ export const useAuthStore = create<AuthState>((set) => ({
       } catch (err) {
         if (err instanceof ApiError && err.status === 401) {
           // authFetch already attempted a single-flight refresh once on 401.
+          clearAllResponseOutbox();
           await api.logout().catch(() => {});
-          useProgressStore.getState().resetProgressState();
-          useErrorNotebookStore.getState().resetForUser();
+          resetClientSessionArtifacts();
           set({ user: null, isAuthenticated: false, isLoading: false, authChecked: true });
           return;
         }

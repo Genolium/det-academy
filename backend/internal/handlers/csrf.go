@@ -73,6 +73,6 @@ func csrfExemptPath(path string) bool {
 		"/api/v1/client-errors":
 		return true
 	default:
-		return false
+		return strings.HasPrefix(path, "/api/v1/banners/") && strings.HasSuffix(path, "/click")
 	}
 }

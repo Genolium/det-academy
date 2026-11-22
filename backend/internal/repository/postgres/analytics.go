@@ -168,8 +168,8 @@ func (r *AnalyticsRepo) AnalyticsTimeseries(ctx context.Context, metric string, 
 			query = `SELECT to_char(ua.activity_date, $3), COUNT(DISTINCT ua.user_id)::int
 				FROM user_activity ua
 				JOIN users u ON u.id = ua.user_id AND u.role = 'student'
-				WHERE ua.activity_date >= ($1 AT TIME ZONE 'UTC')::date
-				  AND ua.activity_date <= (($2 - INTERVAL '1 microsecond') AT TIME ZONE 'UTC')::date
+				WHERE ua.activity_date >= ($1::timestamptz AT TIME ZONE 'UTC')::date
+				  AND ua.activity_date <= (($2::timestamptz - INTERVAL '1 microsecond') AT TIME ZONE 'UTC')::date
 				GROUP BY 1 ORDER BY 1`
 		} else {
 			query = `SELECT to_char(bucket, $3), COUNT(DISTINCT activity.user_id)::int FROM (

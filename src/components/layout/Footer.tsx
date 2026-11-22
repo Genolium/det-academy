@@ -87,7 +87,7 @@ export const Footer: React.FC = () => {
                   {locale === 'ru' ? 'Для преподавателей и школ' : 'For Teachers & Schools'} <ArrowUpRight className="w-3 h-3 text-[#D2F544]" />
                 </Link>
               </li>
-              {user?.role === 'admin' && (
+              {(user?.role === 'admin' || user?.role === 'superadmin') && (
                 <li>
                   <Link href="/admin" className="hover:text-white transition-colors flex items-center gap-1">
                     {t.crmLink} <ArrowUpRight className="w-3 h-3 text-[#D2F544]" />

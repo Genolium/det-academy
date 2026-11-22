@@ -67,7 +67,7 @@ export const Navbar: React.FC = () => {
     return null;
   }
 
-  const isAdmin = user?.role === 'admin';
+  const isAdmin = user?.role === 'admin' || user?.role === 'superadmin';
 
   const navLinks = [
     ...(isAuthenticated

@@ -5,6 +5,7 @@ const STORAGE_KEY = 'det_response_outbox_v1';
 const LEGACY_STORAGE_KEY = STORAGE_KEY;
 const TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const responseFlushInFlight = new Map<string, Promise<number>>();
+const submitInFlight = new Map<string, Promise<unknown>>();
 let responseSeqCounter = 0;
 
 function scopedStorageKey(): string {
@@ -108,22 +109,32 @@ export async function submitOrQueueResponse(
 ): Promise<{ synced: boolean }> {
   if (!sessionId) return { synced: false };
   const entry = enqueueResponse(sessionId, payload);
-  try {
-    await api.submitQuestionResponse(sessionId, payload);
-    removeQueuedResponseIfMatch(sessionId, payload.questionId, entry.queuedAt, entry.seq ?? 0);
-    return { synced: true };
-  } catch (err) {
-    if (isPermanentRejection(err)) {
+  const k = keyFor(sessionId, payload.questionId);
+  const task = (async () => {
+    try {
+      await api.submitQuestionResponse(sessionId, payload);
       removeQueuedResponseIfMatch(sessionId, payload.questionId, entry.queuedAt, entry.seq ?? 0);
+      return { synced: true };
+    } catch (err) {
+      if (isPermanentRejection(err)) {
+        removeQueuedResponseIfMatch(sessionId, payload.questionId, entry.queuedAt, entry.seq ?? 0);
+      }
+      return { synced: false };
     }
-    return { synced: false };
-  }
+  })();
+  submitInFlight.set(k, task);
+  return task.finally(() => {
+    if (submitInFlight.get(k) === task) {
+      submitInFlight.delete(k);
+    }
+  });
 }
 
 function isPermanentRejection(err: unknown): boolean {
   if (!(err instanceof ApiError)) return false;
   if (err.status >= 500 || err.status === 0) return false;
   if (err.status === 401 || err.status === 408 || err.status === 429) return false;
+  if (err.status === 403 && err.code === 'csrf_invalid') return false;
   // A bare 400 may still be a transient proxy/server response. Only drop it
   // when the server supplied a machine-readable rejection code.
   if (err.status === 400 && !err.code) return false;
@@ -145,6 +156,10 @@ export async function flushResponseOutbox(sessionId: string): Promise<number> {
   if (existing) return existing;
 
   const task = (async () => {
+    const pendingKeys = Array.from(submitInFlight.keys()).filter((k) => k.startsWith(`${sessionId}:`));
+    if (pendingKeys.length > 0) {
+      await Promise.allSettled(pendingKeys.map((k) => submitInFlight.get(k)!));
+    }
     const outbox = readOutbox();
     const items = Object.values(outbox).filter((item) => item.sessionId === sessionId);
     for (const item of items) {

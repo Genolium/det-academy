@@ -5,6 +5,7 @@ import (
 	"det-academy-backend/internal/service"
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"net/http"
 	"strings"
@@ -29,7 +30,10 @@ func (h *TestHandler) SetLimitGuard(guard *service.LimitGuard) {
 
 func (h *TestHandler) StartSession(w http.ResponseWriter, r *http.Request) {
 	var req models.StartSessionRequest
-	_ = json.NewDecoder(r.Body).Decode(&req)
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+		RespondError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
 
 	userID := GetUserIDFromContext(r.Context())
 	if userID == "" {
@@ -37,11 +41,16 @@ func (h *TestHandler) StartSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	mode := strings.ToLower(strings.TrimSpace(req.Mode))
+	if mode != "diagnostic" {
+		mode = "full"
+	}
+
 	// Diagnostics are short and unlimited (see CATService.StartSession); every
 	// other mode is a full mock and consumes the IP/device allowance.
 	limitConsumed := false
 	var limitWindow time.Time
-	if strings.TrimSpace(req.Mode) != "diagnostic" && h.limits != nil {
+	if mode != "diagnostic" && h.limits != nil {
 		window, ok := CheckDailyLimitWindow(w, r, h.limits, service.LimitScopeMock)
 		if !ok {
 			return
@@ -55,7 +64,7 @@ func (h *TestHandler) StartSession(w http.ResponseWriter, r *http.Request) {
 		}()
 	}
 
-	session, questions, err := h.catService.StartSession(r.Context(), userID, req.CandidateName, req.DifficultyLevel, req.Mode)
+	session, questions, err := h.catService.StartSession(r.Context(), userID, req.CandidateName, req.DifficultyLevel, mode)
 	if err != nil {
 		if errors.Is(err, service.ErrDailyLimitReached) {
 			RespondError(w, http.StatusTooManyRequests, "Дневной лимит полных пробных тестов исчерпан. Возвращайтесь завтра.")

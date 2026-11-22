@@ -213,8 +213,10 @@ func (s *CATService) StartSession(ctx context.Context, userID, candidateName, in
 		candidateName = "Candidate"
 	}
 	mode := "full"
-	if len(modes) > 0 && modes[0] != "" {
-		mode = modes[0]
+	if len(modes) > 0 {
+		if trimmed := strings.ToLower(strings.TrimSpace(modes[0])); trimmed != "" {
+			mode = trimmed
+		}
 	}
 	if mode != "diagnostic" {
 		mode = "full"

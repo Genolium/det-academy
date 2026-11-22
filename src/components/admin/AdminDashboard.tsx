@@ -223,13 +223,23 @@ export const AdminDashboard: React.FC = () => {
 
   const handleCreateQuestion = async (e: React.FormEvent) => {
     e.preventDefault();
+    const trimmed = newQWord.trim();
+    if (!trimmed) return;
     try {
+      const payload =
+        newQType === 'LISTEN_TYPE'
+          ? { audioSentence: trimmed, playsAllowed: 3 }
+          : { word: trimmed };
+      const correctAnswers =
+        newQType === 'LISTEN_TYPE'
+          ? { text: trimmed }
+          : { isReal: newQIsReal };
       await api.createQuestion({
         type: newQType,
         difficultyBand: newQDiff,
-        contentPayload: { word: newQWord },
-        correctAnswers: { isReal: newQIsReal },
-        timeLimitSec: 5,
+        contentPayload: payload,
+        correctAnswers,
+        timeLimitSec: newQType === 'LISTEN_TYPE' ? 60 : 5,
         isActive: true,
       });
       setShowNewQuestionModal(false);
@@ -1175,8 +1185,6 @@ export const AdminDashboard: React.FC = () => {
                     className="w-full bg-neutral-50 border border-neutral-200 rounded-xl p-2.5 font-medium"
                   >
                     <option value="READ_SELECT">Read and Select (Слово)</option>
-                    <option value="FILL_BLANKS">Fill in the Blanks (Пропуски)</option>
-                    <option value="C_TEST">C-Test (Текст с пропусками)</option>
                     <option value="LISTEN_TYPE">Listen and Type (Диктант)</option>
                   </select>
                 </div>
@@ -1196,38 +1204,42 @@ export const AdminDashboard: React.FC = () => {
                 </div>
 
                 <div>
-                  <label className="font-bold text-neutral-700 block mb-1">Слово / Предложение:</label>
+                  <label className="font-bold text-neutral-700 block mb-1">
+                    {newQType === 'LISTEN_TYPE' ? 'Предложение для диктанта:' : 'Слово:'}
+                  </label>
                   <input
                     type="text"
                     required
                     value={newQWord}
                     onChange={(e) => setNewQWord(e.target.value)}
-                    placeholder="e.g. formidable"
+                    placeholder={newQType === 'LISTEN_TYPE' ? 'e.g. Modern research requires careful validation.' : 'e.g. formidable'}
                     className="w-full bg-neutral-50 border border-neutral-200 rounded-xl p-2.5 font-medium"
                   />
                 </div>
 
-                <div>
-                  <label className="font-bold text-neutral-700 block mb-1">Правильный ответ:</label>
-                  <div className="flex gap-4 items-center">
-                    <label className="flex items-center gap-2 cursor-pointer">
-                      <input
-                        type="radio"
-                        checked={newQIsReal}
-                        onChange={() => setNewQIsReal(true)}
-                      />
-                      <span>Реальное слово (True)</span>
-                    </label>
-                    <label className="flex items-center gap-2 cursor-pointer">
-                      <input
-                        type="radio"
-                        checked={!newQIsReal}
-                        onChange={() => setNewQIsReal(false)}
-                      />
-                      <span>Псевдослово (False)</span>
-                    </label>
+                {newQType === 'READ_SELECT' && (
+                  <div>
+                    <label className="font-bold text-neutral-700 block mb-1">Правильный ответ:</label>
+                    <div className="flex gap-4 items-center">
+                      <label className="flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="radio"
+                          checked={newQIsReal}
+                          onChange={() => setNewQIsReal(true)}
+                        />
+                        <span>Реальное слово (True)</span>
+                      </label>
+                      <label className="flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="radio"
+                          checked={!newQIsReal}
+                          onChange={() => setNewQIsReal(false)}
+                        />
+                        <span>Псевдослово (False)</span>
+                      </label>
+                    </div>
                   </div>
-                </div>
+                )}
 
                 <div className="flex items-center justify-end gap-2 pt-2">
                   <button

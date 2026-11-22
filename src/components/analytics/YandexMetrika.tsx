@@ -23,7 +23,7 @@ import { useSettingsStore } from '@/store/useSettingsStore';
 const DEFAULT_COUNTER_ID = '113844701';
 const CONSENT_STORAGE_KEY = 'det_cookie_consent';
 const TAG_URL = 'https://mc.yandex.ru/metrika/tag.js';
-const PRIVATE_ROUTE_PREFIXES = ['/auth', '/admin', '/profile', '/test'];
+const PRIVATE_ROUTE_PREFIXES = ['/auth', '/admin', '/profile', '/test', '/dashboard', '/teacher', '/arena'];
 
 function isPrivateRoute(pathname: string | null): boolean {
   if (!pathname) return false;
@@ -72,7 +72,7 @@ function buildCounterSnippet(counterId: string): string {
   })(window, document, 'script', ${JSON.stringify(TAG_URL)}, 'ym');
   ym(${JSON.stringify(counterId)}, 'init', {
     ssr: true,
-    webvisor: true,
+    webvisor: false,
     clickmap: true,
     ecommerce: 'dataLayer',
     url: location.origin + location.pathname,

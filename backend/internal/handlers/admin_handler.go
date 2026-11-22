@@ -48,9 +48,15 @@ func (h *AdminHandler) ListUsers(w http.ResponseWriter, r *http.Request) {
 	limit := 50
 	if p, err := strconv.Atoi(pageStr); err == nil && p > 0 {
 		page = p
+		if page > 10000 {
+			page = 10000
+		}
 	}
 	if l, err := strconv.Atoi(limitStr); err == nil && l > 0 {
 		limit = l
+		if limit > 100 {
+			limit = 100
+		}
 	}
 
 	users, total, err := h.authService.ListUsers(r.Context(), page, limit, search, role)
@@ -121,6 +127,9 @@ func (h *AdminHandler) ListSessions(w http.ResponseWriter, r *http.Request) {
 	limit := 20
 	if l, err := strconv.Atoi(limitStr); err == nil && l > 0 {
 		limit = l
+		if limit > 100 {
+			limit = 100
+		}
 	}
 
 	sessions, err := h.adminService.ListRecentSessions(r.Context(), limit)
@@ -259,6 +268,9 @@ func (h *AdminHandler) GetCalibrationQueue(w http.ResponseWriter, r *http.Reques
 	limit := 50
 	if l, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && l > 0 {
 		limit = l
+		if limit > 100 {
+			limit = 100
+		}
 	}
 	reviewerID := GetUserIDFromContext(r.Context())
 	items, err := h.calibrationService.ListQueue(r.Context(), skill, reviewerID, limit)

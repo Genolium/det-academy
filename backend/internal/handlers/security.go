@@ -74,6 +74,57 @@ func ConfigureRateLimitStore(repo repository.LimitRepository) {
 	rateLimitStore = repo
 }
 
+func normalizeRateLimitPath(rawPath string) string {
+	trimmed := strings.TrimRight(rawPath, "/")
+	if trimmed == "" {
+		return "/"
+	}
+	parts := strings.Split(trimmed, "/")
+	// Replace dynamic identifier segments with ":id" so attackers cannot
+	// bypass per-route rate limits or bloat rate_limit_counters with unique IDs.
+	switch {
+	case len(parts) >= 5 && parts[1] == "api" && parts[2] == "v1":
+		switch parts[3] {
+		case "certificates":
+			if parts[4] != "user" {
+				parts[4] = ":id"
+			}
+		case "banners":
+			if len(parts) >= 5 {
+				parts[4] = ":id"
+			}
+		case "institutions":
+			if len(parts) == 5 {
+				parts[4] = ":id"
+			}
+		case "test":
+			if len(parts) >= 6 && parts[4] == "sessions" && parts[5] != "me" {
+				parts[5] = ":id"
+			}
+		case "user":
+			if len(parts) >= 6 {
+				switch parts[4] {
+				case "errors", "sessions", "shortlist", "coach":
+					parts[5] = ":id"
+				case "plan":
+					if len(parts) >= 7 && parts[5] == "tasks" {
+						parts[6] = ":id"
+					}
+				}
+			}
+		case "teacher":
+			if len(parts) >= 6 && (parts[4] == "cohorts" || parts[4] == "evaluations") {
+				parts[5] = ":id"
+			}
+		case "auth":
+			if len(parts) >= 6 && parts[4] == "providers" && parts[5] != "link" {
+				parts[5] = ":provider"
+			}
+		}
+	}
+	return strings.Join(parts, "/")
+}
+
 // RateLimitMiddleware is a small in-process limiter for auth/expensive routes.
 // Production should additionally use nginx limit_req or a distributed limiter.
 func RateLimitMiddleware(limit int, window time.Duration) func(http.Handler) http.Handler {
@@ -87,7 +138,7 @@ func RateLimitMiddleware(limit int, window time.Duration) func(http.Handler) htt
 			rateLimitStoreMu.RUnlock()
 
 			if store != nil {
-				bucket := scope + ":" + r.URL.Path
+				bucket := scope + ":" + normalizeRateLimitPath(r.URL.Path)
 				start := time.Now().UTC().Truncate(window)
 				if _, allowed, err := store.ConsumeWindow(r.Context(), bucket, key, start, limit); err == nil {
 					if !allowed {
@@ -262,12 +313,31 @@ var (
 
 type statusRecorder struct {
 	http.ResponseWriter
-	status int
+	status      int
+	wroteHeader bool
+	hijacked    bool
+}
+
+func (r *statusRecorder) Unwrap() http.ResponseWriter {
+	return r.ResponseWriter
 }
 
 func (r *statusRecorder) WriteHeader(status int) {
-	r.status = status
+	if r.hijacked {
+		return
+	}
+	if !r.wroteHeader {
+		r.status = status
+		r.wroteHeader = true
+	}
 	r.ResponseWriter.WriteHeader(status)
+}
+
+func (r *statusRecorder) Write(p []byte) (int, error) {
+	if !r.wroteHeader && !r.hijacked {
+		r.wroteHeader = true
+	}
+	return r.ResponseWriter.Write(p)
 }
 
 func (r *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
@@ -275,7 +345,15 @@ func (r *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	if !ok {
 		return nil, nil, fmt.Errorf("underlying ResponseWriter does not support hijacking")
 	}
-	return hijacker.Hijack()
+	conn, rw, err := hijacker.Hijack()
+	if err == nil {
+		r.hijacked = true
+		if !r.wroteHeader {
+			r.status = http.StatusSwitchingProtocols
+			r.wroteHeader = true
+		}
+	}
+	return conn, rw, err
 }
 
 func (r *statusRecorder) Flush() {

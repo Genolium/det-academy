@@ -100,10 +100,27 @@ func (s *S3Store) Put(name string, r io.Reader) (string, int64, error) {
 	return key, int64(len(data)), nil
 }
 
+func (s *S3Store) normalizeObjectKey(objectKey string) (string, error) {
+	trimmed := strings.TrimSpace(objectKey)
+	if trimmed == "" {
+		return "", fmt.Errorf("s3: empty object key")
+	}
+	trimmed = strings.TrimPrefix(trimmed, s.Root()+"/")
+	trimmed = strings.TrimLeft(trimmed, "/")
+	cleanKey := path.Clean(trimmed)
+	if cleanKey == "." || cleanKey == ".." || strings.HasPrefix(cleanKey, "../") || strings.Contains(cleanKey, "/../") {
+		return "", fmt.Errorf("s3: invalid object key")
+	}
+	if s.cfg.Prefix != "" && cleanKey != s.cfg.Prefix && !strings.HasPrefix(cleanKey, s.cfg.Prefix+"/") {
+		cleanKey = s.cfg.Prefix + "/" + path.Base(cleanKey)
+	}
+	return cleanKey, nil
+}
+
 func (s *S3Store) Delete(objectKey string) error {
-	cleanKey := strings.TrimPrefix(strings.TrimPrefix(objectKey, s.Root()+"/"), "/")
-	if !strings.Contains(cleanKey, "/") && s.cfg.Prefix != "" {
-		cleanKey = s.cfg.Prefix + "/" + cleanKey
+	cleanKey, err := s.normalizeObjectKey(objectKey)
+	if err != nil {
+		return err
 	}
 	targetURL := fmt.Sprintf("%s/%s/%s", s.cfg.Endpoint, s.cfg.Bucket, cleanKey)
 	req, err := http.NewRequest(http.MethodDelete, targetURL, nil)
@@ -128,9 +145,9 @@ func (s *S3Store) PresignGet(objectKey string, ttl time.Duration) (string, error
 	if ttl <= 0 {
 		ttl = 5 * time.Minute
 	}
-	cleanKey := strings.TrimPrefix(strings.TrimPrefix(objectKey, s.Root()+"/"), "/")
-	if !strings.Contains(cleanKey, "/") && s.cfg.Prefix != "" {
-		cleanKey = s.cfg.Prefix + "/" + cleanKey
+	cleanKey, err := s.normalizeObjectKey(objectKey)
+	if err != nil {
+		return "", err
 	}
 	u, err := url.Parse(fmt.Sprintf("%s/%s/%s", s.cfg.Endpoint, s.cfg.Bucket, cleanKey))
 	if err != nil {

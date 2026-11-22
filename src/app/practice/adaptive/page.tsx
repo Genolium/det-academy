@@ -15,6 +15,7 @@ import { api, AdaptivePractice } from '@/lib/api';
 import { useErrorNotebookStore, ErrorItem, errorTypeLabel } from '@/store/useErrorNotebookStore';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useSettingsStore } from '@/store/useSettingsStore';
+import { AuthRequiredGuard } from '@/components/auth/AuthRequiredGuard';
 
 interface RecallFeedback {
   success: boolean;
@@ -25,6 +26,16 @@ interface RecallFeedback {
 }
 
 export default function AdaptivePracticePage() {
+  const { locale } = useSettingsStore();
+  const ru = locale === 'ru';
+  return (
+    <AuthRequiredGuard badge={ru ? 'Адаптивная практика' : 'Adaptive Practice'}>
+      <AdaptivePracticeContent />
+    </AuthRequiredGuard>
+  );
+}
+
+function AdaptivePracticeContent() {
   const { locale } = useSettingsStore();
   const ru = locale === 'ru';
   const { user } = useAuthStore();
@@ -61,7 +72,7 @@ export default function AdaptivePracticePage() {
   const sessionItems = useMemo(() => {
     if (!plan) return [];
     const byId = new Map(errors.map((item) => [item.id, item]));
-    return plan.errorIds
+    return (plan.errorIds || [])
       .map((id) => byId.get(id))
       .filter((item): item is ErrorItem => Boolean(item) && !item!.mastered);
   }, [plan, errors]);

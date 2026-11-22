@@ -28,10 +28,14 @@ function ResetPasswordContent() {
     if (queryToken) {
       setToken(queryToken);
       setTokenChecked(true);
+      window.history.replaceState({}, '', window.location.pathname);
       return;
     }
     const hashToken = new URLSearchParams(window.location.hash.replace(/^#/, '')).get('token') || '';
-    if (hashToken) setToken(hashToken);
+    if (hashToken) {
+      setToken(hashToken);
+      window.history.replaceState({}, '', window.location.pathname + window.location.search);
+    }
     setTokenChecked(true);
   }, [queryToken]);
 

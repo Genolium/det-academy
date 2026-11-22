@@ -5,7 +5,7 @@ const API_CACHE_PREFIX = `det-api-${VERSION}-`;
 const OFFLINE_URL = '/offline.html';
 const STATIC_ASSETS = ['/manifest.webmanifest', OFFLINE_URL];
 
-const PRIVATE_PAGE_PREFIXES = ['/dashboard', '/test', '/profile', '/admin', '/auth'];
+const PRIVATE_PAGE_PREFIXES = ['/dashboard', '/test', '/profile', '/admin', '/auth', '/teacher', '/arena'];
 
 function isPrivatePagePath(pathname) {
   const normalized =
@@ -17,7 +17,6 @@ function isPrivatePagePath(pathname) {
 
 function isSensitiveResponse(response) {
   if (!response || !response.ok) return true;
-  if (response.headers.has('set-cookie')) return true;
   const cc = (response.headers.get('cache-control') || '').toLowerCase();
   return cc.includes('no-store') || cc.includes('private');
 }
@@ -30,7 +29,7 @@ const CACHEABLE_API = [
 ];
 
 function isCacheableApi(pathname) {
-  return CACHEABLE_API.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`) || pathname.startsWith(prefix));
+  return CACHEABLE_API.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
 }
 
 function cacheNamespace(request) {

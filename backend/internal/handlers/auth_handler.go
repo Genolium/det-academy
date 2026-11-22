@@ -69,7 +69,8 @@ func (h *AuthHandler) setCSRFCookie(w http.ResponseWriter) {
 		Name:     "det_csrf",
 		Value:    csrfToken,
 		Path:     "/",
-		Expires:  time.Now().Add(24 * time.Hour),
+		Expires:  time.Now().Add(30 * 24 * time.Hour),
+		MaxAge:   30 * 24 * 3600,
 		HttpOnly: false,
 		SameSite: http.SameSiteLaxMode,
 		Secure:   h.secureCookie,
@@ -259,7 +260,9 @@ func (h *AuthHandler) Refresh(w http.ResponseWriter, r *http.Request) {
 	}
 	user, access, refreshToken, err := h.authService.RefreshSession(r.Context(), cookie.Value)
 	if err != nil {
-		h.clearAuthCookies(w)
+		if !errors.Is(err, service.ErrEmailNotVerified) && !errors.Is(err, service.ErrRefreshGraceReplay) {
+			h.clearAuthCookies(w)
+		}
 		RespondError(w, http.StatusUnauthorized, "refresh token is invalid or expired")
 		return
 	}
@@ -273,6 +276,7 @@ func (h *AuthHandler) clearAuthCookies(w http.ResponseWriter) {
 		Value:    "",
 		Path:     "/",
 		Expires:  time.Unix(0, 0),
+		MaxAge:   -1,
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
 		Secure:   h.secureCookie,
@@ -282,6 +286,7 @@ func (h *AuthHandler) clearAuthCookies(w http.ResponseWriter) {
 		Value:    "",
 		Path:     "/",
 		Expires:  time.Unix(0, 0),
+		MaxAge:   -1,
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
 		Secure:   h.secureCookie,
@@ -291,6 +296,7 @@ func (h *AuthHandler) clearAuthCookies(w http.ResponseWriter) {
 		Value:    "",
 		Path:     "/",
 		Expires:  time.Unix(0, 0),
+		MaxAge:   -1,
 		HttpOnly: false,
 		SameSite: http.SameSiteLaxMode,
 		Secure:   h.secureCookie,
@@ -421,6 +427,9 @@ func (h *AuthHandler) ResendVerification(w http.ResponseWriter, r *http.Request)
 	userID := GetUserIDFromContext(r.Context())
 	if userID == "" {
 		RespondError(w, http.StatusUnauthorized, "authorization required")
+		return
+	}
+	if !CheckDailyLimit(w, r, h.limits, service.LimitScopeAuth) {
 		return
 	}
 	if err := h.authService.ResendVerification(r.Context(), userID); err != nil {

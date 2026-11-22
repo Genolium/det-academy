@@ -89,7 +89,11 @@ func (s *StudyService) AdaptivePractice(ctx context.Context, userID string) (*mo
 	if best > 0 {
 		reason = fmt.Sprintf("%d неусвоенных ошибок типа %s. Сначала закройте их.", best, focus)
 	}
-	sort.Strings(ids[focus])
+	focusIDs := ids[focus]
+	if focusIDs == nil {
+		focusIDs = []string{}
+	}
+	sort.Strings(focusIDs)
 	return &models.AdaptivePractice{
 		FocusType:  focus,
 		FocusSlug:  adaptiveSlug[focus],
@@ -97,6 +101,6 @@ func (s *StudyService) AdaptivePractice(ctx context.Context, userID string) (*mo
 		Reason:     reason,
 		ErrorCount: best,
 		Minutes:    10,
-		ErrorIDs:   ids[focus],
+		ErrorIDs:   focusIDs,
 	}, nil
 }

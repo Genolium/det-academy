@@ -1,9 +1,11 @@
 package blob
 
 import (
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // Store is the audio object-storage adapter. Production can point
@@ -98,5 +100,25 @@ func (s *DiskStore) Put(name string, r io.Reader) (string, int64, error) {
 }
 
 func (s *DiskStore) Delete(absPath string) error {
-	return os.Remove(absPath)
+	trimmed := strings.TrimSpace(absPath)
+	if trimmed == "" {
+		return errors.New("blob: empty path")
+	}
+	rootAbs, err := filepath.Abs(s.root)
+	if err != nil {
+		return err
+	}
+	targetPath := trimmed
+	if !filepath.IsAbs(targetPath) {
+		targetPath = filepath.Join(rootAbs, filepath.Clean(trimmed))
+	}
+	targetAbs, err := filepath.Abs(targetPath)
+	if err != nil {
+		return err
+	}
+	rel, err := filepath.Rel(rootAbs, targetAbs)
+	if err != nil || rel == "." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || rel == ".." {
+		return errors.New("blob: path escapes root")
+	}
+	return os.Remove(targetAbs)
 }

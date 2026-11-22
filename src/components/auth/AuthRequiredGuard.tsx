@@ -33,7 +33,10 @@ export const AuthRequiredGuard: React.FC<AuthRequiredGuardProps> = ({
     setMounted(true);
   }, []);
 
-  const waitingForSession = !mounted || isLoading || (!authChecked && !isAuthenticated && hasAuthSession());
+  // Only block rendering while the initial auth session probe is running.
+  // Interactive mutations (login, register, updateProfile) must never unmount
+  // <AuthModal> or {children}, which would wipe form fields or local UI state.
+  const waitingForSession = !mounted || (!authChecked && (isLoading || hasAuthSession()));
 
   if (waitingForSession) {
     return (

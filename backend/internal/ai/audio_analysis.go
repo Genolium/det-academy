@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -46,9 +48,19 @@ const (
 // ffmpeg pass. When ffprobe returns N/A on streaming WebM files, duration falls
 // back to the decoded pts_time stream metadata from ffmpeg.
 func AnalyzeSpeech(ctx context.Context, audioPath, transcript string) (*SpeechMetrics, error) {
-	if strings.TrimSpace(audioPath) == "" {
-		return nil, errors.New("audio analysis: empty path")
+	trimmedPath := strings.TrimSpace(audioPath)
+	if trimmedPath == "" || strings.HasPrefix(trimmedPath, "-") || strings.Contains(trimmedPath, "://") {
+		return nil, errors.New("audio analysis: invalid path")
 	}
+	absAudioPath, err := filepath.Abs(trimmedPath)
+	if err != nil {
+		return nil, fmt.Errorf("audio analysis: resolve path: %w", err)
+	}
+	info, err := os.Stat(absAudioPath)
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, errors.New("audio analysis: regular file required")
+	}
+	audioPath = absAudioPath
 	ffmpeg, err := exec.LookPath("ffmpeg")
 	if err != nil {
 		return nil, errors.New("audio analysis: ffmpeg is not installed")
@@ -117,7 +129,7 @@ func runSpeechFilterPass(ctx context.Context, ffmpeg, audioPath string) (string,
 		silenceThresholdDB, silenceMinDuration,
 	)
 	output, err := exec.CommandContext(ctx, ffmpeg,
-		"-hide_banner", "-nostats", "-i", audioPath, "-af", filter, "-f", "null", "-",
+		"-hide_banner", "-nostats", "-protocol_whitelist", "file,pipe", "-t", "240", "-i", audioPath, "-af", filter, "-f", "null", "-",
 	).CombinedOutput()
 	return string(output), err
 }

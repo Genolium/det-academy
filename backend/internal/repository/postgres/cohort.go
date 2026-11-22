@@ -435,6 +435,10 @@ func (r *CohortRepo) ListStudentCohorts(ctx context.Context, studentID string) (
 			}
 			views[i].Feedback = append(views[i].Feedback, item)
 		}
+		if err := fbRows.Err(); err != nil {
+			fbRows.Close()
+			return nil, err
+		}
 		fbRows.Close()
 	}
 
