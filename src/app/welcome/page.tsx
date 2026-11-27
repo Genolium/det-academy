@@ -60,8 +60,12 @@ export default function WelcomePage() {
   const saveGoal = async () => {
     setGoalError(null);
     const score = Number(targetScore);
-    if (!Number.isFinite(score) || score < 60 || score > 160) {
-      setGoalError(ru ? 'Целевой балл должен быть от 60 до 160.' : 'Target score must be between 60 and 160.');
+    if (!Number.isFinite(score) || score < 10 || score > 160 || score % 5 !== 0) {
+      setGoalError(
+        ru
+          ? 'Целевой балл должен быть от 10 до 160 с шагом 5.'
+          : 'Target score must be between 10 and 160 in steps of 5.'
+      );
       return;
     }
     setSaving(true);
@@ -176,7 +180,7 @@ export default function WelcomePage() {
                 <div className="mt-6 grid gap-4 sm:grid-cols-3">
                   <label className="flex flex-col gap-1.5">
                     <span className="text-[11px] font-bold uppercase tracking-wider text-neutral-500">{ru ? 'Цель, балл' : 'Target score'}</span>
-                    <input type="number" min={60} max={160} step={5} value={targetScore} onChange={(event) => setTargetScore(event.target.value)} className="rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2 text-sm text-[#0E1012] focus:border-[#0C2418] focus:outline-none" />
+                    <input type="number" min={10} max={160} step={5} value={targetScore} onChange={(event) => setTargetScore(event.target.value)} className="rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2 text-sm text-[#0E1012] focus:border-[#0C2418] focus:outline-none" />
                   </label>
                   <label className="flex flex-col gap-1.5">
                     <span className="text-[11px] font-bold uppercase tracking-wider text-neutral-500">{ru ? 'Дата экзамена' : 'Exam date'}</span>

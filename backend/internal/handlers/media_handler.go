@@ -82,10 +82,10 @@ func (h *MediaHandler) UploadAudio(w http.ResponseWriter, r *http.Request) {
 		}()
 	}
 
-	// 25MB limit on audio upload; spill payloads over 2MB to disk and clean up temp files.
-	r.Body = http.MaxBytesReader(w, r.Body, 25<<20)
+	// 15MB limit on audio upload per TZ specification; spill payloads over 2MB to disk and clean up temp files.
+	r.Body = http.MaxBytesReader(w, r.Body, 15<<20)
 	if err := r.ParseMultipartForm(2 << 20); err != nil {
-		RespondError(w, http.StatusBadRequest, "File size exceeds 25MB limit")
+		RespondError(w, http.StatusBadRequest, "File size exceeds 15MB limit")
 		return
 	}
 	defer func() {
@@ -110,8 +110,8 @@ func (h *MediaHandler) UploadAudio(w http.ResponseWriter, r *http.Request) {
 	var durationSec float64
 	if durStr := strings.TrimSpace(r.FormValue("durationSec")); durStr != "" {
 		d, err := strconv.ParseFloat(durStr, 64)
-		if err != nil || math.IsNaN(d) || math.IsInf(d, 0) || d < 0 || d > 600 {
-			RespondError(w, http.StatusBadRequest, "Invalid audio duration")
+		if err != nil || math.IsNaN(d) || math.IsInf(d, 0) || d < 0 || d > 300 {
+			RespondError(w, http.StatusBadRequest, "Invalid audio duration (maximum 300 seconds)")
 			return
 		}
 		durationSec = d

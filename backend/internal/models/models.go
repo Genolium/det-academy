@@ -1121,7 +1121,9 @@ type ContextVariant struct {
 type UserErrorItem struct {
 	ID                   string           `json:"id"`
 	UserID               string           `json:"userId"`
+	QuestionID           string           `json:"questionId,omitempty"`
 	QuestionType         string           `json:"type"`
+	Skill                string           `json:"skill,omitempty"`
 	Prompt               string           `json:"prompt"`
 	UserAnswer           string           `json:"userAnswer"`
 	CorrectAnswer        string           `json:"correctAnswer"`
@@ -1132,6 +1134,9 @@ type UserErrorItem struct {
 	ConsecutiveSuccesses int              `json:"consecutiveSuccesses"`
 	AttemptsCount        int              `json:"attemptsCount"`
 	Mastered             bool             `json:"mastered"`
+	IntervalDays         int              `json:"intervalDays"`
+	EasinessFactor       float64          `json:"easinessFactor"`
+	NextReviewAt         *time.Time       `json:"nextReviewAt,omitempty"`
 	LastReviewedAt       *time.Time       `json:"lastReviewedAt,omitempty"`
 	CreatedAt            time.Time        `json:"createdAt"`
 }
@@ -1148,7 +1153,9 @@ type AdaptivePractice struct {
 }
 
 type SaveErrorRequest struct {
+	QuestionID      string           `json:"questionId,omitempty"`
 	QuestionType    string           `json:"type"`
+	Skill           string           `json:"skill,omitempty"`
 	Prompt          string           `json:"prompt"`
 	UserAnswer      string           `json:"userAnswer"`
 	CorrectAnswer   string           `json:"correctAnswer"`
@@ -1163,14 +1170,17 @@ type RecallErrorRequest struct {
 }
 
 type RecallErrorResponse struct {
-	Success              bool   `json:"success"`
-	ConsecutiveSuccesses int    `json:"consecutiveSuccesses"`
-	Mastered             bool   `json:"mastered"`
-	CorrectAnswer        string `json:"correctAnswer"`
-	Explanation          string `json:"explanation,omitempty"`
-	Message              string `json:"message"`
-	TransferPrompt       string `json:"transferPrompt,omitempty"`
-	TransferHint         string `json:"transferHint,omitempty"`
+	Success              bool       `json:"success"`
+	ConsecutiveSuccesses int        `json:"consecutiveSuccesses"`
+	Mastered             bool       `json:"mastered"`
+	IntervalDays         int        `json:"intervalDays,omitempty"`
+	EasinessFactor       float64    `json:"easinessFactor,omitempty"`
+	NextReviewAt         *time.Time `json:"nextReviewAt,omitempty"`
+	CorrectAnswer        string     `json:"correctAnswer"`
+	Explanation          string     `json:"explanation,omitempty"`
+	Message              string     `json:"message"`
+	TransferPrompt       string     `json:"transferPrompt,omitempty"`
+	TransferHint         string     `json:"transferHint,omitempty"`
 }
 
 type SRSCardProgress struct {

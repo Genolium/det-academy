@@ -81,8 +81,8 @@ func (s *StudyService) GetGoals(ctx context.Context, userID string) (*models.Use
 }
 
 func (s *StudyService) UpdateGoals(ctx context.Context, userID string, req models.UpdateGoalsRequest) (*models.UserGoal, error) {
-	if req.TargetScore < 60 || req.TargetScore > 160 {
-		return nil, errors.New("targetScore must be between 60 and 160")
+	if req.TargetScore < 10 || req.TargetScore > 160 || req.TargetScore%5 != 0 {
+		return nil, errors.New("targetScore must be between 10 and 160 in steps of 5")
 	}
 	if req.DailyMinutes < 15 || req.DailyMinutes > 240 {
 		return nil, errors.New("dailyMinutes must be between 15 and 240")
@@ -569,6 +569,263 @@ func resolveTodayBudgetMinutes(goal *models.UserGoal, now time.Time) int {
 	return goal.DailyMinutes
 }
 
+// GetWeeklyStudyPlan builds a forward-looking 7-day study schedule in the
+// learner's timezone, distributing due SM-2 errors, due vocabulary flashcards,
+// weakest-skill drills, and a weekly mock checkpoint across weekday budgets.
+func (s *StudyService) GetWeeklyStudyPlan(ctx context.Context, userID string) (*models.WeeklyPlanResponse, error) {
+	if userID == "" {
+		return nil, errors.New("authorization required")
+	}
+	goal, err := s.storage.Study().GetGoals(ctx, userID)
+	if err != nil {
+		return nil, ErrGoalsNotConfigured
+	}
+
+	loc := time.UTC
+	tzName := strings.TrimSpace(goal.Timezone)
+	if tzName != "" {
+		if loaded, loadErr := time.LoadLocation(tzName); loadErr == nil {
+			loc = loaded
+		} else {
+			tzName = "UTC"
+		}
+	} else {
+		tzName = "UTC"
+	}
+
+	nowLocal := time.Now().In(loc)
+	todayStart := time.Date(nowLocal.Year(), nowLocal.Month(), nowLocal.Day(), 0, 0, 0, 0, loc)
+
+	userErrors, _ := s.storage.Study().GetErrors(ctx, userID)
+	srsCards, _ := s.storage.Study().GetSRSCards(ctx, userID)
+	analytics, _ := s.GetSkillAnalytics(ctx, userID)
+
+	weakestSkill := "reading"
+	skillRotation := []string{"reading", "listening", "writing", "speaking"}
+	if analytics != nil && analytics.HasData && analytics.WeakestSkill != "" {
+		low := strings.ToLower(analytics.WeakestSkill)
+		switch {
+		case strings.Contains(low, "listening"):
+			weakestSkill = "listening"
+		case strings.Contains(low, "writing"):
+			weakestSkill = "writing"
+		case strings.Contains(low, "speaking"):
+			weakestSkill = "speaking"
+		default:
+			weakestSkill = "reading"
+		}
+		// Put weakest skill first so it gets extra slots during the week.
+		rotated := []string{weakestSkill}
+		for _, sk := range skillRotation {
+			if sk != weakestSkill {
+				rotated = append(rotated, sk)
+			}
+		}
+		skillRotation = rotated
+	}
+
+	// Count due errors per YYYY-MM-DD (overdue errors are scheduled onto day 0).
+	todayISO := todayStart.Format("2006-01-02")
+	dueErrorsByDate := map[string]int{}
+	for _, e := range userErrors {
+		if e.Mastered {
+			continue
+		}
+		if e.NextReviewAt == nil {
+			dueErrorsByDate[todayISO]++
+			continue
+		}
+		dueLocal := e.NextReviewAt.In(loc)
+		dueDate := dueLocal.Format("2006-01-02")
+		if dueDate <= todayISO {
+			dueErrorsByDate[todayISO]++
+		} else {
+			dueErrorsByDate[dueDate]++
+		}
+	}
+
+	// Count due SRS flashcards per YYYY-MM-DD (overdue cards onto day 0).
+	dueSRSByDate := map[string]int{}
+	for _, card := range srsCards {
+		if card.DueDate == "" || card.DueDate <= todayISO {
+			dueSRSByDate[todayISO]++
+		} else {
+			dueSRSByDate[card.DueDate]++
+		}
+	}
+
+	drillForSkill := map[string]struct {
+		title string
+		url   string
+	}{
+		"reading":   {title: "Тренировка Reading (C-Test и выбор слов)", url: "/practice?drill=read-and-complete"},
+		"listening": {title: "Тренировка Listening (аудио-диктант)", url: "/practice?drill=listen-and-type"},
+		"writing":   {title: "Тренировка Writing (эссе и описание фото)", url: "/practice?drill=writing-inspector"},
+		"speaking":  {title: "Тренировка Speaking (устный ответ с таймером)", url: "/practice?drill=speak-about-photo"},
+	}
+
+	days := make([]models.WeeklyPlanDay, 0, 7)
+	weeklyBudget := 0
+	totalPlanned := 0
+	mockScheduled := false
+
+	for offset := 0; offset < 7; offset++ {
+		dayTime := todayStart.AddDate(0, 0, offset)
+		dateISO := dayTime.Format("2006-01-02")
+		weekdayKey := strings.ToLower(dayTime.Weekday().String()[:3])
+
+		budget := goal.DailyMinutes
+		if len(goal.WeekdayMinutes) > 0 {
+			if custom, ok := goal.WeekdayMinutes[weekdayKey]; ok {
+				budget = custom
+			}
+		}
+		if budget < 0 {
+			budget = 0
+		}
+		weeklyBudget += budget
+
+		dueErrs := dueErrorsByDate[dateISO]
+		dueSRS := dueSRSByDate[dateISO]
+		focusSkill := skillRotation[offset%len(skillRotation)]
+		if offset == 0 || offset == 3 {
+			focusSkill = weakestSkill
+		}
+
+		dayTasks := []models.DailyTask{}
+		planned := 0
+
+		if budget == 0 {
+			days = append(days, models.WeeklyPlanDay{
+				Date:           dateISO,
+				Weekday:        weekdayKey,
+				BudgetMinutes:  0,
+				PlannedMinutes: 0,
+				IsRestDay:      true,
+				FocusSkill:     focusSkill,
+				DueErrorsCount: dueErrs,
+				DueSRSCount:    dueSRS,
+				Tasks:          dayTasks,
+			})
+			continue
+		}
+
+		// 1. Due SM-2 errors first
+		if dueErrs > 0 && planned+8 <= budget {
+			dayTasks = append(dayTasks, models.DailyTask{
+				ID:               fmt.Sprintf("week-%s-errors", dateISO),
+				Type:             "error_recall",
+				Title:            fmt.Sprintf("Интервальный повтор ошибок (%d)", dueErrs),
+				Description:      "Закройте ошибки по расписанию SM-2 (2 верных ответа подряд).",
+				ActionURL:        "/dashboard#errors",
+				Count:            dueErrs,
+				Priority:         "HIGH",
+				EstimatedMinutes: 8,
+				Reason:           "Подошла дата интервального повторения из тетради ошибок.",
+			})
+			planned += 8
+		}
+
+		// 2. Due vocabulary SRS cards
+		if dueSRS > 0 && planned+7 <= budget {
+			dayTasks = append(dayTasks, models.DailyTask{
+				ID:               fmt.Sprintf("week-%s-srs", dateISO),
+				Type:             "srs",
+				Title:            fmt.Sprintf("Повторение словаря SRS (%d)", dueSRS),
+				Description:      "Академические карточки, запланированные на этот день.",
+				ActionURL:        "/practice/flashcards",
+				Count:            dueSRS,
+				Priority:         "HIGH",
+				EstimatedMinutes: 7,
+				Reason:           "Поддержание словарного запаса по кривой забывания.",
+			})
+			planned += 7
+		}
+
+		// 3. Weekly mock checkpoint on day 5/6 when budget allows
+		if !mockScheduled && offset >= 5 && budget-planned >= 35 {
+			dayTasks = append(dayTasks, models.DailyTask{
+				ID:               fmt.Sprintf("week-%s-mock", dateISO),
+				Type:             "mock_test",
+				Title:            "Контрольный пробный экзамен DET",
+				Description:      "Проверка прогресса по 4 навыкам и обновление ML-профиля.",
+				ActionURL:        "/test",
+				Priority:         "HIGH",
+				EstimatedMinutes: 35,
+				Reason:           "Еженедельный срез уровня и калибровка прогноза балла.",
+			})
+			planned += 35
+			mockScheduled = true
+		}
+
+		// 4. Primary skill drill fitting remaining time
+		rem := budget - planned
+		if rem >= 10 {
+			drill := drillForSkill[focusSkill]
+			drillMins := rem
+			if drillMins > 20 {
+				drillMins = 20
+			}
+			dayTasks = append(dayTasks, models.DailyTask{
+				ID:               fmt.Sprintf("week-%s-drill", dateISO),
+				Type:             "practice_drill",
+				Title:            drill.title,
+				Description:      "Персональный подбор упражнений с учётом ML-рейтинга.",
+				ActionURL:        drill.url,
+				Priority:         "MEDIUM",
+				EstimatedMinutes: drillMins,
+				Reason:           fmt.Sprintf("Целевой фокус дня: навык %s.", strings.ToUpper(focusSkill[:1])+focusSkill[1:]),
+			})
+			planned += drillMins
+		}
+
+		// 5. Optional theory or second drill if room left
+		if budget-planned >= 10 {
+			extraMins := budget - planned
+			if extraMins > 15 {
+				extraMins = 15
+			}
+			dayTasks = append(dayTasks, models.DailyTask{
+				ID:               fmt.Sprintf("week-%s-theory", dateISO),
+				Type:             "theory",
+				Title:            "Урок стратегии и разбор примеров",
+				Description:      "Закрепление правил и типичных ловушек экзамена.",
+				ActionURL:        "/theory",
+				Priority:         "LOW",
+				EstimatedMinutes: extraMins,
+				Reason:           "Оптимальное использование оставшегося дневного бюджета времени.",
+			})
+			planned += extraMins
+		}
+
+		totalPlanned += planned
+		days = append(days, models.WeeklyPlanDay{
+			Date:           dateISO,
+			Weekday:        weekdayKey,
+			BudgetMinutes:  budget,
+			PlannedMinutes: planned,
+			IsRestDay:      false,
+			FocusSkill:     focusSkill,
+			DueErrorsCount: dueErrs,
+			DueSRSCount:    dueSRS,
+			Tasks:          dayTasks,
+		})
+	}
+
+	return &models.WeeklyPlanResponse{
+		Configured:          true,
+		StartDate:           todayStart.Format("2006-01-02"),
+		EndDate:             todayStart.AddDate(0, 0, 6).Format("2006-01-02"),
+		Timezone:            tzName,
+		TargetScore:         goal.TargetScore,
+		TargetDate:          goal.TargetDate,
+		WeeklyBudgetMinutes: weeklyBudget,
+		TotalPlannedMinutes: totalPlanned,
+		WeakestSkill:        weakestSkill,
+		Days:                days,
+	}, nil
+}
+
 // GetAIUsage aggregates provider calls for the admin dashboard. Prices are
 // configured per million tokens; without prices only token counts are shown.
 func (s *StudyService) GetAIUsage(ctx context.Context, days int) (*models.AIUsageSummary, error) {
@@ -868,10 +1125,33 @@ func (s *StudyService) SaveError(ctx context.Context, userID string, req models.
 		return nil, errors.New("prompt and correctAnswer are required")
 	}
 
+	now := time.Now().UTC()
+	skill := strings.TrimSpace(req.Skill)
+	if skill == "" {
+		skill = MapQuestionTypeToSkill(req.QuestionType)
+	}
+
 	// Deduplicate active identical unmastered errors
 	existing, _ := s.storage.Study().GetErrors(ctx, userID)
-	for _, e := range existing {
+	for i := range existing {
+		e := existing[i]
 		if e.Prompt == req.Prompt && e.CorrectAnswer == req.CorrectAnswer && !e.Mastered {
+			updated := false
+			if e.QuestionID == "" && req.QuestionID != "" {
+				e.QuestionID = req.QuestionID
+				updated = true
+			}
+			if e.Skill == "" && skill != "" {
+				e.Skill = skill
+				updated = true
+			}
+			if e.NextReviewAt == nil {
+				e.NextReviewAt = &now
+				updated = true
+			}
+			if updated {
+				_ = s.storage.Study().SaveError(ctx, &e)
+			}
 			return &e, nil
 		}
 	}
@@ -892,7 +1172,9 @@ func (s *StudyService) SaveError(ctx context.Context, userID string, req models.
 	item := &models.UserErrorItem{
 		ID:                   "err-" + uuid.NewString(),
 		UserID:               userID,
+		QuestionID:           req.QuestionID,
 		QuestionType:         req.QuestionType,
+		Skill:                skill,
 		Prompt:               req.Prompt,
 		UserAnswer:           req.UserAnswer,
 		CorrectAnswer:        req.CorrectAnswer,
@@ -903,7 +1185,10 @@ func (s *StudyService) SaveError(ctx context.Context, userID string, req models.
 		ConsecutiveSuccesses: 0,
 		AttemptsCount:        1,
 		Mastered:             false,
-		CreatedAt:            time.Now(),
+		IntervalDays:         1,
+		EasinessFactor:       2.5,
+		NextReviewAt:         &now,
+		CreatedAt:            now,
 	}
 
 	if err := s.storage.Study().SaveError(ctx, item); err != nil {
@@ -913,23 +1198,70 @@ func (s *StudyService) SaveError(ctx context.Context, userID string, req models.
 	return item, nil
 }
 
+// applyErrorSM2 computes the next SM-2 spaced repetition interval for an error
+// notebook item while keeping the 2-Recall mastery criterion intact.
+func applyErrorSM2(item *models.UserErrorItem, isCorrect bool, now time.Time) {
+	if item.EasinessFactor < 1.3 {
+		item.EasinessFactor = 2.5
+	}
+	if item.IntervalDays < 1 {
+		item.IntervalDays = 1
+	}
+	if isCorrect {
+		q := 4.0
+		if item.ConsecutiveSuccesses >= 2 {
+			q = 5.0
+		}
+		ef := item.EasinessFactor + (0.1 - (5.0-q)*(0.08+(5.0-q)*0.02))
+		if ef < 1.3 {
+			ef = 1.3
+		}
+		item.EasinessFactor = math.Round(ef*100) / 100
+		switch {
+		case item.ConsecutiveSuccesses <= 1:
+			item.IntervalDays = 1
+		case item.ConsecutiveSuccesses == 2:
+			item.IntervalDays = 6
+		default:
+			next := int(math.Round(float64(item.IntervalDays) * item.EasinessFactor))
+			if next < 6 {
+				next = 6
+			}
+			item.IntervalDays = next
+		}
+	} else {
+		ef := item.EasinessFactor - 0.2
+		if ef < 1.3 {
+			ef = 1.3
+		}
+		item.EasinessFactor = math.Round(ef*100) / 100
+		item.IntervalDays = 1
+	}
+	nextReview := now.AddDate(0, 0, item.IntervalDays)
+	item.NextReviewAt = &nextReview
+}
+
 func (s *StudyService) RecallError(ctx context.Context, userID, errorID, answer string) (*models.RecallErrorResponse, error) {
 	item, err := s.storage.Study().GetErrorByID(ctx, userID, errorID)
 	if err != nil {
 		return nil, errors.New("error item not found")
 	}
 	humanizeStoredError(item)
+	if item.Skill == "" {
+		item.Skill = MapQuestionTypeToSkill(item.QuestionType)
+	}
 
 	cleanAnswer := normalizeRecallAnswer(answer)
 	cleanCorrect := normalizeRecallAnswer(item.CorrectAnswer)
 
 	isCorrect := cleanAnswer != "" && cleanAnswer == cleanCorrect
-	now := time.Now()
+	now := time.Now().UTC()
 	item.LastReviewedAt = &now
 	item.AttemptsCount++
 
 	if isCorrect {
 		item.ConsecutiveSuccesses++
+		applyErrorSM2(item, true, now)
 		if item.ConsecutiveSuccesses >= 2 {
 			item.Mastered = true
 			if err := s.storage.Study().SaveError(ctx, item); err != nil {
@@ -939,9 +1271,12 @@ func (s *StudyService) RecallError(ctx context.Context, userID, errorID, answer 
 				Success:              true,
 				ConsecutiveSuccesses: item.ConsecutiveSuccesses,
 				Mastered:             true,
+				IntervalDays:         item.IntervalDays,
+				EasinessFactor:       item.EasinessFactor,
+				NextReviewAt:         item.NextReviewAt,
 				CorrectAnswer:        item.CorrectAnswer,
 				Explanation:          item.Explanation,
-				Message:              "Отлично! Ошибка успешно усвоена (2 верных повторения подряд).",
+				Message:              fmt.Sprintf("Отлично! Ошибка успешно усвоена (2 верных повторения подряд). Следующее контрольное повторение через %d дн.", item.IntervalDays),
 			}, nil
 		}
 
@@ -962,6 +1297,9 @@ func (s *StudyService) RecallError(ctx context.Context, userID, errorID, answer 
 			Success:              true,
 			ConsecutiveSuccesses: item.ConsecutiveSuccesses,
 			Mastered:             false,
+			IntervalDays:         item.IntervalDays,
+			EasinessFactor:       item.EasinessFactor,
+			NextReviewAt:         item.NextReviewAt,
 			CorrectAnswer:        item.CorrectAnswer,
 			Explanation:          item.Explanation,
 			TransferPrompt:       transferPrompt,
@@ -970,9 +1308,10 @@ func (s *StudyService) RecallError(ctx context.Context, userID, errorID, answer 
 		}, nil
 	}
 
-	// Incorrect answer: reset consecutive successes to 0
+	// Incorrect answer: reset consecutive successes to 0 and SM-2 interval to 1 day
 	item.ConsecutiveSuccesses = 0
 	item.Mastered = false
+	applyErrorSM2(item, false, now)
 	if err := s.storage.Study().SaveError(ctx, item); err != nil {
 		return nil, err
 	}
@@ -981,9 +1320,12 @@ func (s *StudyService) RecallError(ctx context.Context, userID, errorID, answer 
 		Success:              false,
 		ConsecutiveSuccesses: 0,
 		Mastered:             false,
+		IntervalDays:         item.IntervalDays,
+		EasinessFactor:       item.EasinessFactor,
+		NextReviewAt:         item.NextReviewAt,
 		CorrectAnswer:        item.CorrectAnswer,
 		Explanation:          item.Explanation,
-		Message:              fmt.Sprintf("Неверно. Правильный ответ: %s", item.CorrectAnswer),
+		Message:              fmt.Sprintf("Неверно. Правильный ответ: %s. Повтор запланирован на завтра.", item.CorrectAnswer),
 	}, nil
 }
 
@@ -2033,7 +2375,9 @@ func (s *StudyService) RecordPracticeAttempt(ctx context.Context, userID, assign
 					correctText = "Check correct solution"
 				}
 				_, _ = s.SaveError(ctx, userID, models.SaveErrorRequest{
+					QuestionID:    asgn.QuestionID,
 					QuestionType:  asgn.QuestionType,
+					Skill:         skill,
 					Prompt:        promptText,
 					UserAnswer:    humanizeAnswer(asgn.QuestionType, userResponse),
 					CorrectAnswer: correctText,

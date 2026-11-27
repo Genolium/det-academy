@@ -54,7 +54,7 @@ func TestWave1AUploadAudioValidation(t *testing.T) {
 
 	// Invalid duration values
 	validWebM := []byte("\x1a\x45\xdf\xa3valid-webm-header")
-	for _, badDur := range []string{"NaN", "-5", "999"} {
+	for _, badDur := range []string{"NaN", "-5", "301", "999"} {
 		dw := uploadCustomAudio(t, r, token, sessionID, ids[0], badDur, validWebM)
 		if dw.Code != http.StatusBadRequest {
 			t.Fatalf("durationSec=%q must return 400, got %d: %s", badDur, dw.Code, dw.Body.String())

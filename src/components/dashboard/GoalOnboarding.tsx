@@ -5,8 +5,9 @@ import { Target, CalendarDays, Clock, ArrowRight } from 'lucide-react';
 import { useProgressStore } from '@/store/useProgressStore';
 import { useSettingsStore } from '@/store/useSettingsStore';
 
-const MIN_SCORE = 60;
+const MIN_SCORE = 10;
 const MAX_SCORE = 160;
+const SCORE_STEP = 5;
 
 /**
  * Shown until the student chooses a target. The product never invents a target
@@ -43,8 +44,12 @@ export const GoalOnboarding: React.FC = () => {
     setError(null);
 
     const score = Number(targetScore);
-    if (!Number.isFinite(score) || score < MIN_SCORE || score > MAX_SCORE) {
-      setError(ru ? `Целевой балл должен быть от ${MIN_SCORE} до ${MAX_SCORE}.` : `Target score must be between ${MIN_SCORE} and ${MAX_SCORE}.`);
+    if (!Number.isFinite(score) || score < MIN_SCORE || score > MAX_SCORE || score % SCORE_STEP !== 0) {
+      setError(
+        ru
+          ? `Целевой балл должен быть от ${MIN_SCORE} до ${MAX_SCORE} с шагом ${SCORE_STEP}.`
+          : `Target score must be between ${MIN_SCORE} and ${MAX_SCORE} in steps of ${SCORE_STEP}.`
+      );
       return;
     }
     if (!targetDate) {

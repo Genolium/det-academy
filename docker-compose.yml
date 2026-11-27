@@ -137,6 +137,7 @@ services:
       MEDIA_OBJECT_ROOT: "${MEDIA_OBJECT_ROOT:-}"
       DB_CONNECT_TIMEOUT: "${DB_CONNECT_TIMEOUT:-10s}"
       AI_EVAL_WORKERS: "${AI_EVAL_WORKERS:-3}"
+      RECOMMENDER_HTTP_URL: "${RECOMMENDER_HTTP_URL:-}"
       TRUSTED_PROXY_CIDRS: "${TRUSTED_PROXY_CIDRS:-127.0.0.1/32,172.16.0.0/12}"
     volumes:
       - media_data:/data/media
@@ -236,6 +237,30 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+    networks:
+      - det-network
+
+  recommender:
+    profiles: ["ml"]
+    build:
+      context: .
+      dockerfile: ml/Dockerfile
+    container_name: det-recommender
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    logging: *default-logging
+    mem_limit: 512m
+    cpus: 1.0
+    ports:
+      - "127.0.0.1:18090:8090"
+    environment:
+      MODEL_ARTIFACT_PATH: "/app/artifacts/model_v1.json"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health', timeout=2)"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
     networks:
       - det-network
 

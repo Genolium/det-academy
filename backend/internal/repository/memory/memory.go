@@ -64,6 +64,8 @@ type MemoryStorage struct {
 	skillMastery        map[string]map[string]*models.UserSkillMastery // userID -> skill -> mastery
 	dailyLimits         map[string]int                                 // "scope|subject|YYYY-MM-DD" -> used
 	rateLimits          map[string]int                                 // "bucket|subject|unix" -> used
+	recommendationLogs  map[string][]models.RecommendationLog          // userID -> logs
+	recommendationOut   map[string]map[string]float64                  // logID -> questionID -> score
 	sessionLockMu       sync.Mutex
 	sessionLocks        map[string]*sync.Mutex
 }
@@ -110,6 +112,8 @@ func New() *MemoryStorage {
 		skillMastery:        make(map[string]map[string]*models.UserSkillMastery),
 		dailyLimits:         make(map[string]int),
 		rateLimits:          make(map[string]int),
+		recommendationLogs:  make(map[string][]models.RecommendationLog),
+		recommendationOut:   make(map[string]map[string]float64),
 		sessionLocks:        make(map[string]*sync.Mutex),
 	}
 	s.seedDefaultData()

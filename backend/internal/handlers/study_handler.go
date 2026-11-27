@@ -101,6 +101,27 @@ func (h *StudyHandler) GetStudyPlan(w http.ResponseWriter, r *http.Request) {
 	RespondJSON(w, http.StatusOK, plan)
 }
 
+func (h *StudyHandler) GetWeeklyStudyPlan(w http.ResponseWriter, r *http.Request) {
+	userID := GetUserIDFromContext(r.Context())
+	if userID == "" {
+		RespondError(w, http.StatusUnauthorized, "authorization required")
+		return
+	}
+
+	plan, err := h.studyService.GetWeeklyStudyPlan(r.Context(), userID)
+	if err != nil {
+		if errors.Is(err, service.ErrGoalsNotConfigured) {
+			RespondJSON(w, http.StatusOK, models.WeeklyPlanResponse{Configured: false, Days: []models.WeeklyPlanDay{}})
+			return
+		}
+		log.Printf("[Study] get weekly study plan error: %v", err)
+		RespondError(w, http.StatusInternalServerError, "failed to load weekly study plan")
+		return
+	}
+
+	RespondJSON(w, http.StatusOK, plan)
+}
+
 // --- Skill Analytics ---
 
 func (h *StudyHandler) GetSkillAnalytics(w http.ResponseWriter, r *http.Request) {

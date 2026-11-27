@@ -23,6 +23,7 @@ import (
 	"det-academy-backend/internal/repository/memory"
 	"det-academy-backend/internal/repository/postgres"
 	"det-academy-backend/internal/service"
+	"det-academy-backend/internal/service/recommender"
 
 	"github.com/go-chi/chi/v5"
 	chiMiddleware "github.com/go-chi/chi/v5/middleware"
@@ -227,6 +228,8 @@ func main() {
 	vocabularyHandler := handlers.NewVocabularyHandler(vocabularyService)
 	cohortService := service.NewCohortService(store)
 	cohortHandler := handlers.NewCohortHandler(cohortService)
+	recommenderService := recommender.NewService(store, os.Getenv("RECOMMENDER_HTTP_URL"))
+	recommendationHandler := handlers.NewRecommendationHandler(recommenderService)
 
 	mediaUploadDir := os.Getenv("MEDIA_UPLOAD_DIR")
 	if mediaUploadDir == "" {
@@ -279,7 +282,7 @@ func main() {
 	r.Use(observability.Middleware)
 	r.Use(handlers.MetricsMiddleware)
 	r.Use(handlers.ClientIdentityMiddleware(limitGuard))
-	r.Use(handlers.BodySizeLimitMiddleware(1<<20, 30<<20))
+	r.Use(handlers.BodySizeLimitMiddleware(1<<20, 16<<20))
 	r.Use(func(next http.Handler) http.Handler {
 		withTimeout := chiMiddleware.Timeout(60 * time.Second)(next)
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -368,8 +371,12 @@ func main() {
 			r.Get("/goals", studyHandler.GetGoals)
 			r.Put("/goals", studyHandler.UpdateGoals)
 			r.Get("/plan", studyHandler.GetStudyPlan)
+			r.Get("/plan/weekly", studyHandler.GetWeeklyStudyPlan)
 			r.Get("/report/weekly", studyHandler.GetWeeklyReport)
 			r.Post("/plan/tasks/{id}/complete", studyHandler.CompletePlanTask)
+			r.Get("/recommendations", recommendationHandler.GetRecommendations)
+			r.Get("/recommendations/history", recommendationHandler.GetRecommendationHistory)
+			r.Post("/recommendations/outcome", recommendationHandler.RecordRecommendationOutcome)
 			r.Get("/analytics/skills", studyHandler.GetSkillAnalytics)
 			r.Get("/errors", studyHandler.GetErrors)
 			r.Post("/errors", studyHandler.SaveError)

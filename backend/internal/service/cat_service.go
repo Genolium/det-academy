@@ -1127,22 +1127,28 @@ func (s *CATService) recordMistake(ctx context.Context, userID string, question 
 		return
 	}
 	userAnswer := truncateUTF8(strings.TrimSpace(string(req.UserResponse)), 1000)
+	now := time.Now().UTC()
 	existing, _ := s.studyRepo.GetErrors(ctx, userID)
 	for index := range existing {
 		item := &existing[index]
 		if item.Prompt == prompt && item.CorrectAnswer == correct && !item.Mastered {
 			item.UserAnswer = userAnswer
+			item.QuestionID = question.ID
+			item.Skill = MapQuestionTypeToSkill(question.Type)
 			item.AttemptsCount++
 			item.ConsecutiveSuccesses = 0
+			item.IntervalDays = 1
+			item.NextReviewAt = &now
 			_ = s.studyRepo.SaveError(ctx, item)
 			return
 		}
 	}
-	now := time.Now().UTC()
 	_ = s.studyRepo.SaveError(ctx, &models.UserErrorItem{
 		ID:                   "err-" + uuid.NewString(),
 		UserID:               userID,
+		QuestionID:           question.ID,
 		QuestionType:         question.Type,
+		Skill:                MapQuestionTypeToSkill(question.Type),
 		Prompt:               prompt,
 		UserAnswer:           userAnswer,
 		CorrectAnswer:        correct,
@@ -1150,6 +1156,9 @@ func (s *CATService) recordMistake(ctx context.Context, userID string, question 
 		ConsecutiveSuccesses: 0,
 		AttemptsCount:        1,
 		Mastered:             false,
+		IntervalDays:         1,
+		EasinessFactor:       2.5,
+		NextReviewAt:         &now,
 		CreatedAt:            now,
 	})
 }

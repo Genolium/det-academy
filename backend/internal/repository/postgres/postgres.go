@@ -35,6 +35,7 @@ type PostgresStorage struct {
 	analytics         *AnalyticsRepo
 	calibration       *CalibrationRepo
 	cohorts           *CohortRepo
+	recommendations   *RecommendationRepo
 }
 
 func New(dbURL string) (*PostgresStorage, error) {
@@ -70,6 +71,7 @@ func New(dbURL string) (*PostgresStorage, error) {
 		analytics:         &AnalyticsRepo{db: db},
 		calibration:       &CalibrationRepo{db: db},
 		cohorts:           &CohortRepo{db: db},
+		recommendations:   &RecommendationRepo{db: db},
 	}
 
 	return s, nil
@@ -1799,13 +1801,21 @@ func (r *StudyRepo) RemoveShortlistItem(ctx context.Context, userID, institution
 
 func (r *StudyRepo) GetErrors(ctx context.Context, userID string) ([]models.UserErrorItem, error) {
 	query := `
-		SELECT id, user_id, question_type, prompt, user_answer, correct_answer,
+		SELECT id, user_id,
+		       COALESCE(question_id, ''),
+		       question_type,
+		       COALESCE(skill, ''),
+		       prompt, user_answer, correct_answer,
 		       COALESCE(explanation, ''),
 		       COALESCE(error_category, 'general'),
 		       COALESCE(error_rule, ''),
 		       COALESCE(context_variants, '[]'::jsonb),
 		       consecutive_successes, attempts_count,
-		       mastered, last_reviewed_at, created_at
+		       mastered,
+		       COALESCE(interval_days, 1),
+		       COALESCE(easiness_factor, 2.5),
+		       next_review_at,
+		       last_reviewed_at, created_at
 		FROM user_errors
 		WHERE user_id = $1
 		ORDER BY created_at DESC
@@ -1821,10 +1831,12 @@ func (r *StudyRepo) GetErrors(ctx context.Context, userID string) ([]models.User
 		var item models.UserErrorItem
 		var variantsBytes []byte
 		if err := rows.Scan(
-			&item.ID, &item.UserID, &item.QuestionType, &item.Prompt, &item.UserAnswer, &item.CorrectAnswer,
+			&item.ID, &item.UserID, &item.QuestionID, &item.QuestionType, &item.Skill,
+			&item.Prompt, &item.UserAnswer, &item.CorrectAnswer,
 			&item.Explanation, &item.ErrorCategory, &item.ErrorRule, &variantsBytes,
 			&item.ConsecutiveSuccesses, &item.AttemptsCount,
-			&item.Mastered, &item.LastReviewedAt, &item.CreatedAt,
+			&item.Mastered, &item.IntervalDays, &item.EasinessFactor, &item.NextReviewAt,
+			&item.LastReviewedAt, &item.CreatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1839,23 +1851,33 @@ func (r *StudyRepo) GetErrors(ctx context.Context, userID string) ([]models.User
 
 func (r *StudyRepo) GetErrorByID(ctx context.Context, userID, errorID string) (*models.UserErrorItem, error) {
 	query := `
-		SELECT id, user_id, question_type, prompt, user_answer, correct_answer,
+		SELECT id, user_id,
+		       COALESCE(question_id, ''),
+		       question_type,
+		       COALESCE(skill, ''),
+		       prompt, user_answer, correct_answer,
 		       COALESCE(explanation, ''),
 		       COALESCE(error_category, 'general'),
 		       COALESCE(error_rule, ''),
 		       COALESCE(context_variants, '[]'::jsonb),
 		       consecutive_successes, attempts_count,
-		       mastered, last_reviewed_at, created_at
+		       mastered,
+		       COALESCE(interval_days, 1),
+		       COALESCE(easiness_factor, 2.5),
+		       next_review_at,
+		       last_reviewed_at, created_at
 		FROM user_errors
 		WHERE user_id = $1 AND id = $2
 	`
 	var item models.UserErrorItem
 	var variantsBytes []byte
 	err := execer(ctx, r.db).QueryRowContext(ctx, query, userID, errorID).Scan(
-		&item.ID, &item.UserID, &item.QuestionType, &item.Prompt, &item.UserAnswer, &item.CorrectAnswer,
+		&item.ID, &item.UserID, &item.QuestionID, &item.QuestionType, &item.Skill,
+		&item.Prompt, &item.UserAnswer, &item.CorrectAnswer,
 		&item.Explanation, &item.ErrorCategory, &item.ErrorRule, &variantsBytes,
 		&item.ConsecutiveSuccesses, &item.AttemptsCount,
-		&item.Mastered, &item.LastReviewedAt, &item.CreatedAt,
+		&item.Mastered, &item.IntervalDays, &item.EasinessFactor, &item.NextReviewAt,
+		&item.LastReviewedAt, &item.CreatedAt,
 	)
 	if err != nil {
 		return nil, err
@@ -1876,17 +1898,32 @@ func (r *StudyRepo) SaveError(ctx context.Context, item *models.UserErrorItem) e
 	if category == "" {
 		category = "general"
 	}
+	intervalDays := item.IntervalDays
+	if intervalDays < 1 {
+		intervalDays = 1
+	}
+	ef := item.EasinessFactor
+	if ef < 1.3 {
+		ef = 2.5
+	}
 	query := `
 		INSERT INTO user_errors (
-			id, user_id, question_type, prompt, user_answer, correct_answer,
+			id, user_id, question_id, question_type, skill, prompt, user_answer, correct_answer,
 			explanation, error_category, error_rule, context_variants,
-			consecutive_successes, attempts_count, mastered, last_reviewed_at, created_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+			consecutive_successes, attempts_count, mastered,
+			interval_days, easiness_factor, next_review_at,
+			last_reviewed_at, created_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
 		ON CONFLICT (id) DO UPDATE SET
+			question_id = COALESCE(NULLIF(EXCLUDED.question_id, ''), user_errors.question_id),
+			skill = COALESCE(NULLIF(EXCLUDED.skill, ''), user_errors.skill),
 			user_answer = EXCLUDED.user_answer,
 			consecutive_successes = EXCLUDED.consecutive_successes,
 			attempts_count = EXCLUDED.attempts_count,
 			mastered = EXCLUDED.mastered,
+			interval_days = EXCLUDED.interval_days,
+			easiness_factor = EXCLUDED.easiness_factor,
+			next_review_at = EXCLUDED.next_review_at,
 			error_category = EXCLUDED.error_category,
 			error_rule = EXCLUDED.error_rule,
 			context_variants = EXCLUDED.context_variants,
@@ -1894,9 +1931,12 @@ func (r *StudyRepo) SaveError(ctx context.Context, item *models.UserErrorItem) e
 		WHERE user_errors.user_id = EXCLUDED.user_id
 	`
 	_, err = execer(ctx, r.db).ExecContext(ctx, query,
-		item.ID, item.UserID, item.QuestionType, item.Prompt, item.UserAnswer, item.CorrectAnswer,
+		item.ID, item.UserID, item.QuestionID, item.QuestionType, item.Skill,
+		item.Prompt, item.UserAnswer, item.CorrectAnswer,
 		item.Explanation, category, item.ErrorRule, variantsBytes,
-		item.ConsecutiveSuccesses, item.AttemptsCount, item.Mastered, item.LastReviewedAt, item.CreatedAt,
+		item.ConsecutiveSuccesses, item.AttemptsCount, item.Mastered,
+		intervalDays, ef, item.NextReviewAt,
+		item.LastReviewedAt, item.CreatedAt,
 	)
 	return err
 }

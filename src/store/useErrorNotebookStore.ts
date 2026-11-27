@@ -6,7 +6,9 @@ export type ErrorType = 'C_TEST' | 'LISTEN_TYPE' | 'READ_SELECT' | 'FILL_BLANKS'
 
 export interface ErrorItem {
   id: string;
+  questionId?: string;
   type: ErrorType;
+  skill?: string;
   prompt: string;
   userAnswer: string;
   correctAnswer: string;
@@ -18,6 +20,9 @@ export interface ErrorItem {
   consecutiveSuccesses: number;
   attemptsCount: number;
   mastered: boolean;
+  intervalDays?: number;
+  easinessFactor?: number;
+  nextReviewAt?: string;
   lastReviewedAt?: string;
   /** True when the item exists only in the browser and still needs a server save. */
   pendingSync?: boolean;
@@ -106,7 +111,9 @@ const persist = (items: ErrorItem[], userId?: string | null) => {
 
 const mapServerItem = (item: BackendErrorItem): ErrorItem => ({
   id: item.id,
+  questionId: item.questionId,
   type: normalizeErrorType(item.type),
+  skill: item.skill,
   prompt: item.prompt,
   userAnswer: item.userAnswer,
   correctAnswer: item.correctAnswer,
@@ -117,6 +124,9 @@ const mapServerItem = (item: BackendErrorItem): ErrorItem => ({
   consecutiveSuccesses: item.consecutiveSuccesses || 0,
   attemptsCount: item.attemptsCount || 1,
   mastered: Boolean(item.mastered),
+  intervalDays: item.intervalDays ?? 1,
+  easinessFactor: item.easinessFactor ?? 2.5,
+  nextReviewAt: item.nextReviewAt,
   timestamp: item.createdAt || new Date().toISOString(),
   lastReviewedAt: item.lastReviewedAt,
 });
@@ -428,6 +438,9 @@ export const useErrorNotebookStore = create<ErrorNotebookState>((set, get) => ({
                   ...item,
                   consecutiveSuccesses: resp.consecutiveSuccesses,
                   mastered: resp.mastered,
+                  intervalDays: resp.intervalDays ?? item.intervalDays,
+                  easinessFactor: resp.easinessFactor ?? item.easinessFactor,
+                  nextReviewAt: resp.nextReviewAt ?? item.nextReviewAt,
                   attemptsCount: item.attemptsCount + 1,
                   lastReviewedAt: new Date().toISOString(),
                 }

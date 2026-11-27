@@ -19,7 +19,7 @@ export const ErrorNotebookWidget: React.FC = () => {
   const { errors, recallError, removeError, clearAll } = useErrorNotebookStore();
   const { locale } = useSettingsStore();
   const ru = locale === 'ru';
-  const [filter, setFilter] = useState<'all' | 'unmastered' | 'mastered'>('unmastered');
+  const [filter, setFilter] = useState<'all' | 'due' | 'unmastered' | 'mastered'>('unmastered');
   const [activeDrillId, setActiveDrillId] = useState<string | null>(null);
   const [drillAnswer, setDrillAnswer] = useState<string>('');
   const [drillFeedback, setDrillFeedback] = useState<{
@@ -37,12 +37,20 @@ export const ErrorNotebookWidget: React.FC = () => {
     };
   }, []);
 
+  const isDueForReview = (item: ErrorItem) => {
+    if (item.mastered) return false;
+    if (!item.nextReviewAt) return true;
+    return new Date(item.nextReviewAt).getTime() <= Date.now();
+  };
+
   const filteredErrors = errors.filter((item) => {
+    if (filter === 'due') return isDueForReview(item);
     if (filter === 'unmastered') return !item.mastered;
     if (filter === 'mastered') return item.mastered;
     return true;
   });
 
+  const dueCount = errors.filter(isDueForReview).length;
   const activeCount = errors.filter((e) => !e.mastered).length;
   const masteredCount = errors.filter((e) => e.mastered).length;
 
@@ -122,7 +130,17 @@ export const ErrorNotebookWidget: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2">
-          <div className="flex bg-neutral-900 border border-neutral-800 rounded-xl p-1 text-[11px] font-bold">
+          <div className="flex bg-neutral-900 border border-neutral-800 rounded-xl p-1 text-[11px] font-bold flex-wrap">
+            <button
+              onClick={() => setFilter('due')}
+              className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${
+                filter === 'due'
+                  ? 'bg-[#D2F544] text-[#0C2418]'
+                  : 'text-neutral-400 hover:text-white'
+              }`}
+            >
+              {ru ? 'На сегодня' : 'Due today'} ({dueCount})
+            </button>
             <button
               onClick={() => setFilter('unmastered')}
               className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${
@@ -228,14 +246,33 @@ export const ErrorNotebookWidget: React.FC = () => {
               >
                 <div>
                   <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider mb-1.5">
-                    <span className="text-amber-400 font-mono">{err.type}</span>
+                    <span className="text-amber-400 font-mono">
+                      {err.type}
+                      {err.skill ? ` · ${err.skill}` : ''}
+                    </span>
                     <div className="flex items-center gap-2">
+                      {err.nextReviewAt && !err.mastered && (
+                        <span
+                          className={`px-1.5 py-0.5 rounded border text-[9px] font-bold ${
+                            isDueForReview(err)
+                              ? 'bg-[#D2F544]/15 text-[#D2F544] border-[#D2F544]/35'
+                              : 'bg-neutral-800 text-neutral-300 border-neutral-700'
+                          }`}
+                        >
+                          {isDueForReview(err)
+                            ? ru
+                              ? 'Повтор сегодня'
+                              : 'Due today'
+                            : `${ru ? 'Повтор' : 'Next'}: ${new Date(err.nextReviewAt).toLocaleDateString(ru ? 'ru-RU' : 'en-US')}`}
+                        </span>
+                      )}
+                      {err.intervalDays && err.intervalDays > 0 && (
+                        <span className="text-neutral-500">
+                          SM-2: {err.intervalDays}{ru ? 'д' : 'd'}
+                        </span>
+                      )}
                       <span className="text-neutral-500">
                         {ru ? 'Попыток' : 'Attempts'}: {err.attemptsCount}
-                      </span>
-                      <span className="text-neutral-600">•</span>
-                      <span className="text-neutral-500">
-                        {new Date(err.timestamp).toLocaleDateString('ru-RU')}
                       </span>
                     </div>
                   </div>

@@ -16,6 +16,7 @@ import { useErrorNotebookStore, ErrorItem, errorTypeLabel } from '@/store/useErr
 import { useAuthStore } from '@/store/useAuthStore';
 import { useSettingsStore } from '@/store/useSettingsStore';
 import { AuthRequiredGuard } from '@/components/auth/AuthRequiredGuard';
+import { RecommendationsPanel } from '@/components/dashboard/RecommendationsPanel';
 
 interface RecallFeedback {
   success: boolean;
@@ -299,6 +300,10 @@ function AdaptivePracticeContent() {
             {ru ? 'Усвоено в этой сессии' : 'Mastered in this session'}: {masteredHere.length}
           </p>
         ) : null}
+
+        <div className="mt-8">
+          <RecommendationsPanel />
+        </div>
       </div>
     </div>
   );

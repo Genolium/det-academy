@@ -454,7 +454,9 @@ export interface ContextVariant {
 export interface UserErrorItem {
   id: string;
   userId: string;
+  questionId?: string;
   type: string;
+  skill?: string;
   prompt: string;
   userAnswer: string;
   correctAnswer: string;
@@ -465,6 +467,9 @@ export interface UserErrorItem {
   consecutiveSuccesses: number;
   attemptsCount: number;
   mastered: boolean;
+  intervalDays?: number;
+  easinessFactor?: number;
+  nextReviewAt?: string;
   lastReviewedAt?: string;
   createdAt: string;
 }
@@ -484,11 +489,76 @@ export interface RecallErrorResponse {
   success: boolean;
   consecutiveSuccesses: number;
   mastered: boolean;
+  intervalDays?: number;
+  easinessFactor?: number;
+  nextReviewAt?: string;
   correctAnswer: string;
   explanation?: string;
   message: string;
   transferPrompt?: string;
   transferHint?: string;
+}
+
+export interface RecommendedExercise {
+  rank: number;
+  questionId: string;
+  questionType: string;
+  skill: string;
+  difficultyBand: string;
+  title: string;
+  estimatedMinutes: number;
+  score: number;
+  reason: string;
+  topSignals?: string[];
+  actionUrl: string;
+}
+
+export interface RecommendationResponse {
+  recommendationLogId: string;
+  mode: 'ml_embedded' | 'ml_http' | 'baseline_cold_start' | 'baseline_fallback' | 'baseline_requested' | string;
+  algorithmVersion: string;
+  isColdStart: boolean;
+  fallbackReason?: string;
+  historyCount: number;
+  coldStartThreshold: number;
+  generatedAt: string;
+  items: RecommendedExercise[];
+}
+
+export interface RecommendationLogItem {
+  id: string;
+  userId: string;
+  mode: string;
+  algorithmVersion: string;
+  fallbackReason?: string;
+  featuresSummary?: Record<string, number>;
+  recommendedItems: RecommendedExercise[];
+  createdAt: string;
+}
+
+export interface WeeklyPlanDay {
+  date: string;
+  weekday: string;
+  budgetMinutes: number;
+  plannedMinutes: number;
+  isRestDay: boolean;
+  focusSkill: string;
+  dueErrorsCount: number;
+  dueSrsCount: number;
+  tasks: DailyTask[];
+}
+
+export interface WeeklyPlanResponse {
+  configured: boolean;
+  startDate: string;
+  endDate: string;
+  timezone: string;
+  targetScore: number;
+  targetDate: string;
+  weeklyBudgetMinutes: number;
+  totalPlannedMinutes: number;
+  weakestSkill: string;
+  days: WeeklyPlanDay[];
 }
 
 export interface SRSCardProgress {
@@ -1851,6 +1921,40 @@ class ApiClient {
   async getAdaptivePractice(): Promise<AdaptivePractice> {
     const res = await this.authFetch(`${API_BASE_URL}/api/v1/user/practice/adaptive`);
     if (!res.ok) throw new ApiError('Failed to build adaptive practice', res.status);
+    return res.json();
+  }
+
+  async getRecommendations(limit = 10, mode: 'auto' | 'baseline' = 'auto'): Promise<RecommendationResponse> {
+    const params = new URLSearchParams({ limit: String(limit), mode });
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/user/recommendations?${params.toString()}`);
+    if (!res.ok) throw new ApiError('Failed to load exercise recommendations', res.status);
+    return res.json();
+  }
+
+  async getRecommendationHistory(limit = 10): Promise<{ items: RecommendationLogItem[] }> {
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/user/recommendations/history?limit=${limit}`);
+    if (!res.ok) throw new ApiError('Failed to load recommendation history', res.status);
+    return res.json();
+  }
+
+  async recordRecommendationOutcome(payload: {
+    recommendationLogId: string;
+    questionId: string;
+    isCorrect: boolean;
+    score: number;
+  }): Promise<{ status: string }> {
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/user/recommendations/outcome`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw new ApiError('Failed to record recommendation outcome', res.status);
+    return res.json();
+  }
+
+  async getWeeklyStudyPlan(): Promise<WeeklyPlanResponse> {
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/user/plan/weekly`);
+    if (!res.ok) throw new ApiError('Failed to load weekly study plan', res.status);
     return res.json();
   }
 

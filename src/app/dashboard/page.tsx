@@ -9,6 +9,8 @@ import { theoryIndex } from '@/data/theoryIndex';
 import { SkillRadarChart } from '@/components/dashboard/SkillRadarChart';
 import { ErrorNotebookWidget } from '@/components/dashboard/ErrorNotebookWidget';
 import { WeeklyReportCard } from '@/components/dashboard/WeeklyReportCard';
+import { WeeklyStudyPlanCard } from '@/components/dashboard/WeeklyStudyPlanCard';
+import { RecommendationsPanel } from '@/components/dashboard/RecommendationsPanel';
 import { EmailVerificationBanner } from '@/components/dashboard/EmailVerificationBanner';
 import { GoalOnboarding } from '@/components/dashboard/GoalOnboarding';
 import { GuidedSessionRunner } from '@/components/dashboard/GuidedSessionRunner';
@@ -665,6 +667,12 @@ function DashboardContent() {
         {user && user.emailVerified === false && (
           <EmailVerificationBanner email={user.email} />
         )}
+
+        {/* ML-ranked Top-10 Exercise Recommendations */}
+        <RecommendationsPanel />
+
+        {/* 7-Day Forward Weekly Study Plan */}
+        <WeeklyStudyPlanCard />
 
         {/* Weekly report */}
         <WeeklyReportCard />

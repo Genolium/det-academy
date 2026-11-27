@@ -285,6 +285,12 @@ type CohortRepository interface {
 	ListStudentCohorts(ctx context.Context, studentID string) ([]models.StudentCohortView, error)
 }
 
+type RecommendationRepository interface {
+	LogRecommendation(ctx context.Context, entry *models.RecommendationLog) error
+	ListRecommendationLogs(ctx context.Context, userID string, limit int) ([]models.RecommendationLog, error)
+	RecordRecommendationOutcome(ctx context.Context, logID, userID, questionID string, isCorrect bool, score float64) error
+}
+
 type Storage interface {
 	Users() UserRepository
 	Theory() TheoryRepository
@@ -301,6 +307,7 @@ type Storage interface {
 	Analytics() AnalyticsRepository
 	Calibration() CalibrationRepository
 	Cohorts() CohortRepository
+	Recommendations() RecommendationRepository
 	Ping(ctx context.Context) error
 	Close() error
 }

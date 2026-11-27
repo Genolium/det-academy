@@ -61,9 +61,14 @@ func TestGoalsMustBeChosenByTheUser(t *testing.T) {
 
 	// Invalid input is rejected instead of being replaced with defaults.
 	if _, err := study.UpdateGoals(context.Background(), userID, models.UpdateGoalsRequest{
-		TargetScore: 10, TargetDate: "2027-01-01", DailyMinutes: 45,
+		TargetScore: 5, TargetDate: "2027-01-01", DailyMinutes: 45,
 	}); err == nil {
 		t.Fatal("an out-of-range target score must be rejected")
+	}
+	if _, err := study.UpdateGoals(context.Background(), userID, models.UpdateGoalsRequest{
+		TargetScore: 123, TargetDate: "2027-01-01", DailyMinutes: 45,
+	}); err == nil {
+		t.Fatal("a target score not divisible by 5 must be rejected")
 	}
 	if _, err := study.UpdateGoals(context.Background(), userID, models.UpdateGoalsRequest{
 		TargetScore: 125, TargetDate: "not-a-date", DailyMinutes: 45,
