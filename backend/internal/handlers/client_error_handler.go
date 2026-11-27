@@ -4,9 +4,20 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+	"unicode/utf8"
 
 	"det-academy-backend/internal/observability"
 )
+
+func truncateUTF8(value string, maxBytes int) string {
+	if len(value) <= maxBytes {
+		return value
+	}
+	for maxBytes > 0 && !utf8.RuneStart(value[maxBytes]) {
+		maxBytes--
+	}
+	return value[:maxBytes]
+}
 
 type clientErrorPayload struct {
 	Message   string `json:"message"`
@@ -26,13 +37,13 @@ func ClientError(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	payload.Message = strings.TrimSpace(payload.Message)
-	if payload.Message == "" || len(payload.Message) > 2000 {
+	if payload.Message == "" || utf8.RuneCountInString(payload.Message) > 2000 {
 		RespondError(w, http.StatusBadRequest, "message is required")
 		return
 	}
-	if len(payload.Stack) > 8000 {
-		payload.Stack = payload.Stack[:8000]
-	}
+	payload.Stack = truncateUTF8(payload.Stack, 8000)
+	payload.URL = truncateUTF8(strings.TrimSpace(payload.URL), 1024)
+	payload.UserAgent = truncateUTF8(strings.TrimSpace(payload.UserAgent), 512)
 	observability.CaptureClientError(payload.Message, payload.Stack, payload.URL, payload.UserAgent)
 	RespondJSON(w, http.StatusAccepted, map[string]string{"status": "accepted"})
 }

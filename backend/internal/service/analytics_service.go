@@ -101,7 +101,10 @@ func ParseAnalyticsWindow(rangeKey, bucket string) (models.AnalyticsWindow, erro
 	}, nil
 }
 
-func (s *AnalyticsService) cached(key string, load func() (any, error)) (any, error) {
+func (s *AnalyticsService) cached(ctx context.Context, key string, load func(context.Context) (any, error)) (any, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	now := s.now()
 
 	s.mu.Lock()
@@ -122,7 +125,26 @@ func (s *AnalyticsService) cached(key string, load func() (any, error)) (any, er
 	s.inflight[key] = fl
 	s.mu.Unlock()
 
-	payload, err := load()
+	var (
+		payload any
+		err     error
+	)
+	done := false
+	defer func() {
+		if !done {
+			s.mu.Lock()
+			fl.err = errors.New("analytics loader panicked")
+			delete(s.inflight, key)
+			s.mu.Unlock()
+			fl.wg.Done()
+		}
+	}()
+
+	// Detach from the first caller's cancellation so one aborted request cannot
+	// fail other concurrent callers sharing this singleflight load.
+	loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	payload, err = load(loadCtx)
 
 	s.mu.Lock()
 	fl.payload = payload
@@ -140,14 +162,15 @@ func (s *AnalyticsService) cached(key string, load func() (any, error)) (any, er
 		}
 	}
 	delete(s.inflight, key)
+	done = true
 	s.mu.Unlock()
 	fl.wg.Done()
 	return payload, err
 }
 
 func (s *AnalyticsService) Overview(ctx context.Context, window models.AnalyticsWindow) (*models.AnalyticsOverview, error) {
-	value, err := s.cached("overview|"+window.Range, func() (any, error) {
-		overview, err := s.repo.AnalyticsOverview(ctx, window.From, window.To, s.now())
+	value, err := s.cached(ctx, "overview|"+window.Range, func(loadCtx context.Context) (any, error) {
+		overview, err := s.repo.AnalyticsOverview(loadCtx, window.From, window.To, s.now())
 		if err != nil {
 			return nil, err
 		}
@@ -170,8 +193,8 @@ func (s *AnalyticsService) Timeseries(ctx context.Context, window models.Analyti
 		return nil, fmt.Errorf("%w: unknown metric", ErrInvalidAnalyticsRange)
 	}
 
-	value, err := s.cached("timeseries|"+window.Range+"|"+window.Bucket+"|"+metric, func() (any, error) {
-		return s.loadTimeseries(ctx, window, metric)
+	value, err := s.cached(ctx, "timeseries|"+window.Range+"|"+window.Bucket+"|"+metric, func(loadCtx context.Context) (any, error) {
+		return s.loadTimeseries(loadCtx, window, metric)
 	})
 	if err != nil {
 		return nil, err
@@ -245,8 +268,8 @@ func (s *AnalyticsService) loadTimeseries(ctx context.Context, window models.Ana
 }
 
 func (s *AnalyticsService) Features(ctx context.Context, window models.AnalyticsWindow) (*models.AnalyticsFeatures, error) {
-	value, err := s.cached("features|"+window.Range, func() (any, error) {
-		items, err := s.repo.AnalyticsFeatures(ctx, window.From, window.To, 12)
+	value, err := s.cached(ctx, "features|"+window.Range, func(loadCtx context.Context) (any, error) {
+		items, err := s.repo.AnalyticsFeatures(loadCtx, window.From, window.To, 12)
 		if err != nil {
 			return nil, err
 		}
@@ -276,8 +299,8 @@ func (s *AnalyticsService) Features(ctx context.Context, window models.Analytics
 }
 
 func (s *AnalyticsService) Retention(ctx context.Context, window models.AnalyticsWindow) (*models.AnalyticsRetention, error) {
-	value, err := s.cached("retention|"+window.Range, func() (any, error) {
-		cohorts, err := s.repo.AnalyticsRetention(ctx, window.From, window.To, s.now())
+	value, err := s.cached(ctx, "retention|"+window.Range, func(loadCtx context.Context) (any, error) {
+		cohorts, err := s.repo.AnalyticsRetention(loadCtx, window.From, window.To, s.now())
 		if err != nil {
 			return nil, err
 		}

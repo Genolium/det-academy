@@ -25,6 +25,38 @@ import {
 const UPSTREAM_TIMEOUT_MS = 4_000;
 const MAX_UPSTREAM_BYTES = 10 * 1024 * 1024; // 10 MB cap to prevent OOM in 768 MB container
 
+async function readBoundedBody(response: Response, maxBytes: number): Promise<Uint8Array | null> {
+  if (!response.body) {
+    const buf = new Uint8Array(await response.arrayBuffer());
+    return buf.byteLength > maxBytes ? null : buf;
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const combined = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return combined;
+}
+
 function directusBaseUrl(): string {
   const internal = process.env.DIRECTUS_INTERNAL_URL?.trim();
   if (internal) {
@@ -125,12 +157,16 @@ async function proxy(request: NextRequest, path: string[]): Promise<Response> {
       );
     }
 
-    const body = method === 'HEAD' ? null : await response.arrayBuffer();
-    if (body && body.byteLength > MAX_UPSTREAM_BYTES) {
-      return Response.json(
-        { error: 'payload_too_large', message: 'upstream asset exceeds maximum allowed size' },
-        { status: 413, headers: { 'Cache-Control': 'no-store' } },
-      );
+    let body: BodyInit | null = null;
+    if (method !== 'HEAD') {
+      const bounded = await readBoundedBody(response, MAX_UPSTREAM_BYTES);
+      if (bounded === null) {
+        return Response.json(
+          { error: 'payload_too_large', message: 'upstream asset exceeds maximum allowed size' },
+          { status: 413, headers: { 'Cache-Control': 'no-store' } },
+        );
+      }
+      body = bounded as unknown as BodyInit;
     }
 
     return new Response(body, {

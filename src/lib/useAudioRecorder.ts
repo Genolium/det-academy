@@ -57,6 +57,7 @@ export function useAudioRecorder(): AudioRecorderState {
   const audioBlobRef = useRef<Blob | null>(null);
   const audioUrlRef = useRef<string | null>(null);
   const mountedRef = useRef(true);
+  const recordingGenRef = useRef(0);
 
   const revokeCurrentAudioUrl = useCallback(() => {
     if (audioUrlRef.current) {
@@ -142,6 +143,8 @@ export function useAudioRecorder(): AudioRecorderState {
       return false;
     }
 
+    const gen = ++recordingGenRef.current;
+
     try {
       cleanupTracksAndAudio();
       audioChunksRef.current = [];
@@ -156,7 +159,7 @@ export function useAudioRecorder(): AudioRecorderState {
         },
       });
 
-      if (!mountedRef.current) {
+      if (!mountedRef.current || recordingGenRef.current !== gen) {
         stream.getTracks().forEach((track) => {
           try {
             track.stop();
@@ -174,12 +177,14 @@ export function useAudioRecorder(): AudioRecorderState {
       mediaRecorderRef.current = mediaRecorder;
 
       mediaRecorder.ondataavailable = (event: BlobEvent) => {
+        if (recordingGenRef.current !== gen) return;
         if (event.data && event.data.size > 0) {
           audioChunksRef.current.push(event.data);
         }
       };
 
       mediaRecorder.onstop = () => {
+        if (recordingGenRef.current !== gen) return;
         const actualMime = mimeType || mediaRecorder.mimeType || 'audio/webm';
         const blob = new Blob(audioChunksRef.current, { type: actualMime });
         audioBlobRef.current = blob;
@@ -265,6 +270,7 @@ export function useAudioRecorder(): AudioRecorderState {
   }, [revokeCurrentAudioUrl]);
 
   const cancelRecording = useCallback(() => {
+    recordingGenRef.current += 1;
     if (mountedRef.current) {
       setIsRecording(false);
       setIsPaused(false);
@@ -307,6 +313,7 @@ export function useAudioRecorder(): AudioRecorderState {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      recordingGenRef.current += 1;
       const recorder = mediaRecorderRef.current;
       mediaRecorderRef.current = null;
       if (recorder && recorder.state !== 'inactive') {

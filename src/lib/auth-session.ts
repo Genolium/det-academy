@@ -129,7 +129,9 @@ export function getAuthUserId(): string | null {
     const payload = token.split('.')[1];
     if (!payload) return null;
     const normalized = payload.replace(/-/g, '+').replace(/_/g, '/');
-    const decoded = JSON.parse(atob(normalized + '='.repeat((4 - (normalized.length % 4)) % 4)));
+    const binary = atob(normalized + '='.repeat((4 - (normalized.length % 4)) % 4));
+    const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+    const decoded = JSON.parse(new TextDecoder().decode(bytes));
     const id = decoded?.userId ?? decoded?.user_id ?? decoded?.sub;
     return typeof id === 'string' && id ? id : null;
   } catch {

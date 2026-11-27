@@ -45,6 +45,7 @@ const (
 	// LiveTTS rejects anything longer than 250 characters, so longer texts are
 	// split on sentence boundaries and the MP3 parts are joined with ffmpeg.
 	maxLiveTTSChunkRunes = 240
+	maxLiveTTSAudioBytes = 16 << 20
 )
 
 // YandexTTS synthesises speech with Yandex SpeechKit.
@@ -206,6 +207,9 @@ func (t *YandexTTS) synthesizeLiveChunk(ctx context.Context, text string) ([]byt
 		if err != nil {
 			return nil, fmt.Errorf("tts: invalid audio chunk: %w", err)
 		}
+		if audio.Len()+len(decoded) > maxLiveTTSAudioBytes {
+			return nil, errors.New("tts: audio stream exceeded size limit")
+		}
 		audio.Write(decoded)
 	}
 	if err := scanner.Err(); err != nil {
@@ -343,7 +347,8 @@ func (t *YandexTTS) concatMP3(ctx context.Context, parts [][]byte) ([]byte, erro
 		if err := os.WriteFile(name, part, 0o600); err != nil {
 			return nil, err
 		}
-		fmt.Fprintf(listing, "file '%s'\n", name)
+		escaped := strings.ReplaceAll(name, "'", "'\\''")
+		fmt.Fprintf(listing, "file '%s'\n", escaped)
 	}
 	listPath := filepath.Join(dir, "list.txt")
 	if err := os.WriteFile(listPath, []byte(listing.String()), 0o600); err != nil {
@@ -353,11 +358,14 @@ func (t *YandexTTS) concatMP3(ctx context.Context, parts [][]byte) ([]byte, erro
 
 	args := []string{
 		"-hide_banner", "-loglevel", "error", "-y",
+		"-protocol_whitelist", "file,pipe",
 		"-f", "concat", "-safe", "0", "-i", listPath,
 		"-ac", "1", "-ar", "48000", "-c:a", "libmp3lame", "-b:a", "64k",
 		output,
 	}
-	if out, err := exec.CommandContext(ctx, ffmpeg, args...).CombinedOutput(); err != nil {
+	ffCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	if out, err := exec.CommandContext(ffCtx, ffmpeg, args...).CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("tts: ffmpeg failed: %w (%s)", err, strings.TrimSpace(string(out)))
 	}
 	return os.ReadFile(output)

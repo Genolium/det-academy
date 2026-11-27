@@ -1126,10 +1126,7 @@ func (s *CATService) recordMistake(ctx context.Context, userID string, question 
 	if prompt == "" || correct == "" {
 		return
 	}
-	userAnswer := strings.TrimSpace(string(req.UserResponse))
-	if len(userAnswer) > 1000 {
-		userAnswer = userAnswer[:1000]
-	}
+	userAnswer := truncateUTF8(strings.TrimSpace(string(req.UserResponse)), 1000)
 	existing, _ := s.studyRepo.GetErrors(ctx, userID)
 	for index := range existing {
 		item := &existing[index]
@@ -1212,10 +1209,7 @@ func (s *CATService) GetSessionReview(ctx context.Context, sessionID, userID str
 		isCorrect := false
 		rawScore := 0.0
 		if answered {
-			userAnswer = strings.TrimSpace(string(response.UserResponse))
-			if len(userAnswer) > 500 {
-				userAnswer = userAnswer[:500]
-			}
+			userAnswer = truncateUTF8(strings.TrimSpace(string(response.UserResponse)), 500)
 			if response.IsCorrect != nil {
 				isCorrect = *response.IsCorrect
 			}

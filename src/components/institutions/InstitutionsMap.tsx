@@ -77,6 +77,7 @@ export const InstitutionsMap: React.FC = () => {
 
   // 1. Fetch institutions: merge comprehensive dataset with Directus & Go backend
   useEffect(() => {
+    let active = true;
     const fetchData = async () => {
       setLoading(true);
       setLoadError(null);
@@ -88,7 +89,7 @@ export const InstitutionsMap: React.FC = () => {
         // The full catalogue is served by a server route so the 12k+ records
         // never enter the JavaScript bundle.
         let catalog: { institutions?: Institution[]; stats?: CatalogStats } | null = null;
-        for (let attempt = 0; attempt < 3 && !catalog; attempt += 1) {
+        for (let attempt = 0; attempt < 3 && !catalog && active; attempt += 1) {
           try {
             const catalogResponse = await fetch('/registry/institutions-map', { cache: 'force-cache' });
             if (!catalogResponse.ok) throw new Error(`catalog ${catalogResponse.status}`);
@@ -97,6 +98,7 @@ export const InstitutionsMap: React.FC = () => {
             if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 400));
           }
         }
+        if (!active) return;
         if (catalog && Array.isArray(catalog.institutions)) {
           catalog.institutions.forEach((item: Institution) => {
             baseMap.set(keyFor(item), item);
@@ -109,6 +111,7 @@ export const InstitutionsMap: React.FC = () => {
         // in the static catalogue.
         if (loaded === 0) {
           const res = await api.getInstitutions();
+          if (!active) return;
           if (res && res.institutions) {
             res.institutions.forEach((item) => {
               baseMap.set(keyFor(item), { ...item, source: item.source || 'extended', verified: Boolean(item.verified) });
@@ -132,6 +135,7 @@ export const InstitutionsMap: React.FC = () => {
         // Merge from Directus CMS
         try {
           const directusData = await directusCms.getInstitutions();
+          if (!active) return;
           if (directusData && directusData.length > 0) {
             directusData.forEach((d) => {
               baseMap.set(`${d.name.toLowerCase().trim()}|${d.country.toLowerCase().trim()}`, {
@@ -158,16 +162,20 @@ export const InstitutionsMap: React.FC = () => {
           }
         } catch {}
       } catch {
+        if (!active) return;
         setLoadError(
           useSettingsStore.getState().locale === 'ru'
             ? 'Не удалось загрузить каталог вузов. Проверьте соединение и обновите страницу.'
             : 'Could not load the university catalogue. Check your connection and refresh the page.'
         );
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     };
     fetchData();
+    return () => {
+      active = false;
+    };
   }, []);
 
   // 2. Synchronous Filter Logic (useMemo guarantees 0 lag and eliminates ghost cards in sidebar)
@@ -200,7 +208,8 @@ export const InstitutionsMap: React.FC = () => {
   const renderSingleMarker = useCallback((L: any, map: any, inst: Institution) => {
     if (!inst.latitude || !inst.longitude) return;
 
-    const badgeBg = inst.minScore >= 125 ? '#0C2418' : inst.minScore >= 120 ? '#111315' : '#1e293b';
+    const numericMinScore = Number.isFinite(Number(inst.minScore)) ? Number(inst.minScore) : 0;
+    const badgeBg = numericMinScore >= 125 ? '#0C2418' : numericMinScore >= 120 ? '#111315' : '#1e293b';
     const badgeText = '#D2F544';
 
     const customIcon = L.divIcon({
@@ -222,7 +231,7 @@ export const InstitutionsMap: React.FC = () => {
           cursor: pointer;
           transform: translate(-50%, -50%);
         ">
-          <span>${inst.minScore > 0 ? inst.minScore : 'DET'}</span>
+          <span>${numericMinScore > 0 ? numericMinScore : 'DET'}</span>
         </div>
       `,
       iconSize: [40, 24],
@@ -244,10 +253,10 @@ export const InstitutionsMap: React.FC = () => {
           📍 ${escapeHtml(formatLocation(inst, activeLocale))}
         </div>
         <div style="background: #f1f5f9; padding: 6px 8px; border-radius: 8px; font-size: 11px; margin-bottom: 8px;">
-          ${inst.minScore > 0 ? `<strong>${activeLocale === 'ru' ? 'Минимальный балл DET (ориентир)' : 'DET score (platform reference)'}:</strong> <span style="color: #047857; font-weight: 800;">${inst.minScore}+</span>` : `<strong>${activeLocale === 'ru' ? 'Минимальный балл DET' : 'DET score'}:</strong> <span style="color: #475569;">${activeLocale === 'ru' ? 'не подтверждён' : 'not confirmed'}</span>`}
+          ${numericMinScore > 0 ? `<strong>${activeLocale === 'ru' ? 'Минимальный балл DET (ориентир)' : 'DET score (platform reference)'}:</strong> <span style="color: #047857; font-weight: 800;">${numericMinScore}+</span>` : `<strong>${activeLocale === 'ru' ? 'Минимальный балл DET' : 'DET score'}:</strong> <span style="color: #475569;">${activeLocale === 'ru' ? 'не подтверждён' : 'not confirmed'}</span>`}
           ${inst.subscoreReqs && activeLocale === 'ru' ? `<div style="font-size: 10px; color: #475569; margin-top: 2px;">${escapeHtml(inst.subscoreReqs)}</div>` : ''}
         </div>
-        <a href="${safeExternalUrl(inst.websiteUrl)}" target="_blank" rel="noopener noreferrer" style="
+        <a href="${escapeHtml(safeExternalUrl(inst.websiteUrl))}" target="_blank" rel="noopener noreferrer" style="
           display: inline-block;
           background: #0f172a;
           color: #D2F544;

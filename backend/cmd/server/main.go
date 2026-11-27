@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -179,16 +180,23 @@ func main() {
 	catService.SetEvaluationQueue(evaluationQueue)
 	queueCtx, queueCancel := context.WithCancel(context.Background())
 	defer queueCancel()
-	queueDone := make(chan struct{})
+	var bgWG sync.WaitGroup
+	bgWG.Add(3)
 	go func() {
-		defer close(queueDone)
+		defer bgWG.Done()
 		evaluationQueue.Run(queueCtx)
 	}()
 
 	studyService := service.NewStudyService(store, theoryService, catService)
 	digestService := service.NewDigestService(store, studyService, email.NewFromEnv())
-	go digestService.Run(queueCtx)
-	go service.RunJanitor(queueCtx, store)
+	go func() {
+		defer bgWG.Done()
+		digestService.Run(queueCtx)
+	}()
+	go func() {
+		defer bgWG.Done()
+		service.RunJanitor(queueCtx, store)
+	}()
 	vocabularyService := service.NewVocabularyService(store.Vocabulary())
 
 	// IP/device daily quotas for the expensive endpoints. The per-user
@@ -250,7 +258,11 @@ func main() {
 	}
 
 	arenaHub := handlers.NewArenaHub()
-	go arenaHub.Run()
+	bgWG.Add(1)
+	go func() {
+		defer bgWG.Done()
+		arenaHub.RunWithContext(queueCtx)
+	}()
 	arenaHandler := handlers.NewArenaHandler(arenaHub, store.Users(), store.Sessions())
 
 	authHandler.SetLimitGuard(limitGuard)
@@ -528,10 +540,15 @@ func main() {
 	}
 
 	queueCancel()
+	bgDone := make(chan struct{})
+	go func() {
+		bgWG.Wait()
+		close(bgDone)
+	}()
 	select {
-	case <-queueDone:
+	case <-bgDone:
 	case <-time.After(5 * time.Second):
-		log.Println("Evaluation queue did not drain within 5s timeout")
+		log.Println("Background workers did not drain within 5s timeout")
 	}
 
 	log.Println("Server exiting properly.")

@@ -26,6 +26,11 @@ func calibSkill(qType string) string {
 }
 
 func calibScoreToRubric05(score float64) int {
+	// Production evaluations store normalized scores in [0, 1], while DET-scaled
+	// scores and fixtures use [10, 160]. Convert normalized scores before bucketing.
+	if score > 0 && score <= 1.0 {
+		score *= 160
+	}
 	switch {
 	case score <= 30:
 		return 0

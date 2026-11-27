@@ -12,28 +12,31 @@ interface SettingsState {
   setStrictMode: (enabled: boolean) => void;
 }
 
+function safeSetItem(key: string, value: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Ignore storage quota or private-mode restrictions.
+  }
+}
+
 export const useSettingsStore = create<SettingsState>((set) => ({
   locale: 'ru',
   setLocale: (locale) => {
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('det_locale', locale);
-    }
+    safeSetItem('det_locale', locale);
     set({ locale });
   },
   cookieConsentAccepted: false,
   setCookieConsentAccepted: (accepted) => {
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('det_cookie_consent', accepted ? 'true' : 'rejected');
-    }
+    safeSetItem('det_cookie_consent', accepted ? 'true' : 'rejected');
     set({ cookieConsentAccepted: accepted });
   },
   soundEnabled: true,
   setSoundEnabled: (enabled) => set({ soundEnabled: enabled }),
   strictMode: false,
   setStrictMode: (enabled) => {
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('det_strict_mode', enabled ? 'true' : 'false');
-    }
+    safeSetItem('det_strict_mode', enabled ? 'true' : 'false');
     set({ strictMode: enabled });
   },
 }));

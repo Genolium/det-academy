@@ -23,6 +23,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
@@ -175,8 +176,18 @@ func validateSafeHTTPURL(raw string) error {
 	return nil
 }
 
+func truncateUTF8(value string, maxBytes int) string {
+	if len(value) <= maxBytes {
+		return value
+	}
+	for maxBytes > 0 && !utf8.RuneStart(value[maxBytes]) {
+		maxBytes--
+	}
+	return value[:maxBytes]
+}
+
 func validatePassword(password string) error {
-	if len(password) < 8 {
+	if utf8.RuneCountInString(password) < 8 {
 		return errors.New("password must contain at least 8 characters")
 	}
 	if len([]byte(password)) > 72 {
@@ -840,7 +851,7 @@ func (s *AuthService) fetchAppleKeys(ctx context.Context, force bool) (map[strin
 			continue
 		}
 		exponentBytes, err := base64.RawURLEncoding.DecodeString(item.E)
-		if err != nil || len(exponentBytes) == 0 {
+		if err != nil || len(exponentBytes) == 0 || len(exponentBytes) > 4 {
 			continue
 		}
 		exponent := 0
@@ -861,7 +872,7 @@ func (s *AuthService) fetchAppleKeys(ctx context.Context, force bool) (map[strin
 
 	s.appleKeysMu.Lock()
 	s.appleKeys = keys
-	s.appleKeysFetchedAt = time.Now()
+	s.appleKeysFetchedAt = time.Now().UTC()
 	s.appleKeysMu.Unlock()
 	return keys, nil
 }
@@ -1307,7 +1318,7 @@ func (s *AuthService) LinkSocialAccount(ctx context.Context, userID string, req 
 			user.Name = resolvedName
 			modified = true
 		}
-		if resolvedAvatar != "" && (user.AvatarURL == "" || strings.Contains(user.AvatarURL, "unsplash")) {
+		if resolvedAvatar != "" && validateSafeHTTPURL(resolvedAvatar) == nil && (user.AvatarURL == "" || strings.Contains(user.AvatarURL, "unsplash")) {
 			user.AvatarURL = resolvedAvatar
 			modified = true
 		}
@@ -1696,10 +1707,7 @@ func (s *AuthService) IssueRefreshToken(ctx context.Context, userID string) (str
 		return "", err
 	}
 	meta, _ := ctx.Value(refreshClientMetadataKey{}).(refreshClientMetadata)
-	ua := meta.UserAgent
-	if len(ua) > 220 {
-		ua = ua[:220]
-	}
+	ua := truncateUTF8(meta.UserAgent, 220)
 	token := &models.RefreshToken{
 		ID:        uuid.New().String(),
 		UserID:    userID,

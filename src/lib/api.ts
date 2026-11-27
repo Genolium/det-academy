@@ -1085,7 +1085,7 @@ class ApiClient {
   }
 
   async unlinkProvider(provider: 'google' | 'vk' | 'yandex' | 'apple'): Promise<{ message: string }> {
-    const res = await this.authFetch(`${API_BASE_URL}/api/v1/auth/providers/${provider}`, {
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/auth/providers/${encodeURIComponent(provider)}`, {
       method: 'DELETE',
     });
     if (!res.ok) {
@@ -1169,7 +1169,7 @@ class ApiClient {
   }): Promise<{ status: string }> {
     let res: Response;
     try {
-      res = await this.authFetch(`${API_BASE_URL}/api/v1/test/sessions/${sessionId}/respond`, {
+      res = await this.authFetch(`${API_BASE_URL}/api/v1/test/sessions/${encodeURIComponent(sessionId)}/respond`, {
         method: 'POST',
         body: JSON.stringify(payload),
       });
@@ -1190,7 +1190,7 @@ class ApiClient {
     totalQuestions: number;
     correctQuestions: number;
   }): Promise<{ session: BackendTestSession; nextQuestions?: BackendQuestion[] }> {
-    const res = await this.authFetch(`${API_BASE_URL}/api/v1/test/sessions/${sessionId}/stage-complete`, {
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/test/sessions/${encodeURIComponent(sessionId)}/stage-complete`, {
       method: 'POST',
       body: JSON.stringify(payload),
     });
@@ -1202,7 +1202,7 @@ class ApiClient {
   }
 
   async getTestSession(sessionId: string): Promise<SessionDetailsResponse> {
-    const res = await this.authFetch(`${API_BASE_URL}/api/v1/test/sessions/${sessionId}`);
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/test/sessions/${encodeURIComponent(sessionId)}`);
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
       throw new ApiError(data.error || 'Failed to retrieve test session', res.status);
@@ -1220,7 +1220,7 @@ class ApiClient {
     writingScore?: number;
     speakingScore?: number;
   }): Promise<SessionCompleteResponse> {
-    const res = await this.authFetch(`${API_BASE_URL}/api/v1/test/sessions/${sessionId}/complete`, {
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/test/sessions/${encodeURIComponent(sessionId)}/complete`, {
       method: 'POST',
       body: JSON.stringify(scores || {}),
     });
@@ -1244,7 +1244,7 @@ class ApiClient {
   }> {
     let res: Response;
     try {
-      res = await this.authFetch(`${API_BASE_URL}/api/v1/test/sessions/${sessionId}/audio`, {
+      res = await this.authFetch(`${API_BASE_URL}/api/v1/test/sessions/${encodeURIComponent(sessionId)}/audio`, {
         method: 'POST',
         body: formData,
       });
@@ -1263,7 +1263,7 @@ class ApiClient {
   }
 
   async getSessionReview(sessionId: string): Promise<SessionReviewResponse> {
-    const res = await this.authFetch(`${API_BASE_URL}/api/v1/test/sessions/${sessionId}/review`);
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/test/sessions/${encodeURIComponent(sessionId)}/review`);
     if (!res.ok) {
       throw new ApiError('Не удалось загрузить разбор попытки', res.status);
     }
@@ -1271,7 +1271,7 @@ class ApiClient {
   }
 
   async getSessionEvaluations(sessionId: string): Promise<{ evaluations: EvaluationResult[] }> {
-    const res = await this.authFetch(`${API_BASE_URL}/api/v1/test/sessions/${sessionId}/evaluations`);
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/test/sessions/${encodeURIComponent(sessionId)}/evaluations`);
     if (!res.ok) {
       return { evaluations: [] };
     }
@@ -1316,7 +1316,7 @@ class ApiClient {
   }
 
   async getCoachReport(sessionId: string): Promise<CoachReport> {
-    const res = await this.authFetch(`${API_BASE_URL}/api/v1/user/coach/${sessionId}`);
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/user/coach/${encodeURIComponent(sessionId)}`);
     if (!res.ok) {
       throw new ApiError('Не удалось загрузить коучинг', res.status);
     }
@@ -1324,7 +1324,7 @@ class ApiClient {
   }
 
   async saveCoachErrors(sessionId: string): Promise<{ created: number }> {
-    const res = await this.authFetch(`${API_BASE_URL}/api/v1/user/coach/${sessionId}/errors`, {
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/user/coach/${encodeURIComponent(sessionId)}/errors`, {
       method: 'POST',
     });
     if (!res.ok) {
@@ -1334,7 +1334,7 @@ class ApiClient {
   }
 
   async deleteCoachAudio(sessionId: string): Promise<{ deletedAssets: number; deletedFiles: number }> {
-    const res = await this.authFetch(`${API_BASE_URL}/api/v1/user/coach/${sessionId}/audio`, {
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/user/coach/${encodeURIComponent(sessionId)}/audio`, {
       method: 'DELETE',
     });
     if (!res.ok) {
@@ -1374,7 +1374,7 @@ class ApiClient {
   }
 
   async recordBannerClick(id: string): Promise<void> {
-    await this.publicFetch(`${API_BASE_URL}/api/v1/banners/${id}/click`, {
+    await this.publicFetch(`${API_BASE_URL}/api/v1/banners/${encodeURIComponent(id)}/click`, {
       method: 'POST',
     }).catch(() => {});
   }
@@ -1417,7 +1417,7 @@ class ApiClient {
   }
 
   async getInstitutionById(id: string): Promise<Institution> {
-    const res = await this.publicFetch(`${API_BASE_URL}/api/v1/institutions/${id}`);
+    const res = await this.publicFetch(`${API_BASE_URL}/api/v1/institutions/${encodeURIComponent(id)}`);
     if (!res.ok) {
       throw new Error('Institution not found');
     }
@@ -1507,7 +1507,7 @@ class ApiClient {
   }
 
   async updateUserRole(id: string, role: string): Promise<void> {
-    const res = await this.authFetch(`${API_BASE_URL}/api/v1/admin/users/${id}/role`, {
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/admin/users/${encodeURIComponent(id)}/role`, {
       method: 'PATCH',
       body: JSON.stringify({ role }),
     });
@@ -1517,7 +1517,7 @@ class ApiClient {
   }
 
   async deleteUser(id: string): Promise<void> {
-    const res = await this.authFetch(`${API_BASE_URL}/api/v1/admin/users/${id}`, {
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/admin/users/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     });
     if (!res.ok) {
@@ -1572,7 +1572,7 @@ class ApiClient {
   }
 
   async updateBanner(id: string, data: Partial<AdBannerData>): Promise<AdBannerData> {
-    const res = await this.authFetch(`${API_BASE_URL}/api/v1/admin/banners/${id}`, {
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/admin/banners/${encodeURIComponent(id)}`, {
       method: 'PUT',
       body: JSON.stringify(data),
     });
@@ -1583,7 +1583,7 @@ class ApiClient {
   }
 
   async deleteBanner(id: string): Promise<void> {
-    const res = await this.authFetch(`${API_BASE_URL}/api/v1/admin/banners/${id}`, {
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/admin/banners/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     });
     if (!res.ok) {
@@ -1611,7 +1611,7 @@ class ApiClient {
   }
 
   async deleteQuestion(id: string): Promise<void> {
-    const res = await this.authFetch(`${API_BASE_URL}/api/v1/admin/questions/${id}`, {
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/admin/questions/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     });
     if (!res.ok) {
@@ -1972,7 +1972,7 @@ class ApiClient {
   }
 
   async recallUserError(id: string, answer: string): Promise<RecallErrorResponse> {
-    const res = await this.authFetch(`${API_BASE_URL}/api/v1/user/errors/${id}/recall`, {
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/user/errors/${encodeURIComponent(id)}/recall`, {
       method: 'POST',
       body: JSON.stringify({ answer }),
     });
@@ -1983,7 +1983,7 @@ class ApiClient {
   }
 
   async deleteUserError(id: string): Promise<void> {
-    const res = await this.authFetch(`${API_BASE_URL}/api/v1/user/errors/${id}`, {
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/user/errors/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     });
     if (!res.ok) {

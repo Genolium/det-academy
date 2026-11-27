@@ -238,17 +238,13 @@ export const useProgressStore = create<ProgressState>((set, get) => ({
 
   setCandidateName: (candidateName) => {
     const uid = get().userId;
-    if (typeof window !== 'undefined') {
-      localStorage.setItem(getScopedKey('candidate_name', uid), candidateName);
-    }
+    safeStorageSet(getScopedKey('candidate_name', uid), candidateName);
     set({ candidateName });
   },
 
   setTargetScore: async (targetScore) => {
     const uid = get().userId;
-    if (typeof window !== 'undefined') {
-      localStorage.setItem(getScopedKey('target_score', uid), targetScore.toString());
-    }
+    safeStorageSet(getScopedKey('target_score', uid), targetScore.toString());
     set({ targetScore });
 
     if (hasAuthSession()) {
@@ -265,9 +261,7 @@ export const useProgressStore = create<ProgressState>((set, get) => ({
 
   setTargetDate: async (targetDate) => {
     const uid = get().userId;
-    if (typeof window !== 'undefined') {
-      localStorage.setItem(getScopedKey('target_date', uid), targetDate);
-    }
+    safeStorageSet(getScopedKey('target_date', uid), targetDate);
     set({ targetDate });
 
     if (hasAuthSession()) {
@@ -284,9 +278,7 @@ export const useProgressStore = create<ProgressState>((set, get) => ({
 
   setDailyMinutes: async (dailyMinutes) => {
     const uid = get().userId;
-    if (typeof window !== 'undefined') {
-      localStorage.setItem(getScopedKey('daily_minutes', uid), dailyMinutes.toString());
-    }
+    safeStorageSet(getScopedKey('daily_minutes', uid), dailyMinutes.toString());
     set({ dailyMinutes });
 
     if (hasAuthSession()) {
@@ -332,11 +324,9 @@ export const useProgressStore = create<ProgressState>((set, get) => ({
       weekdayMinutes: goals.weekdayMinutes,
     });
     const uid = get().userId;
-    if (typeof window !== 'undefined') {
-      localStorage.setItem(getScopedKey('target_score', uid), String(goals.targetScore));
-      localStorage.setItem(getScopedKey('target_date', uid), goals.targetDate);
-      localStorage.setItem(getScopedKey('daily_minutes', uid), String(goals.dailyMinutes));
-    }
+    safeStorageSet(getScopedKey('target_score', uid), String(goals.targetScore));
+    safeStorageSet(getScopedKey('target_date', uid), goals.targetDate);
+    safeStorageSet(getScopedKey('daily_minutes', uid), String(goals.dailyMinutes));
     set({
       targetScore: goals.targetScore,
       targetDate: goals.targetDate,
@@ -445,19 +435,17 @@ export const useProgressStore = create<ProgressState>((set, get) => ({
           // the notebook cache; load it through the legacy endpoint instead.
           void useErrorNotebookStore.getState().loadForUser(activeUserId);
         }
-        if (typeof window !== 'undefined') {
-          localStorage.setItem(getScopedKey('streak_days', activeUserId), String(dashboard.streak.streakDays));
-          localStorage.setItem(getScopedKey('last_active_date', activeUserId), dashboard.streak.lastActiveDate);
-          localStorage.setItem(getScopedKey('completed_lessons', activeUserId), JSON.stringify(normalized));
-          localStorage.setItem(getScopedKey('test_results', activeUserId), JSON.stringify(mappedResults));
-          if (configuredPlan) {
-            localStorage.setItem(getScopedKey('target_score', activeUserId), String(configuredPlan.targetScore));
-            localStorage.setItem(getScopedKey('target_date', activeUserId), configuredPlan.targetDate);
-            localStorage.setItem(getScopedKey('daily_minutes', activeUserId), String(configuredPlan.dailyMinutes));
-          }
-          if (dashboard.bestWpm > 0) {
-            localStorage.setItem(getScopedKey('best_wpm', activeUserId), String(dashboard.bestWpm));
-          }
+        safeStorageSet(getScopedKey('streak_days', activeUserId), String(dashboard.streak.streakDays));
+        safeStorageSet(getScopedKey('last_active_date', activeUserId), dashboard.streak.lastActiveDate);
+        safeStorageSet(getScopedKey('completed_lessons', activeUserId), JSON.stringify(normalized));
+        safeStorageSet(getScopedKey('test_results', activeUserId), JSON.stringify(mappedResults));
+        if (configuredPlan) {
+          safeStorageSet(getScopedKey('target_score', activeUserId), String(configuredPlan.targetScore));
+          safeStorageSet(getScopedKey('target_date', activeUserId), configuredPlan.targetDate);
+          safeStorageSet(getScopedKey('daily_minutes', activeUserId), String(configuredPlan.dailyMinutes));
+        }
+        if (dashboard.bestWpm > 0) {
+          safeStorageSet(getScopedKey('best_wpm', activeUserId), String(dashboard.bestWpm));
         }
         lastSyncUser = activeUserId;
         lastSyncAt = Date.now();
@@ -477,16 +465,8 @@ export const useProgressStore = create<ProgressState>((set, get) => ({
           const streak = await api.getUserStreak(-new Date().getTimezoneOffset());
           if (get().userId !== activeUserId) return;
           set({ streakDays: streak.streakDays, lastActiveDate: streak.lastActiveDate });
-          if (typeof window !== 'undefined') {
-            localStorage.setItem(
-              getScopedKey('streak_days', activeUserId),
-              streak.streakDays.toString()
-            );
-            localStorage.setItem(
-              getScopedKey('last_active_date', activeUserId),
-              streak.lastActiveDate
-            );
-          }
+          safeStorageSet(getScopedKey('streak_days', activeUserId), streak.streakDays.toString());
+          safeStorageSet(getScopedKey('last_active_date', activeUserId), streak.lastActiveDate);
         } catch {
           // Offline: keep the last local value.
         }
@@ -498,23 +478,16 @@ export const useProgressStore = create<ProgressState>((set, get) => ({
         if (get().userId === activeUserId && resp && resp.completedLessons) {
           const normalized = normalizeTheoryCompletedLessons(resp.completedLessons);
           set({ completedLessons: normalized });
-          if (typeof window !== 'undefined') {
-            localStorage.setItem(
-              getScopedKey('completed_lessons', activeUserId),
-              JSON.stringify(normalized)
-            );
-          }
+          safeStorageSet(getScopedKey('completed_lessons', activeUserId), JSON.stringify(normalized));
         }
       } catch {
-        if (typeof window !== 'undefined') {
-          const stored = localStorage.getItem(getScopedKey('completed_lessons', activeUserId));
-          if (stored) {
-            try {
-              set({ completedLessons: normalizeTheoryCompletedLessons(JSON.parse(stored)) });
-            } catch {}
-          } else {
-            set({ completedLessons: [] });
-          }
+        const stored = safeStorageGet(getScopedKey('completed_lessons', activeUserId));
+        if (stored) {
+          try {
+            set({ completedLessons: normalizeTheoryCompletedLessons(JSON.parse(stored)) });
+          } catch {}
+        } else {
+          set({ completedLessons: [] });
         }
       }
 
@@ -529,12 +502,7 @@ export const useProgressStore = create<ProgressState>((set, get) => ({
           if (completedSessions.length > 0) {
             const mappedResults = mapBackendSessions(completedSessions, get().candidateName);
             set({ testResults: mappedResults });
-            if (typeof window !== 'undefined') {
-              localStorage.setItem(
-                getScopedKey('test_results', activeUserId),
-                JSON.stringify(mappedResults)
-              );
-            }
+            safeStorageSet(getScopedKey('test_results', activeUserId), JSON.stringify(mappedResults));
           }
         }
       } catch {
@@ -554,12 +522,7 @@ export const useProgressStore = create<ProgressState>((set, get) => ({
           if (get().userId !== activeUserId) return;
           if (typingData && typeof typingData.bestWpm === 'number' && typingData.bestWpm > 0) {
             set({ bestTypingWpm: typingData.bestWpm });
-            if (typeof window !== 'undefined') {
-              localStorage.setItem(
-                getScopedKey('best_wpm', activeUserId),
-                typingData.bestWpm.toString()
-              );
-            }
+            safeStorageSet(getScopedKey('best_wpm', activeUserId), typingData.bestWpm.toString());
           }
         } catch {}
       }
@@ -683,9 +646,7 @@ export const useProgressStore = create<ProgressState>((set, get) => ({
 
   setPvpElo: (pvpElo) => {
     const uid = get().userId;
-    if (typeof window !== 'undefined') {
-      localStorage.setItem(getScopedKey('pvp_elo', uid), pvpElo.toString());
-    }
+    safeStorageSet(getScopedKey('pvp_elo', uid), pvpElo.toString());
     set({ pvpElo });
   },
 

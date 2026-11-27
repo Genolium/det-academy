@@ -46,6 +46,7 @@ func New(dbURL string) (*PostgresStorage, error) {
 	db.SetMaxOpenConns(25)
 	db.SetMaxIdleConns(5)
 	db.SetConnMaxLifetime(5 * time.Minute)
+	db.SetConnMaxIdleTime(2 * time.Minute)
 
 	if err := waitForDatabase(db); err != nil {
 		db.Close()

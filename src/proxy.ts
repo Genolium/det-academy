@@ -9,11 +9,14 @@ function isAppRoute(pathname: string): boolean {
 
 function cspForNonce(nonce: string): string {
   const isDev = process.env.NODE_ENV === 'development';
+  const devConnect = isDev
+    ? ' http://localhost:18080 http://127.0.0.1:18080 ws://localhost:18080 ws://127.0.0.1:18080 http://localhost:18055'
+    : '';
   return [
     "default-src 'self'",
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${isDev ? " 'unsafe-eval'" : ''}`,
     "style-src 'self' 'unsafe-inline'",
-    "connect-src 'self' https://api.dictionaryapi.dev https://accounts.google.com https://www.gstatic.com https://mc.yandex.ru wss://det-academy.ru",
+    `connect-src 'self'${devConnect} https://api.dictionaryapi.dev https://accounts.google.com https://www.gstatic.com https://mc.yandex.ru wss://det-academy.ru`,
     "img-src 'self' data: https: https://mc.yandex.ru",
     "frame-src https://accounts.google.com",
     "font-src 'self' data:",
@@ -32,10 +35,10 @@ export function proxy(request: NextRequest) {
   const appRoute = isAppRoute(pathname);
   const requestHeaders = new Headers(request.headers);
   requestHeaders.set('x-det-locale', isEnglish ? 'en' : 'ru');
-  let nonce = '';
+  let policy = '';
   if (appRoute) {
-    nonce = crypto.randomUUID().replace(/-/g, '');
-    const policy = cspForNonce(nonce);
+    const nonce = crypto.randomUUID().replace(/-/g, '');
+    policy = cspForNonce(nonce);
     requestHeaders.set('x-nonce', nonce);
     requestHeaders.set('Content-Security-Policy', policy);
   }
@@ -52,11 +55,12 @@ export function proxy(request: NextRequest) {
       path: '/',
       maxAge: 60 * 60 * 24 * 365,
       sameSite: 'lax',
+      secure: process.env.NODE_ENV === 'production',
     });
   } else {
     response = NextResponse.next({ request: { headers: requestHeaders } });
   }
-  if (nonce) response.headers.set('Content-Security-Policy', cspForNonce(nonce));
+  if (policy) response.headers.set('Content-Security-Policy', policy);
   return response;
 }
 

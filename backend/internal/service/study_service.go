@@ -125,7 +125,7 @@ func (s *StudyService) UpdateGoals(ctx context.Context, userID string, req model
 		TargetUniversityID: req.TargetUniversityID,
 		Timezone:           tz,
 		WeekdayMinutes:     schedule,
-		UpdatedAt:          time.Now(),
+		UpdatedAt:          time.Now().UTC(),
 	}
 
 	if err := s.storage.Study().UpsertGoals(ctx, goal); err != nil {
@@ -205,7 +205,7 @@ func (s *StudyService) GetStudyPlan(ctx context.Context, userID string) (*models
 	// Calculate days remaining
 	targetTime, parseErr := time.Parse("2006-01-02", goal.TargetDate)
 	if parseErr != nil {
-		targetTime = time.Now().AddDate(0, 1, 0)
+		targetTime = time.Now().UTC().AddDate(0, 1, 0)
 	}
 	daysRemaining := int(math.Ceil(time.Until(targetTime).Hours() / 24))
 	if daysRemaining < 1 {
@@ -1030,9 +1030,6 @@ func (s *StudyService) GetStreak(ctx context.Context, userID string, utcOffsetMi
 func (s *StudyService) RecordActivity(ctx context.Context, userID, source string, utcOffsetMinutes int) (*models.UserStreak, error) {
 	if strings.TrimSpace(source) == "" {
 		source = "app"
-	}
-	if utcOffsetMinutes < -14*60 || utcOffsetMinutes > 14*60 {
-		utcOffsetMinutes = 0
 	}
 	if utcOffsetMinutes < -14*60 || utcOffsetMinutes > 14*60 {
 		utcOffsetMinutes = 0

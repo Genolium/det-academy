@@ -154,7 +154,9 @@ export default function MultiplayerArenaPage() {
 
     // Connect WebSocket
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const host = window.location.hostname === 'localhost' ? 'localhost:18080' : window.location.host;
+    const isLocalHost =
+      window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+    const host = isLocalHost ? `${window.location.hostname}:18080` : window.location.host;
     const wsUrl = `${protocol}//${host}/api/v1/arena/ws`;
 
     try {

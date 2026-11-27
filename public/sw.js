@@ -32,14 +32,30 @@ function isCacheableApi(pathname) {
   return CACHEABLE_API.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
 }
 
+const MAX_STATIC_ENTRIES = 120;
+const MAX_PAGE_ENTRIES = 40;
+
+async function trimCache(cache, maxEntries) {
+  try {
+    const keys = await cache.keys();
+    if (keys.length <= maxEntries) return;
+    await Promise.all(keys.slice(0, keys.length - maxEntries).map((key) => cache.delete(key)));
+  } catch {
+    // Best-effort cache bound.
+  }
+}
+
 function cacheNamespace(request) {
   const auth = request.headers.get('Authorization') || '';
   const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
   if (!token) return 'public';
   try {
     const payload = token.split('.')[1];
+    if (!payload) return `token-${token.slice(-16)}`;
     const normalized = payload.replace(/-/g, '+').replace(/_/g, '/');
-    const decoded = JSON.parse(atob(normalized + '='.repeat((4 - (normalized.length % 4)) % 4)));
+    const binary = atob(normalized + '='.repeat((4 - (normalized.length % 4)) % 4));
+    const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+    const decoded = JSON.parse(new TextDecoder().decode(bytes));
     const id = decoded?.userId ?? decoded?.user_id ?? decoded?.sub;
     if (typeof id === 'string' && id) return `user-${id}`;
   } catch {
@@ -71,7 +87,10 @@ async function navigationResponse(request) {
   try {
     const response = await fetch(request);
     if (!isSensitiveResponse(response) && (response.headers.get('content-type') || '').includes('text/html')) {
-      cache.put(request, response.clone()).catch(() => {});
+      cache
+        .put(request, response.clone())
+        .then(() => trimCache(cache, MAX_PAGE_ENTRIES))
+        .catch(() => {});
     }
     return response;
   } catch {
@@ -135,6 +154,8 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  if (url.pathname === '/sw.js') return;
+
   const isStatic =
     url.pathname.startsWith('/_next/static/') ||
     /\.(?:css|js|svg|png|jpg|jpeg|webp|woff2?)$/.test(url.pathname);
@@ -148,7 +169,10 @@ self.addEventListener('fetch', (event) => {
         .then((response) => {
           if (response.ok) {
             const copy = response.clone();
-            caches.open(STATIC_CACHE).then((cache) => cache.put(request, copy)).catch(() => {});
+            caches
+              .open(STATIC_CACHE)
+              .then((cache) => cache.put(request, copy).then(() => trimCache(cache, MAX_STATIC_ENTRIES)))
+              .catch(() => {});
           }
           return response;
         })

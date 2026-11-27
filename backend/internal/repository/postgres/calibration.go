@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/lib/pq"
 )
 
 type CalibrationRepo struct{ db *sql.DB }
@@ -25,6 +26,11 @@ func calibrationSkillForType(qType string) string {
 }
 
 func scoreToRubric05(score float64) int {
+	// Production evaluations store normalized scores in [0, 1], while DET-scaled
+	// scores and fixtures use [10, 160]. Convert normalized scores before bucketing.
+	if score > 0 && score <= 1.0 {
+		score *= 160
+	}
 	switch {
 	case score <= 30:
 		return 0
@@ -193,15 +199,13 @@ func (r *CalibrationRepo) listCalibrationItems(ctx context.Context, skill, revie
 		return items, nil
 	}
 
-	// Load associated reviews
+	// Load associated reviews only for the selected evaluations instead of scanning the full table.
 	revRows, err := execer(ctx, r.db).QueryContext(ctx, `
 		SELECT cr.id, cr.evaluation_id, cr.reviewer_id, cr.skill, cr.rubric_score, cr.notes, cr.is_adjudication, cr.created_at, cr.updated_at
 		FROM calibration_reviews cr
-		INNER JOIN evaluations e ON e.id = cr.evaluation_id
-		INNER JOIN test_sessions ts ON ts.id = e.session_id
-		INNER JOIN calibration_consents cc ON cc.user_id = ts.user_id AND cc.revoked_at IS NULL
+		WHERE cr.evaluation_id = ANY($1)
 		ORDER BY cr.created_at ASC
-	`)
+	`, pq.Array(evalIDs))
 	if err != nil {
 		return nil, err
 	}

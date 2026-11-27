@@ -7,6 +7,7 @@ import (
 	"det-academy-backend/internal/config"
 	"det-academy-backend/internal/repository"
 	"det-academy-backend/internal/service"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -21,16 +22,19 @@ import (
 	chimiddleware "github.com/go-chi/chi/v5/middleware"
 )
 
+const maxRateLimitBuckets = 10000
+
 type rateBucket struct {
 	windowStart time.Time
 	count       int
 }
 
 type rateLimiter struct {
-	mu      sync.Mutex
-	buckets map[string]*rateBucket
-	limit   int
-	window  time.Duration
+	mu        sync.Mutex
+	buckets   map[string]*rateBucket
+	limit     int
+	window    time.Duration
+	lastSweep time.Time
 }
 
 func newRateLimiter(limit int, window time.Duration) *rateLimiter {
@@ -41,15 +45,22 @@ func (l *rateLimiter) allow(key string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := time.Now()
-	// Opportunistically drop expired buckets so a long-running process does
-	// not retain one entry per address forever.
-	for bucketKey, bucket := range l.buckets {
-		if now.Sub(bucket.windowStart) > l.window {
-			delete(l.buckets, bucketKey)
+	// Sweep expired buckets periodically or when the map grows large instead
+	// of O(N) scanning the entire map on every request.
+	if len(l.buckets) >= maxRateLimitBuckets || now.Sub(l.lastSweep) >= l.window {
+		for bucketKey, bucket := range l.buckets {
+			if now.Sub(bucket.windowStart) > l.window {
+				delete(l.buckets, bucketKey)
+			}
 		}
+		l.lastSweep = now
 	}
 	bucket, ok := l.buckets[key]
-	if !ok {
+	if !ok || now.Sub(bucket.windowStart) > l.window {
+		if !ok && len(l.buckets) >= maxRateLimitBuckets {
+			// Bound memory under IP-flood fallback when DB rate-limit store is unavailable.
+			return false
+		}
 		l.buckets[key] = &rateBucket{windowStart: now, count: 1}
 		return true
 	}
@@ -372,9 +383,27 @@ func MetricsMiddleware(next http.Handler) http.Handler {
 			metricErrors.Add(1)
 		}
 		if r.URL.Path != "/metrics" && r.URL.Path != "/api/v1/metrics" {
-			// Keep a compact structured line without query strings or bodies.
-			fmt.Printf("{\"level\":\"info\",\"msg\":\"request\",\"method\":%q,\"path\":%q,\"status\":%d,\"duration_ms\":%d,\"request_id\":%q}\n",
-				r.Method, r.URL.Path, recorder.status, time.Since(start).Milliseconds(), chimiddleware.GetReqID(r.Context()))
+			// Keep a compact valid JSON line without query strings or bodies.
+			line, err := json.Marshal(struct {
+				Level      string `json:"level"`
+				Msg        string `json:"msg"`
+				Method     string `json:"method"`
+				Path       string `json:"path"`
+				Status     int    `json:"status"`
+				DurationMs int64  `json:"duration_ms"`
+				RequestID  string `json:"request_id"`
+			}{
+				Level:      "info",
+				Msg:        "request",
+				Method:     r.Method,
+				Path:       r.URL.Path,
+				Status:     recorder.status,
+				DurationMs: time.Since(start).Milliseconds(),
+				RequestID:  chimiddleware.GetReqID(r.Context()),
+			})
+			if err == nil {
+				fmt.Println(string(line))
+			}
 		}
 	})
 }

@@ -17,6 +17,8 @@ import (
 	"time"
 )
 
+var defaultPostboxHTTPClient = &http.Client{Timeout: 10 * time.Second}
+
 // PostboxSender delivers mail through the Yandex Cloud Postbox HTTPS API
 // (Amazon SES v2 compatible, Signature Version 4). It exists because some
 // hosting providers block outbound SMTP ports; 443 usually remains open.
@@ -127,7 +129,11 @@ func (s *PostboxSender) Send(ctx context.Context, msg Message) error {
 		return err
 	}
 
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint+path, bytes.NewReader(body))
+	reqURL := *parsed
+	reqURL.Path = path
+	reqURL.RawPath = ""
+	reqURL.RawQuery = ""
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, reqURL.String(), bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("postbox: request: %w", err)
 	}
@@ -137,7 +143,7 @@ func (s *PostboxSender) Send(ctx context.Context, msg Message) error {
 
 	client := s.Client
 	if client == nil {
-		client = &http.Client{Timeout: s.timeout()}
+		client = defaultPostboxHTTPClient
 	}
 	response, err := client.Do(request)
 	if err != nil {

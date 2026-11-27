@@ -54,10 +54,14 @@ func (s *SMTPSender) Check(ctx context.Context) error {
 	var conn net.Conn
 	var err error
 	if s.ImplicitTLS {
-		conn, err = tls.DialWithDialer(dialer, "tcp", s.address(), &tls.Config{
-			ServerName: s.Host,
-			MinVersion: tls.VersionTLS12,
-		})
+		tlsDialer := &tls.Dialer{
+			NetDialer: dialer,
+			Config: &tls.Config{
+				ServerName: s.Host,
+				MinVersion: tls.VersionTLS12,
+			},
+		}
+		conn, err = tlsDialer.DialContext(ctx, "tcp", s.address())
 	} else {
 		conn, err = dialer.DialContext(ctx, "tcp", s.address())
 	}
@@ -93,10 +97,14 @@ func (s *SMTPSender) Send(ctx context.Context, msg Message) error {
 
 	var conn net.Conn
 	if s.ImplicitTLS {
-		conn, err = tls.DialWithDialer(dialer, "tcp", addr, &tls.Config{
-			ServerName: s.Host,
-			MinVersion: tls.VersionTLS12,
-		})
+		tlsDialer := &tls.Dialer{
+			NetDialer: dialer,
+			Config: &tls.Config{
+				ServerName: s.Host,
+				MinVersion: tls.VersionTLS12,
+			},
+		}
+		conn, err = tlsDialer.DialContext(ctx, "tcp", addr)
 	} else {
 		conn, err = dialer.DialContext(ctx, "tcp", addr)
 	}
@@ -205,7 +213,7 @@ func buildRawMessage(from string, msg Message) []byte {
 	buf.WriteString("From: " + fromHeader + "\r\n")
 	buf.WriteString("To: " + msg.To + "\r\n")
 	buf.WriteString("Subject: " + mime.QEncoding.Encode("UTF-8", msg.Subject) + "\r\n")
-	buf.WriteString("Date: " + time.Now().Format(time.RFC1123Z) + "\r\n")
+	buf.WriteString("Date: " + time.Now().UTC().Format(time.RFC1123Z) + "\r\n")
 	buf.WriteString("MIME-Version: 1.0\r\n")
 	buf.WriteString("Content-Type: text/html; charset=UTF-8\r\n")
 	buf.WriteString("Content-Transfer-Encoding: quoted-printable\r\n")

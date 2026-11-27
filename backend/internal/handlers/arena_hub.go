@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"det-academy-backend/internal/config"
 	"det-academy-backend/internal/repository"
 	"encoding/json"
@@ -251,6 +252,7 @@ type ArenaHub struct {
 	rooms      map[string]*ArenaRoom
 	register   chan *ArenaClient
 	unregister chan *ArenaClient
+	done       chan struct{}
 	mu         sync.Mutex
 }
 
@@ -261,21 +263,46 @@ func NewArenaHub() *ArenaHub {
 		rooms:      make(map[string]*ArenaRoom),
 		register:   make(chan *ArenaClient),
 		unregister: make(chan *ArenaClient),
+		done:       make(chan struct{}),
 	}
 }
 
 func (h *ArenaHub) Run() {
+	h.RunWithContext(context.Background())
+}
+
+func (h *ArenaHub) RunWithContext(ctx context.Context) {
+	defer close(h.done)
 	// Background queue checker for bot matchmaker if no human opponent joins
 	go func() {
 		ticker := time.NewTicker(2 * time.Second)
 		defer ticker.Stop()
-		for range ticker.C {
-			h.checkWaitingBots()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				h.checkWaitingBots()
+			}
 		}
 	}()
 
 	for {
 		select {
+		case <-ctx.Done():
+			h.mu.Lock()
+			for _, room := range h.rooms {
+				room.signalStop()
+			}
+			for client := range h.clients {
+				client.close()
+			}
+			h.clients = make(map[*ArenaClient]bool)
+			h.waiting = nil
+			h.rooms = make(map[string]*ArenaRoom)
+			h.mu.Unlock()
+			return
+
 		case client := <-h.register:
 			h.mu.Lock()
 			h.clients[client] = true
@@ -789,7 +816,11 @@ func (h *ArenaHandler) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 
 	// Reader pump
 	defer func() {
-		h.hub.unregister <- client
+		select {
+		case h.hub.unregister <- client:
+		case <-h.hub.done:
+			client.close()
+		}
 		_ = conn.Close()
 	}()
 
@@ -809,19 +840,61 @@ func (h *ArenaHandler) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 		case "join_queue":
 			var p JoinQueuePayload
 			_ = json.Unmarshal(msg.Payload, &p)
-			// Name comes from the authenticated user, not the client payload.
-			if p.PlayerELO >= 1000 && p.PlayerELO <= 3000 {
+			// Derive ELO from server-owned mock sessions when available instead of trusting arbitrary client values.
+			derivedELO := 0
+			if h.sessionRepo != nil {
+				if sessions, sErr := h.sessionRepo.GetUserSessions(r.Context(), userID); sErr == nil {
+					bestScore := 0
+					for _, s := range sessions {
+						if s.Status == "COMPLETED" && s.OverallScore != nil && *s.OverallScore > bestScore {
+							bestScore = *s.OverallScore
+						}
+					}
+					if bestScore > 0 {
+						derivedELO = 1200 + (bestScore-95)*16
+						if derivedELO < 1000 {
+							derivedELO = 1000
+						} else if derivedELO > 2400 {
+							derivedELO = 2400
+						}
+					}
+				}
+			}
+			if derivedELO > 0 {
+				client.setELO(derivedELO)
+			} else if p.PlayerELO >= 1000 && p.PlayerELO <= 2200 {
 				client.setELO(p.PlayerELO)
 			}
 			if client.getRoom() == nil {
-				h.hub.register <- client
+				select {
+				case h.hub.register <- client:
+				case <-h.hub.done:
+					return
+				}
 			}
 
 		case "player_progress":
 			room := client.getRoom()
 			if room != nil {
 				var p ProgressPayload
-				_ = json.Unmarshal(msg.Payload, &p)
+				if err := json.Unmarshal(msg.Payload, &p); err != nil {
+					continue
+				}
+				if p.ProgressPct < 0 {
+					p.ProgressPct = 0
+				} else if p.ProgressPct > 100 {
+					p.ProgressPct = 100
+				}
+				if p.CurrentWPM < 0 {
+					p.CurrentWPM = 0
+				} else if p.CurrentWPM > 300 {
+					p.CurrentWPM = 300
+				}
+				if math.IsNaN(p.Accuracy) || math.IsInf(p.Accuracy, 0) || p.Accuracy < 0 {
+					p.Accuracy = 0
+				} else if p.Accuracy > 1 {
+					p.Accuracy = 1
+				}
 
 				oppMsg, _ := json.Marshal(map[string]interface{}{
 					"type":    "opponent_progress",

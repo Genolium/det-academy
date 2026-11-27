@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // SpeechPause is one silence interval detected in the recorded answer.
@@ -106,8 +107,10 @@ func AnalyzeSpeech(ctx context.Context, audioPath, transcript string) (*SpeechMe
 }
 
 func probeDuration(ctx context.Context, ffprobe, audioPath string) (float64, error) {
-	output, err := exec.CommandContext(ctx, ffprobe,
-		"-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", audioPath,
+	probeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	output, err := exec.CommandContext(probeCtx, ffprobe,
+		"-v", "error", "-protocol_whitelist", "file,pipe", "-show_entries", "format=duration", "-of", "csv=p=0", audioPath,
 	).Output()
 	if err != nil {
 		return 0, fmt.Errorf("audio analysis: probe failed: %w", err)
@@ -128,7 +131,9 @@ func runSpeechFilterPass(ctx context.Context, ffmpeg, audioPath string) (string,
 		"silencedetect=noise=%ddB:d=%.2f,astats=metadata=1:reset=1,ametadata=print:key=lavfi.astats.Overall.RMS_level",
 		silenceThresholdDB, silenceMinDuration,
 	)
-	output, err := exec.CommandContext(ctx, ffmpeg,
+	ffCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	output, err := exec.CommandContext(ffCtx, ffmpeg,
 		"-hide_banner", "-nostats", "-protocol_whitelist", "file,pipe", "-t", "240", "-i", audioPath, "-af", filter, "-f", "null", "-",
 	).CombinedOutput()
 	return string(output), err

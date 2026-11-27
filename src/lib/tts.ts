@@ -9,6 +9,7 @@ const SERVER_TTS = process.env.NEXT_PUBLIC_TTS_PROVIDER === 'server';
 
 let currentAudio: HTMLAudioElement | null = null;
 let currentUrl: string | null = null;
+let currentFetchAbort: AbortController | null = null;
 let abortCurrentPlayback: (() => void) | null = null;
 let playbackGeneration = 0;
 
@@ -20,6 +21,10 @@ export function isServerTTSEnabled(): boolean {
 }
 
 function releaseCurrent(): void {
+  if (currentFetchAbort) {
+    currentFetchAbort.abort();
+    currentFetchAbort = null;
+  }
   const abortFn = abortCurrentPlayback;
   abortCurrentPlayback = null;
   if (abortFn) abortFn();
@@ -51,10 +56,15 @@ export async function playServerTTS(text: string, rate: number = 0.92): Promise<
   const generation = ++playbackGeneration;
   releaseCurrent();
 
+  const controller = new AbortController();
+  currentFetchAbort = controller;
+
   try {
     const response = await fetch(`/api/v1/tts?text=${encodeURIComponent(text)}`, {
       cache: 'force-cache',
+      signal: controller.signal,
     });
+    if (currentFetchAbort === controller) currentFetchAbort = null;
     if (generation !== playbackGeneration) return 'aborted';
     if (!response.ok) return 'failed';
     const blob = await response.blob();

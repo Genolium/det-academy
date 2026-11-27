@@ -18,11 +18,39 @@ function CallbackContent() {
   const [status, setStatus] = useState<'loading' | 'success' | 'error'>('loading');
   const [message, setMessage] = useState<string>(t('Выполняется обработка авторизации...', 'Processing authorization...'));
   const processedKeyRef = useRef<string | null>(null);
+  const redirectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (redirectTimerRef.current) {
+        clearTimeout(redirectTimerRef.current);
+        redirectTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const dedupKey = searchParams.toString() || (typeof window !== 'undefined' ? window.location.hash : 'empty');
     if (processedKeyRef.current === dedupKey) return;
     processedKeyRef.current = dedupKey;
+
+    const readSessionStorage = (key: string): string | undefined => {
+      if (typeof window === 'undefined') return undefined;
+      try {
+        return sessionStorage.getItem(key) || undefined;
+      } catch {
+        return undefined;
+      }
+    };
+    const clearOAuthSessionStorage = () => {
+      if (typeof window === 'undefined') return;
+      try {
+        sessionStorage.removeItem('vk_code_verifier');
+        sessionStorage.removeItem('oauth_nonce');
+      } catch {
+        // Ignore restricted storage contexts.
+      }
+    };
 
     const processOAuth = async () => {
       // 1. Check for error from provider
@@ -35,8 +63,8 @@ function CallbackContent() {
 
       const code = searchParams.get('code');
       const deviceId = searchParams.get('device_id') || undefined;
-      const codeVerifier = typeof window !== 'undefined' ? sessionStorage.getItem('vk_code_verifier') || undefined : undefined;
-      const nonce = typeof window !== 'undefined' ? sessionStorage.getItem('oauth_nonce') || undefined : undefined;
+      const codeVerifier = readSessionStorage('vk_code_verifier');
+      const nonce = readSessionStorage('oauth_nonce');
       const origin = typeof window !== 'undefined' ? window.location.origin : 'https://det-academy.ru';
       const redirectUri = `${origin}/auth/callback`;
 
@@ -92,13 +120,10 @@ function CallbackContent() {
             nonce,
             state,
           });
-          if (typeof window !== 'undefined') {
-            sessionStorage.removeItem('vk_code_verifier');
-            sessionStorage.removeItem('oauth_nonce');
-          }
+          clearOAuthSessionStorage();
           setStatus('success');
           setMessage(t('Аккаунт успешно привязан! Перенаправление в личный кабинет...', 'Account linked. Redirecting to your profile...'));
-          setTimeout(() => {
+          redirectTimerRef.current = setTimeout(() => {
             router.push('/profile?tab=security&linked=success');
           }, 1200);
         } else {
@@ -113,15 +138,12 @@ function CallbackContent() {
             nonce,
             state,
           });
-          if (typeof window !== 'undefined') {
-            sessionStorage.removeItem('vk_code_verifier');
-            sessionStorage.removeItem('oauth_nonce');
-          }
+          clearOAuthSessionStorage();
 
           if (ok) {
             setStatus('success');
             setMessage(t('Вы успешно авторизованы! Перенаправление...', 'Signed in successfully. Redirecting...'));
-            setTimeout(() => {
+            redirectTimerRef.current = setTimeout(() => {
               router.push('/dashboard');
             }, 1000);
           } else {

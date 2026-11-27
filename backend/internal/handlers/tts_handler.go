@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"math"
@@ -122,7 +123,11 @@ func (h *TTSHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	audio, _, err := h.Provider.Synthesize(r.Context(), text)
+	// Detach synthesis from the first caller's cancellation so concurrent
+	// requests waiting on the same cache key can still receive the cached audio.
+	synthCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 45*time.Second)
+	defer cancel()
+	audio, _, err := h.Provider.Synthesize(synthCtx, text)
 	if err != nil {
 		RespondError(w, http.StatusBadGateway, "speech synthesis failed")
 		return
@@ -136,13 +141,16 @@ func (h *TTSHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	tmp, err := os.CreateTemp(h.Dir, "tts-*")
 	if err == nil {
+		tmpName := tmp.Name()
 		if _, writeErr := tmp.Write(audio); writeErr == nil {
 			_ = tmp.Sync()
 			_ = tmp.Close()
-			_ = os.Rename(tmp.Name(), path)
+			if renameErr := os.Rename(tmpName, path); renameErr != nil {
+				_ = os.Remove(tmpName)
+			}
 		} else {
 			_ = tmp.Close()
-			_ = os.Remove(tmp.Name())
+			_ = os.Remove(tmpName)
 		}
 	}
 	writeTTSAudio(w, audio, "miss")

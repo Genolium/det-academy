@@ -68,13 +68,18 @@ func (s *S3Store) objectKey(name string) string {
 	return clean
 }
 
+const maxS3PutBytes = 50 << 20 // 50 MiB defensive upload cap
+
 func (s *S3Store) Put(name string, r io.Reader) (string, int64, error) {
-	data, err := io.ReadAll(r)
+	data, err := io.ReadAll(io.LimitReader(r, maxS3PutBytes+1))
 	if err != nil {
 		return "", 0, err
 	}
 	if len(data) == 0 {
 		return "", 0, os.ErrInvalid
+	}
+	if int64(len(data)) > maxS3PutBytes {
+		return "", 0, fmt.Errorf("s3 put: object exceeds %d byte limit", maxS3PutBytes)
 	}
 
 	key := s.objectKey(name)
@@ -245,7 +250,10 @@ func encodeSortedQuery(q url.Values) string {
 	sort.Strings(keys)
 	parts := make([]string, 0, len(keys))
 	for _, k := range keys {
-		parts = append(parts, url.QueryEscape(k)+"="+url.QueryEscape(q.Get(k)))
+		// AWS SigV4 requires spaces to be percent-encoded as %20, not +.
+		ek := strings.ReplaceAll(url.QueryEscape(k), "+", "%20")
+		ev := strings.ReplaceAll(url.QueryEscape(q.Get(k)), "+", "%20")
+		parts = append(parts, ek+"="+ev)
 	}
 	return strings.Join(parts, "&")
 }

@@ -37,6 +37,22 @@ interface SrsStorage {
   totalReviewed: number;
 }
 
+function localDateString(date: Date = new Date()): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function shuffleItems<T>(items: T[]): T[] {
+  const copy = [...items];
+  for (let i = copy.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
 export const SrsFlashcards: React.FC = () => {
   const [vocabData, setVocabData] = useState<VocabWord[]>([]);
   const { locale } = useSettingsStore();
@@ -155,8 +171,8 @@ export const SrsFlashcards: React.FC = () => {
     }
   }, [storageKey]);
 
-  // Today's date string YYYY-MM-DD
-  const todayStr = useMemo(() => new Date().toISOString().split('T')[0], []);
+  // Today's local calendar date string YYYY-MM-DD
+  const todayStr = useMemo(() => localDateString(), []);
 
   // Partition cards into queues
   const { dueCards, newCards, allCards } = useMemo(() => {
@@ -231,12 +247,13 @@ export const SrsFlashcards: React.FC = () => {
 
   const recallOptions = useMemo(() => {
     if (!currentWord) return [];
-    const pool = vocabData
-      .filter((entry) => entry.id !== currentWord.id && entry.definitionEn)
-      .sort(() => Math.random() - 0.5)
+    const candidates = vocabData.filter(
+      (entry) => entry.id !== currentWord.id && entry.definitionEn
+    );
+    const pool = shuffleItems(candidates)
       .slice(0, 3)
       .map((entry) => entry.definitionEn);
-    return [currentWord.definitionEn, ...pool].sort(() => Math.random() - 0.5);
+    return shuffleItems([currentWord.definitionEn, ...pool]);
   }, [currentWord, vocabData]);
 
   const cardProgress = currentWord
@@ -288,12 +305,12 @@ export const SrsFlashcards: React.FC = () => {
 
     const nextDueDateObj = new Date();
     nextDueDateObj.setDate(nextDueDateObj.getDate() + intervalDays);
-    const nextDueDateStr = nextDueDateObj.toISOString().split('T')[0];
+    const nextDueDateStr = localDateString(nextDueDateObj);
 
-    // Honest streak calculation
+    // Honest streak calculation in the learner's local calendar day
     const yesterday = new Date();
     yesterday.setDate(yesterday.getDate() - 1);
-    const yesterdayStr = yesterday.toISOString().split('T')[0];
+    const yesterdayStr = localDateString(yesterday);
 
     let newStreak = storage.streakDays;
     if (storage.lastStudiedDate === todayStr) {

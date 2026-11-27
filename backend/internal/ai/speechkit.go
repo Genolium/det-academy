@@ -141,6 +141,19 @@ func (s *SpeechKitTranscriber) recognizeChunk(ctx context.Context, chunkPath str
 // splitWithFFmpeg converts any supported input to 16 kHz mono OggOpus and cuts
 // it into chunks of at most ChunkSeconds.
 func (s *SpeechKitTranscriber) splitWithFFmpeg(ctx context.Context, audioPath string) ([]string, func(), error) {
+	trimmedPath := strings.TrimSpace(audioPath)
+	if trimmedPath == "" || strings.HasPrefix(trimmedPath, "-") || strings.Contains(trimmedPath, "://") {
+		return nil, func() {}, errors.New("speechkit: invalid audio path")
+	}
+	absAudioPath, err := filepath.Abs(trimmedPath)
+	if err != nil {
+		return nil, func() {}, fmt.Errorf("speechkit: resolve path: %w", err)
+	}
+	info, err := os.Stat(absAudioPath)
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, func() {}, errors.New("speechkit: regular audio file required")
+	}
+
 	ffmpegPath, err := exec.LookPath("ffmpeg")
 	if err != nil {
 		return nil, func() {}, errors.New("speechkit: ffmpeg is required to convert WebM audio")
@@ -159,7 +172,8 @@ func (s *SpeechKitTranscriber) splitWithFFmpeg(ctx context.Context, audioPath st
 	pattern := filepath.Join(dir, "chunk_%03d.ogg")
 	args := []string{
 		"-hide_banner", "-loglevel", "error", "-y",
-		"-i", audioPath,
+		"-protocol_whitelist", "file,pipe",
+		"-i", absAudioPath,
 		"-t", "240",
 		"-ac", "1", "-ar", "16000",
 		"-c:a", "libopus", "-b:a", "32k",
@@ -168,7 +182,9 @@ func (s *SpeechKitTranscriber) splitWithFFmpeg(ctx context.Context, audioPath st
 		"-reset_timestamps", "1",
 		pattern,
 	}
-	cmd := exec.CommandContext(ctx, ffmpegPath, args...)
+	ffCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ffCtx, ffmpegPath, args...)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		cleanup()
 		return nil, func() {}, fmt.Errorf("speechkit: ffmpeg failed: %w (%s)", err, strings.TrimSpace(string(output)))
