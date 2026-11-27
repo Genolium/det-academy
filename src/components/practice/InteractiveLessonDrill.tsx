@@ -162,6 +162,21 @@ export const InteractiveLessonDrill: React.FC<InteractiveLessonDrillProps> = ({
         score,
       });
       setServerGradedBadge({ isCorrect: result.isCorrect, score: result.score });
+      if (typeof window !== 'undefined') {
+        const params = new URLSearchParams(window.location.search);
+        const recLogId = params.get('recLogId');
+        const recQuestionId = params.get('questionId') || assignmentQuestionId;
+        if (recLogId && recQuestionId) {
+          void api
+            .recordRecommendationOutcome({
+              recommendationLogId: recLogId,
+              questionId: recQuestionId,
+              isCorrect: result.isCorrect,
+              score: result.score,
+            })
+            .catch(() => {});
+        }
+      }
     } catch {
       // The local result is still shown; the assignment may already be consumed.
     }

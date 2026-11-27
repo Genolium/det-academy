@@ -252,6 +252,21 @@ export function ServerAssignmentDrill({
         timeSpentSec,
       });
       setResult(attempt);
+      if (typeof window !== 'undefined') {
+        const params = new URLSearchParams(window.location.search);
+        const recLogId = params.get('recLogId');
+        const recQuestionId = params.get('questionId') || assignment.questionId;
+        if (recLogId && recQuestionId) {
+          void api
+            .recordRecommendationOutcome({
+              recommendationLogId: recLogId,
+              questionId: recQuestionId,
+              isCorrect: attempt.isCorrect,
+              score: attempt.score,
+            })
+            .catch(() => {});
+        }
+      }
       onSubmitted?.();
       if (attempt.isCorrect || attempt.score >= 0.6) onCompleted?.();
     } catch {
