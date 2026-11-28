@@ -6,8 +6,10 @@ Site: `https://det-academy.ru`.
 ## What is installed
 
 `src/components/analytics/YandexMetrika.tsx` renders at the very top of
-`<body>` in `src/app/layout.tsx`, so the counter is present on every route.
-It injects the official `mc.yandex.ru/metrika/tag.js` loader once per document
+`<body>` in `src/app/layout.tsx` on public routes (private routes `/auth`,
+`/admin`, `/profile`, `/test`, `/dashboard`, `/teacher`, and `/arena` are
+strictly excluded). It injects the official
+`https://mc.yandex.ru/metrika/tag.js?id=113844701` loader once per document
 and calls:
 
 ```js
@@ -17,13 +19,17 @@ ym(113844701, 'init', {
   clickmap: true,
   ecommerce: 'dataLayer',
   referrer: document.referrer,
-  url: location.href,
+  url: sanitizeUrl(location.href),
   accurateTrackBounce: true,
   trackLinks: true,
 });
 ```
 
 Notes:
+
+- `sanitizeUrl` preserves attribution parameters (`utm_*`, `yclid`) and the
+  Metrika checker (`_ym_debug=1`) on public pages while stripping hash fragments
+  and sensitive keys (`token`, `code`, `state`, `password`, `secret`, `key`, `email`).
 
 - `webvisor`, `clickmap`, `ecommerce` and accurate bounce are also configured in
   the counter settings in the Metrika UI. The tag options enable the client
@@ -49,35 +55,23 @@ initial hit is initialized with `ssr: true` together with the current `url` and
 moves consent to a cookie, the tag can be switched to `beforeInteractive` in the
 root layout to place it in the initial HTML as well.
 
-## Consent decision (default: consent required)
+## Consent decision (default: `always` on public routes, opt-out honored)
 
-Metrika is a tracking/analytics tool and sets cookies (`_ym_uid`, `_ym_d`,
-`_ym_isad`, Webvisor session data). The default behaviour is therefore:
+By default (`NEXT_PUBLIC_YM_CONSENT_MODE=always`), Metrika loads immediately on
+public routes so first-visit analytics and the Metrika UI checker (`?_ym_debug=1`)
+work without requiring a prior banner click, while still respecting explicit
+opt-out (`localStorage.det_cookie_consent === 'rejected'` when the visitor
+clicks «Только необходимое»). Private routes (`/auth`, `/admin`, `/profile`,
+`/test`, `/dashboard`, `/teacher`, `/arena`) never load Metrika.
 
-> The counter is **not loaded at all** until `localStorage.det_cookie_consent`
-> is `'true'` (the "Принять" action in the cookie banner).
+### Strict opt-in mode
 
-If the visitor chooses "Только необходимое", `det_cookie_consent` becomes
-`'rejected'` and Metrika is never injected. No `mc.yandex.ru` request is made
-before consent. Consent changes in the same tab are picked up through the
-Zustand settings store; changes in other tabs are picked up through the
-`storage` event. A future consent manager can also dispatch a
-`det:cookie-consent` window event.
-
-### Always-on mode (legal escape hatch)
-
-Some deployments may be legally allowed (or required by a different regulatory
-regime) to run analytics without prior consent. Set at build time:
+To delay loading until explicit banner acceptance (`det_cookie_consent === 'true'`),
+set at build time:
 
 ```bash
-NEXT_PUBLIC_YM_CONSENT_MODE=always
+NEXT_PUBLIC_YM_CONSENT_MODE=required
 ```
-
-Tradeoff, stated explicitly: in this mode the counter loads for every visitor
-before any consent action, `_ym_*` cookies are written immediately, and the
-`<noscript>` pixel is enabled. This is a privacy-relevant decision and must be
-approved by whoever owns the legal basis for the deployment. Do not enable it
-silently.
 
 ## Configuration
 
@@ -88,7 +82,7 @@ be present when `next build` runs.
 | --- | --- | --- |
 | `NEXT_PUBLIC_YM_ID` | `113844701` | Counter ID. Non-digits are stripped. |
 | `NEXT_PUBLIC_YM_ENABLED` | unset | `true` forces the counter on outside production (local, e2e). `false` forces it off everywhere, including production. |
-| `NEXT_PUBLIC_YM_CONSENT_MODE` | `required` | `required` = load only after consent. `always` = load immediately. |
+| `NEXT_PUBLIC_YM_CONSENT_MODE` | `always` | `always` = load immediately on public routes unless opted out. `required` = load only after explicit consent. |
 
 Loading matrix:
 
@@ -125,16 +119,18 @@ Use a test counter if you do not want local traffic in production statistics.
 
 ## CSP
 
-`https://mc.yandex.ru` is allowed in `script-src`, `connect-src` and `img-src`
-in:
+On public routes (`next.config.ts`), `https://mc.yandex.ru`,
+`https://mc.yandex.com` (`wss://mc.yandex.ru` for Webvisor), and
+`https://yastatic.net` are allowed in the relevant CSP directives, and
+`frame-ancestors` allows `'self'` plus Yandex Metrika / Webvisor origins
+(`metrika.yandex.ru`, `metrica.yandex.com`, `metrika.yandex.by`,
+`metrika.yandex.kz`, `webvisor.com`, `*.webvisor.com`) so Click Map and
+Webvisor playback work inside the Metrika UI.
 
-- `next.config.ts` (application headers);
-- `nginx/det-academy.ru.conf`;
-- `nginx/det-academy.ru.modern.conf`.
-
-`unsafe-eval` is **not** re-introduced. `img-src https:` already covered the
-pixel, but the explicit host documents intent. `frame-src` is unchanged:
-Webvisor records the page and does not require an iframe from `mc.yandex.ru`.
+Private app routes (`/dashboard`, `/test`, `/profile`, `/admin`, `/teacher`)
+receive a strict nonce CSP with `frame-ancestors 'none'` and
+`X-Frame-Options: DENY` from `src/proxy.ts` and never load the Metrika script.
+`unsafe-eval` is **not** re-introduced.
 
 ## How to verify
 
@@ -157,11 +153,9 @@ Webvisor records the page and does not require an iframe from `mc.yandex.ru`.
    ```
    The test aborts all `mc.yandex.ru` requests, so it never sends real hits.
 
-## Known follow-up (legal/UX, outside this change)
+## Cookie banner alignment
 
-The cookie banner copy still says "Без рекламы и трекинга" / "No ads, no
-tracking" (`src/lib/translations.ts`, `cookie.text`). With Metrika installed
-this is no longer accurate. The copy should mention analytics and link to the
-privacy policy's analytics section before launch. It was left untouched to
-avoid conflicting with the i18n/UI owners; whoever ships analytics must update
-it.
+`src/lib/translations.ts` (`cookie.text`) explicitly states that the site uses
+cookies and Yandex Metrika for functionality and analytics, matching the default
+`NEXT_PUBLIC_YM_CONSENT_MODE=always` behaviour with explicit opt-out via
+«Только необходимое» / «Essential only».

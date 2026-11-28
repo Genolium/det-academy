@@ -2,6 +2,7 @@ import { defineConfig, devices } from '@playwright/test';
 
 const PORT = 3103;
 const BASE_URL = `http://localhost:${PORT}`;
+const CHANNEL = process.env.PLAYWRIGHT_CHANNEL || 'chrome';
 
 /**
  * Dedicated config for the Yandex Metrika checks. The counter is normally
@@ -19,10 +20,10 @@ export default defineConfig({
   use: {
     baseURL: BASE_URL,
     trace: 'retain-on-failure',
-    channel: 'chrome',
+    channel: CHANNEL,
     serviceWorkers: 'block',
   },
-  projects: [{ name: 'metrika-chromium', use: { ...devices['Desktop Chrome'], channel: 'chrome' } }],
+  projects: [{ name: 'metrika-chromium', use: { ...devices['Desktop Chrome'], channel: CHANNEL } }],
   webServer: {
     command: `npm run dev -- --port ${PORT}`,
     url: BASE_URL,

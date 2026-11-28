@@ -41,18 +41,18 @@ async function ymIsDefined(page: Page): Promise<boolean> {
   return page.evaluate(() => typeof (window as unknown as { ym?: unknown }).ym === 'function');
 }
 
-test('loads exactly one counter after consent and tracks client-side navigation', async ({ page }) => {
+test('loads exactly one counter after consent, preserves UTM/debug params, strips tokens, and tracks client-side navigation', async ({ page }) => {
   const requests = await blockMetrika(page);
   await seedConsent(page, 'true');
-  await page.goto('/');
+  await page.goto('/?utm_source=telegram&_ym_debug=1&token=secret123#access_token=abc');
 
-  const tagScript = page.locator('script[src*="mc.yandex.ru/metrika/tag.js"]');
+  const tagScript = page.locator(`script[src="https://mc.yandex.ru/metrika/tag.js?id=${COUNTER_ID}"]`);
   await expect(tagScript).toHaveCount(1);
   await expect(page.locator('script#yandex-metrika')).toHaveCount(1);
-  expect(requests.some((url) => url.includes('/metrika/tag.js'))).toBe(true);
+  expect(requests.some((url) => url.includes(`/metrika/tag.js?id=${COUNTER_ID}`))).toBe(true);
 
   const calls = await readYmCalls(page);
-  const init = calls.find((call) => String(call[0]) === COUNTER_ID && call[1] === 'init');
+  const init = calls.find((call) => Number(call[0]) === Number(COUNTER_ID) && call[1] === 'init');
   expect(init, 'ym(113844701, "init", ...) must be called').toBeDefined();
   expect(init?.[2]).toMatchObject({
     ssr: true,
@@ -62,6 +62,12 @@ test('loads exactly one counter after consent and tracks client-side navigation'
     accurateTrackBounce: true,
     trackLinks: true,
   });
+  const initOpts = init?.[2] as { url?: string; referrer?: string };
+  expect(initOpts.url).toContain('utm_source=telegram');
+  expect(initOpts.url).toContain('_ym_debug=1');
+  expect(initOpts.url).not.toContain('secret123');
+  expect(initOpts.url).not.toContain('access_token');
+  expect(typeof initOpts.referrer).toBe('string');
 
   await page.locator('header a[href="/theory"]:visible').first().click();
   await page.waitForURL('**/theory');
@@ -74,24 +80,23 @@ test('loads exactly one counter after consent and tracks client-side navigation'
   await expect(tagScript).toHaveCount(1);
   await expect(page.locator('script#yandex-metrika')).toHaveCount(1);
   const callsAfterNavigation = await readYmCalls(page);
-  expect(callsAfterNavigation.filter((call) => String(call[0]) === COUNTER_ID && call[1] === 'init')).toHaveLength(1);
+  expect(callsAfterNavigation.filter((call) => Number(call[0]) === Number(COUNTER_ID) && call[1] === 'init')).toHaveLength(1);
 });
 
-test('waits for explicit consent before loading the counter', async ({ page }) => {
+test('loads immediately on first visit in default always mode and persists cookie consent', async ({ page }) => {
   const requests = await blockMetrika(page);
   await page.goto('/');
 
   await expect(page.getByRole('button', { name: 'Принять', exact: true })).toBeVisible();
-  expect(requests).toHaveLength(0);
-  await expect(page.locator('script#yandex-metrika')).toHaveCount(0);
-  expect(await ymIsDefined(page)).toBe(false);
-
-  await page.getByRole('button', { name: 'Принять', exact: true }).click();
-
   await expect(page.locator('script#yandex-metrika')).toHaveCount(1);
   await expect.poll(async () => (await readYmCalls(page)).length).toBeGreaterThan(0);
-  expect(requests.length).toBeGreaterThan(0);
+  expect(requests.some((url) => url.includes(`/metrika/tag.js?id=${COUNTER_ID}`))).toBe(true);
+
+  await page.getByRole('button', { name: 'Принять', exact: true }).click();
   expect(await page.evaluate((key) => window.localStorage.getItem(key), CONSENT_KEY)).toBe('true');
+  // Accepting must not re-init the counter.
+  const callsAfterAccept = await readYmCalls(page);
+  expect(callsAfterAccept.filter((call) => Number(call[0]) === Number(COUNTER_ID) && call[1] === 'init')).toHaveLength(1);
 });
 
 test('does not load the counter when consent is rejected', async ({ page }) => {
@@ -107,4 +112,17 @@ test('does not load the counter when consent is rejected', async ({ page }) => {
   expect(await ymIsDefined(page)).toBe(false);
   expect(requests).toHaveLength(0);
   await expect(page.getByRole('button', { name: 'Принять', exact: true })).toHaveCount(0);
+});
+
+test('never loads the counter on private auth/dashboard routes even after consent', async ({ page }) => {
+  const requests = await blockMetrika(page);
+  await seedConsent(page, 'true');
+  await page.goto('/auth');
+  await page.waitForLoadState('load');
+  await page.waitForTimeout(1000);
+
+  await expect(page.locator('script#yandex-metrika')).toHaveCount(0);
+  await expect(page.locator('script[src*="mc.yandex.ru"]')).toHaveCount(0);
+  expect(await ymIsDefined(page)).toBe(false);
+  expect(requests).toHaveLength(0);
 });

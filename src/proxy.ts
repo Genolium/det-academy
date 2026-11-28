@@ -60,7 +60,10 @@ export function proxy(request: NextRequest) {
   } else {
     response = NextResponse.next({ request: { headers: requestHeaders } });
   }
-  if (policy) response.headers.set('Content-Security-Policy', policy);
+  if (policy) {
+    response.headers.set('Content-Security-Policy', policy);
+    response.headers.set('X-Frame-Options', 'DENY');
+  }
   return response;
 }
 

@@ -71,7 +71,8 @@ export const CookieConsent: React.FC = () => {
         <div className="flex shrink-0 items-center justify-end gap-1.5 self-stretch sm:gap-2 sm:self-auto">
           <button
             onClick={() => {
-              localStorage.setItem('det_cookie_consent', 'rejected');
+              setCookieConsentAccepted(false);
+              window.dispatchEvent(new Event('det:cookie-consent'));
               setDismissed(true);
             }}
             className="h-11 shrink-0 cursor-pointer whitespace-nowrap rounded-full px-2.5 text-[12.5px] font-semibold text-neutral-400 transition-colors hover:bg-white/5 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D2F544] sm:h-9 sm:px-3"
@@ -81,6 +82,7 @@ export const CookieConsent: React.FC = () => {
           <button
             onClick={() => {
               setCookieConsentAccepted(true);
+              window.dispatchEvent(new Event('det:cookie-consent'));
               setDismissed(true);
             }}
             className="h-11 shrink-0 cursor-pointer whitespace-nowrap rounded-full bg-[#D2F544] px-4 text-[12.5px] font-bold text-[#0C2418] transition-colors hover:bg-[#C4F22C] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D2F544] focus-visible:ring-offset-2 focus-visible:ring-offset-[#111315] active:scale-[0.98] sm:h-9"

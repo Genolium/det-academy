@@ -619,7 +619,7 @@ export const translations: Record<Locale, Translations> = {
       applyBtn: 'Подробнее',
     },
     cookie: {
-      text: 'Необходимые cookie: вход и прогресс. Аналитика — только после согласия.',
+      text: 'Мы используем cookie и Яндекс.Метрику для работы сайта и аналитики.',
       accept: 'Принять',
       decline: 'Только необходимое',
       privacy: 'Подробнее',
@@ -1110,7 +1110,7 @@ export const translations: Record<Locale, Translations> = {
       applyBtn: 'Learn More',
     },
     cookie: {
-      text: 'Essential cookies: sign-in and progress. Analytics only after consent.',
+      text: 'We use cookies and Yandex Metrika for sign-in, progress, and site analytics.',
       accept: 'Accept',
       decline: 'Essential only',
       privacy: 'Details',

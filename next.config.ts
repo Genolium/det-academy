@@ -14,18 +14,19 @@ const nextConfig: NextConfig = {
       : '';
     const csp = [
       "default-src 'self'",
-      "script-src 'self' 'unsafe-inline' https://accounts.google.com https://www.gstatic.com https://mc.yandex.ru",
-      `connect-src 'self' https://api.dictionaryapi.dev https://accounts.google.com https://www.gstatic.com https://mc.yandex.ru wss://det-academy.ru${connectDevOrigins}`,
-      "img-src 'self' data: https: https://mc.yandex.ru",
+      "script-src 'self' 'unsafe-inline' https://accounts.google.com https://www.gstatic.com https://mc.yandex.ru https://mc.yandex.com https://yastatic.net",
+      `connect-src 'self' https://api.dictionaryapi.dev https://accounts.google.com https://www.gstatic.com https://mc.yandex.ru https://mc.yandex.com wss://mc.yandex.ru wss://det-academy.ru${connectDevOrigins}`,
+      "img-src 'self' data: https: https://mc.yandex.ru https://mc.yandex.com",
       "style-src 'self' 'unsafe-inline'",
-      'frame-src https://accounts.google.com',
+      'frame-src https://accounts.google.com https://mc.yandex.ru https://mc.yandex.com blob:',
+      "child-src 'self' blob: https://mc.yandex.ru https://mc.yandex.com",
       "font-src 'self' data:",
       "media-src 'self' blob: https:",
       "worker-src 'self' blob:",
       "object-src 'none'",
       "base-uri 'self'",
       "form-action 'self'",
-      "frame-ancestors 'self'",
+      "frame-ancestors 'self' https://metrika.yandex.ru https://metrica.yandex.com https://metrika.yandex.by https://metrika.yandex.kz https://webvisor.com https://*.webvisor.com",
     ].join('; ');
 
     return [
@@ -35,7 +36,6 @@ const nextConfig: NextConfig = {
           { key: 'Content-Security-Policy', value: csp },
           { key: 'Strict-Transport-Security', value: 'max-age=31536000; includeSubDomains' },
           { key: 'X-Content-Type-Options', value: 'nosniff' },
-          { key: 'X-Frame-Options', value: 'SAMEORIGIN' },
           { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
           {
             key: 'Permissions-Policy',

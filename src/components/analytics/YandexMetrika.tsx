@@ -10,10 +10,10 @@ import { useSettingsStore } from '@/store/useSettingsStore';
  *
  * Loading rules (see docs/metrika.md):
  *  - never in development/CI unless NEXT_PUBLIC_YM_ENABLED=true;
- *  - by default only after the visitor accepted analytics cookies
- *    (localStorage `det_cookie_consent === 'true'`);
- *  - NEXT_PUBLIC_YM_CONSENT_MODE=always is the explicit legal escape hatch for
- *    jurisdictions where the counter may load without prior consent.
+ *  - never on private routes (/auth, /admin, /profile, /test, /dashboard, /teacher, /arena);
+ *  - by default (`NEXT_PUBLIC_YM_CONSENT_MODE=always`) loads immediately on
+ *    public routes unless the visitor explicitly opted out (`det_cookie_consent === 'rejected'`);
+ *  - `NEXT_PUBLIC_YM_CONSENT_MODE=required` waits for explicit opt-in (`det_cookie_consent === 'true'`).
  *
  * The tag is injected exactly once per document. Client-side navigations are
  * tracked with an explicit `ym(..., 'hit', ...)` because the App Router never
@@ -22,8 +22,21 @@ import { useSettingsStore } from '@/store/useSettingsStore';
 
 const DEFAULT_COUNTER_ID = '113844701';
 const CONSENT_STORAGE_KEY = 'det_cookie_consent';
-const TAG_URL = 'https://mc.yandex.ru/metrika/tag.js';
+const TAG_BASE_URL = 'https://mc.yandex.ru/metrika/tag.js';
 const PRIVATE_ROUTE_PREFIXES = ['/auth', '/admin', '/profile', '/test', '/dashboard', '/teacher', '/arena'];
+const SENSITIVE_QUERY_KEYS = [
+  'token',
+  'access_token',
+  'refresh_token',
+  'id_token',
+  'code',
+  'state',
+  'password',
+  'secret',
+  'key',
+  'api_key',
+  'email',
+];
 
 function isPrivateRoute(pathname: string | null): boolean {
   if (!pathname) return false;
@@ -33,8 +46,24 @@ function isPrivateRoute(pathname: string | null): boolean {
   );
 }
 
+function sanitizePublicUrl(rawHref: string): string {
+  try {
+    const parsed = new URL(rawHref);
+    parsed.hash = '';
+    for (const key of Array.from(parsed.searchParams.keys())) {
+      if (SENSITIVE_QUERY_KEYS.includes(key.toLowerCase())) {
+        parsed.searchParams.delete(key);
+      }
+    }
+    return parsed.toString();
+  } catch {
+    return rawHref.split('#')[0];
+  }
+}
+
 export const YANDEX_METRIKA_ID =
   (process.env.NEXT_PUBLIC_YM_ID || DEFAULT_COUNTER_ID).replace(/\D/g, '') || DEFAULT_COUNTER_ID;
+const YANDEX_METRIKA_NUMERIC_ID = Number(YANDEX_METRIKA_ID);
 
 const COUNTER_ENABLED =
   process.env.NEXT_PUBLIC_YM_ENABLED === 'false'
@@ -42,7 +71,7 @@ const COUNTER_ENABLED =
     : process.env.NODE_ENV === 'production' || process.env.NEXT_PUBLIC_YM_ENABLED === 'true';
 
 const CONSENT_MODE: 'required' | 'always' =
-  process.env.NEXT_PUBLIC_YM_CONSENT_MODE === 'always' ? 'always' : 'required';
+  process.env.NEXT_PUBLIC_YM_CONSENT_MODE === 'required' ? 'required' : 'always';
 
 declare global {
   interface Window {
@@ -52,12 +81,33 @@ declare global {
 }
 
 function buildCounterSnippet(counterId: string): string {
-  // Same loader as the official snippet, wrapped in an idempotency guard so a
-  // React remount (StrictMode, error boundary recovery) never injects twice.
+  const numericId = Number(counterId);
+  const tagUrl = `${TAG_BASE_URL}?id=${counterId}`;
+  // Same loader as the official snippet (tag.js?id=...), wrapped in an
+  // idempotency guard so a React remount (StrictMode, error boundary recovery)
+  // never injects twice. Strips hash fragments and sensitive token params while
+  // preserving attribution (utm_*, yclid) and Metrika debugger (_ym_debug).
   return `
 (function () {
   if (window.__detYandexMetrikaLoaded) return;
   window.__detYandexMetrikaLoaded = true;
+  var sensitiveKeys = ${JSON.stringify(SENSITIVE_QUERY_KEYS)};
+  function sanitizeUrl(raw) {
+    try {
+      var u = new URL(raw);
+      u.hash = '';
+      var keys = [];
+      u.searchParams.forEach(function (_, k) { keys.push(k); });
+      for (var i = 0; i < keys.length; i++) {
+        if (sensitiveKeys.indexOf(keys[i].toLowerCase()) !== -1) {
+          u.searchParams.delete(keys[i]);
+        }
+      }
+      return u.toString();
+    } catch (err) {
+      return raw.split('#')[0];
+    }
+  }
   (function (m, e, t, r, i, k, a) {
     m[i] = m[i] || function () { (m[i].a = m[i].a || []).push(arguments); };
     m[i].l = 1 * new Date();
@@ -69,13 +119,14 @@ function buildCounterSnippet(counterId: string): string {
     k.async = 1;
     k.src = r;
     a.parentNode.insertBefore(k, a);
-  })(window, document, 'script', ${JSON.stringify(TAG_URL)}, 'ym');
-  ym(${JSON.stringify(counterId)}, 'init', {
+  })(window, document, 'script', ${JSON.stringify(tagUrl)}, 'ym');
+  ym(${numericId}, 'init', {
     ssr: true,
-    webvisor: false,
+    webvisor: true,
     clickmap: true,
     ecommerce: 'dataLayer',
-    url: location.origin + location.pathname,
+    referrer: document.referrer,
+    url: sanitizeUrl(location.href),
     accurateTrackBounce: true,
     trackLinks: true
   });
@@ -86,22 +137,27 @@ function buildCounterSnippet(counterId: string): string {
 export function YandexMetrika() {
   const pathname = usePathname();
   const storeConsent = useSettingsStore((state) => state.cookieConsentAccepted);
-  const [storedConsent, setStoredConsent] = useState(false);
+  const [consentState, setConsentState] = useState<'unknown' | 'accepted' | 'rejected'>('unknown');
   const [mounted, setMounted] = useState(false);
   const lastTrackedPathname = useRef(pathname);
+  const lastTrackedUrl = useRef<string | null>(null);
 
   useEffect(() => {
-    const readConsent = () => {
+    const readConsent = (): 'unknown' | 'accepted' | 'rejected' => {
       try {
-        return window.localStorage.getItem(CONSENT_STORAGE_KEY) === 'true';
+        const val = window.localStorage.getItem(CONSENT_STORAGE_KEY);
+        if (val === 'true') return 'accepted';
+        if (val === 'rejected') return 'rejected';
+        return 'unknown';
       } catch {
-        return false;
+        return 'unknown';
       }
     };
-    const sync = () => setStoredConsent(readConsent());
+    const sync = () => setConsentState(readConsent());
 
     sync();
     setMounted(true);
+    lastTrackedUrl.current = sanitizePublicUrl(window.location.href);
     window.addEventListener('storage', sync);
     // Allows a future consent UI (or a consent manager) to notify us directly.
     window.addEventListener('det:cookie-consent', sync);
@@ -111,21 +167,28 @@ export function YandexMetrika() {
     };
   }, []);
 
-  const consentGranted = CONSENT_MODE === 'always' || storeConsent || (mounted && storedConsent);
+  const explicitlyRejected = mounted && consentState === 'rejected' && !storeConsent;
+  const consentGranted =
+    CONSENT_MODE === 'always'
+      ? mounted && !explicitlyRejected
+      : storeConsent || (mounted && consentState === 'accepted');
   const blockedRoute = isPrivateRoute(pathname);
   const active = COUNTER_ENABLED && consentGranted && !blockedRoute;
 
   // App Router navigations do not reload the document, so the initial `init`
   // pageview must be followed by manual hits. The first render is skipped: the
-  // counter already counted it (ssr: true / url at init time). Query strings
-  // and hash fragments are stripped so OAuth/reset tokens never leak to analytics.
+  // counter already counted it (ssr: true / url at init time). Hash fragments
+  // and sensitive token query keys are stripped while UTM and _ym_debug survive.
   useEffect(() => {
     if (!active || lastTrackedPathname.current === pathname) return;
     if (typeof window.ym !== 'function') return;
+    const prevUrl = lastTrackedUrl.current || document.referrer;
+    const cleanUrl = sanitizePublicUrl(window.location.href);
     lastTrackedPathname.current = pathname;
-    const cleanUrl = `${window.location.origin}${window.location.pathname}`;
-    window.ym(YANDEX_METRIKA_ID, 'hit', cleanUrl, {
+    lastTrackedUrl.current = cleanUrl;
+    window.ym(YANDEX_METRIKA_NUMERIC_ID, 'hit', cleanUrl, {
       title: document.title,
+      referrer: prevUrl,
     });
   }, [active, pathname]);
 
