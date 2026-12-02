@@ -86,6 +86,7 @@ export const ReadThenSpeak: React.FC<ReadThenSpeakProps> = ({ onComplete }) => {
 
   const isCompletedRef = useRef(false);
   const isStartingRecordingRef = useRef(false);
+  const hasDraftRef = useRef(false);
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
   const timelineRef = useRef<SpeechTimeline | null>(null);
   const phaseRef = useRef<'prep' | 'speaking'>('prep');
@@ -112,6 +113,7 @@ export const ReadThenSpeak: React.FC<ReadThenSpeakProps> = ({ onComplete }) => {
     void loadAudioDraft(backendSessionId, serverQId).then((blob) => {
       if (!active || !blob) return;
       restoreAudio(blob);
+      hasDraftRef.current = true;
       setHasDraft(true);
     });
     return () => {
@@ -281,7 +283,7 @@ export const ReadThenSpeak: React.FC<ReadThenSpeakProps> = ({ onComplete }) => {
         );
       }
 
-      if (remaining <= SPEAK_SECONDS && phaseRef.current === 'prep' && !autoStartFailedRef.current) {
+      if (remaining <= SPEAK_SECONDS && phaseRef.current === 'prep' && !autoStartFailedRef.current && !hasDraftRef.current) {
         void startRecordingRef.current();
       }
 

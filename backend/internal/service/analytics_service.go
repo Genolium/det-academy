@@ -33,7 +33,7 @@ type analyticsCacheEntry struct {
 }
 
 type analyticsFlight struct {
-	wg      sync.WaitGroup
+	done    chan struct{}
 	payload any
 	err     error
 }
@@ -117,11 +117,14 @@ func (s *AnalyticsService) cached(ctx context.Context, key string, load func(con
 	}
 	if fl, ok := s.inflight[key]; ok {
 		s.mu.Unlock()
-		fl.wg.Wait()
-		return fl.payload, fl.err
+		select {
+		case <-fl.done:
+			return fl.payload, fl.err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	}
-	fl := &analyticsFlight{}
-	fl.wg.Add(1)
+	fl := &analyticsFlight{done: make(chan struct{})}
 	s.inflight[key] = fl
 	s.mu.Unlock()
 
@@ -136,7 +139,7 @@ func (s *AnalyticsService) cached(ctx context.Context, key string, load func(con
 			fl.err = errors.New("analytics loader panicked")
 			delete(s.inflight, key)
 			s.mu.Unlock()
-			fl.wg.Done()
+			close(fl.done)
 		}
 	}()
 
@@ -164,7 +167,7 @@ func (s *AnalyticsService) cached(ctx context.Context, key string, load func(con
 	delete(s.inflight, key)
 	done = true
 	s.mu.Unlock()
-	fl.wg.Done()
+	close(fl.done)
 	return payload, err
 }
 

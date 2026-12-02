@@ -17,6 +17,7 @@ const AUTH_MARKER_KEY = 'det_auth_present';
 const AUTH_MIGRATION_KEY = 'det_auth_migrating';
 const LEGACY_TOKEN_KEYS = ['det_token'] as const;
 const LEGACY_BEARER_ALLOWED = process.env.NEXT_PUBLIC_ALLOW_LEGACY_BEARER === 'true';
+let legacyMigrationDone = false;
 
 function getStorage(): Storage | null {
   if (typeof window === 'undefined') return null;
@@ -43,8 +44,10 @@ function clearLegacyToken(storage: Storage): void {
  * old key is removed on the first visit so an XSS payload cannot keep using it.
  */
 export function migrateLegacyAuthStorage(): void {
+  if (legacyMigrationDone) return;
   const storage = getStorage();
   if (!storage) return;
+  legacyMigrationDone = true;
   if (!LEGACY_BEARER_ALLOWED) {
     // One-time migration grace: keep an existing token long enough for the
     // app to exchange the old Bearer session for HttpOnly cookies on the next
@@ -151,8 +154,8 @@ export function getAuthToken(): string | null {
   const storage = getStorage();
   if (!storage) return null;
   migrateLegacyAuthStorage();
-  if (!LEGACY_BEARER_ALLOWED && storage.getItem(AUTH_MIGRATION_KEY) !== '1') return null;
   try {
+    if (!LEGACY_BEARER_ALLOWED && storage.getItem(AUTH_MIGRATION_KEY) !== '1') return null;
     return storage.getItem(SESSION_TOKEN_KEY);
   } catch {
     return null;

@@ -69,11 +69,38 @@ func (s *Service) Recommend(ctx context.Context, userID string, limit int, reque
 		return nil, fmt.Errorf("list active questions: %w", err)
 	}
 
-	goal, _ := s.storage.Study().GetGoals(ctx, userID)
-	sessions, _ := s.storage.Sessions().GetUserSessions(ctx, userID)
-	userErrors, _ := s.storage.Study().GetErrors(ctx, userID)
-	mastery, _ := s.storage.Study().GetSkillMastery(ctx, userID)
-	attempts, _ := s.storage.Study().GetPracticeAttempts(ctx, userID, "", 200)
+	goal, goalErr := s.storage.Study().GetGoals(ctx, userID)
+	if goalErr != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	sessions, sessErr := s.storage.Sessions().GetUserSessions(ctx, userID)
+	if sessErr != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		log.Printf("[Recommender] warning: load user sessions failed for %s: %v", userID, sessErr)
+	}
+	userErrors, errListErr := s.storage.Study().GetErrors(ctx, userID)
+	if errListErr != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		log.Printf("[Recommender] warning: load user errors failed for %s: %v", userID, errListErr)
+	}
+	mastery, masteryErr := s.storage.Study().GetSkillMastery(ctx, userID)
+	if masteryErr != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		log.Printf("[Recommender] warning: load skill mastery failed for %s: %v", userID, masteryErr)
+	}
+	attempts, attErr := s.storage.Study().GetPracticeAttempts(ctx, userID, "", 200)
+	if attErr != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		log.Printf("[Recommender] warning: load practice attempts failed for %s: %v", userID, attErr)
+	}
 
 	userCtx := ExtractUserContext(goal, sessions, userErrors, mastery, attempts, now)
 

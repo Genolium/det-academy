@@ -322,17 +322,40 @@ def predict_batch(model: dict[str, Any], X: np.ndarray) -> np.ndarray:
 
 
 def roc_auc(y_true: np.ndarray, y_score: np.ndarray) -> float:
+    if not np.all(np.isfinite(y_score)):
+        raise ValueError("roc_auc received non-finite scores")
     pos = y_true == 1.0
     neg = ~pos
     n_pos = int(pos.sum())
     n_neg = int(neg.sum())
     if n_pos == 0 or n_neg == 0:
         return 0.5
-    order = np.argsort(y_score)
-    ranks = np.empty_like(order, dtype=np.float64)
-    ranks[order] = np.arange(1, len(y_score) + 1, dtype=np.float64)
+    order = np.argsort(y_score, kind="mergesort")
+    sorted_scores = y_score[order]
+    n = len(sorted_scores)
+    # Assign exact mid-ranks to tied scores (Mann-Whitney U tie handling).
+    ranks_sorted = np.empty(n, dtype=np.float64)
+    i = 0
+    while i < n:
+        j = i + 1
+        while j < n and sorted_scores[j] == sorted_scores[i]:
+            j += 1
+        avg_rank = 0.5 * ((i + 1) + j)
+        ranks_sorted[i:j] = avg_rank
+        i = j
+    ranks = np.empty(n, dtype=np.float64)
+    ranks[order] = ranks_sorted
     sum_pos_ranks = float(ranks[pos].sum())
     return (sum_pos_ranks - n_pos * (n_pos + 1) / 2.0) / (n_pos * n_neg)
+
+
+def _group_slices(groups: np.ndarray) -> list[np.ndarray]:
+    if len(groups) == 0:
+        return []
+    order = np.argsort(groups, kind="mergesort")
+    sorted_groups = groups[order]
+    _, split_idx = np.unique(sorted_groups, return_index=True)
+    return list(np.split(order, split_idx[1:]))
 
 
 def evaluate_ranking(
@@ -342,11 +365,10 @@ def evaluate_ranking(
     groups: np.ndarray,
 ) -> dict[str, float]:
     ndcgs, prec5s, mrrs, hits10 = [], [], [], []
-    for uid in np.unique(groups):
-        mask = groups == uid
-        u_y = y_true[mask]
-        u_rel = rel[mask]
-        u_sc = y_score[mask]
+    for idx in _group_slices(groups):
+        u_y = y_true[idx]
+        u_rel = rel[idx]
+        u_sc = y_score[idx]
         if u_y.sum() == 0:
             continue
 
@@ -367,12 +389,12 @@ def evaluate_ranking(
         pos_idx = np.where(u_y[order] == 1.0)[0]
         mrrs.append(1.0 / float(pos_idx[0] + 1) if len(pos_idx) > 0 else 0.0)
 
-    brier = float(np.mean((y_score - y_true) ** 2))
+    brier = float(np.mean((y_score - y_true) ** 2)) if len(y_true) > 0 else 0.0
     return {
-        "ndcg_at_10": round(float(np.mean(ndcgs)), 4),
-        "precision_at_5": round(float(np.mean(prec5s)), 4),
-        "mrr": round(float(np.mean(mrrs)), 4),
-        "hit_rate_at_10": round(float(np.mean(hits10)), 4),
+        "ndcg_at_10": round(float(np.mean(ndcgs)) if ndcgs else 0.0, 4),
+        "precision_at_5": round(float(np.mean(prec5s)) if prec5s else 0.0, 4),
+        "mrr": round(float(np.mean(mrrs)) if mrrs else 0.0, 4),
+        "hit_rate_at_10": round(float(np.mean(hits10)) if hits10 else 0.0, 4),
         "roc_auc": round(float(roc_auc(y_true, y_score)), 4),
         "brier_score": round(brier, 4),
     }
@@ -382,8 +404,8 @@ def group_kfold_indices(groups: np.ndarray, n_splits: int = 5) -> list[tuple[np.
     unique_users = np.unique(groups)
     folds = []
     for k in range(n_splits):
-        val_users = set(unique_users[k::n_splits].tolist())
-        val_mask = np.array([g in val_users for g in groups], dtype=bool)
+        val_users = unique_users[k::n_splits]
+        val_mask = np.isin(groups, val_users)
         folds.append((np.where(~val_mask)[0], np.where(val_mask)[0]))
     return folds
 
@@ -397,11 +419,9 @@ def bootstrap_ndcg_diff(
     seed: int = 42,
 ) -> tuple[float, float, float]:
     """Computes mean NDCG@10 gain (scores_a - scores_b) and 95% bootstrap CI across users."""
-    unique_users = np.unique(groups)
     diffs = []
-    for uid in unique_users:
-        mask = groups == uid
-        u_rel = rel[mask]
+    for idx in _group_slices(groups):
+        u_rel = rel[idx]
         if u_rel.sum() == 0:
             continue
         ideal = np.sort(u_rel)[::-1][:10]
@@ -409,11 +429,13 @@ def bootstrap_ndcg_diff(
         idcg = float(np.sum((2.0 ** ideal - 1.0) / disc))
         if idcg <= 0:
             continue
-        ord_a = np.argsort(-scores_a[mask], kind="mergesort")[:10]
-        ord_b = np.argsort(-scores_b[mask], kind="mergesort")[:10]
+        ord_a = np.argsort(-scores_a[idx], kind="mergesort")[:10]
+        ord_b = np.argsort(-scores_b[idx], kind="mergesort")[:10]
         ndcg_a = float(np.sum((2.0 ** u_rel[ord_a] - 1.0) / disc)) / idcg
         ndcg_b = float(np.sum((2.0 ** u_rel[ord_b] - 1.0) / disc)) / idcg
         diffs.append(ndcg_a - ndcg_b)
+    if not diffs:
+        return (0.0, 0.0, 0.0)
     arr = np.array(diffs, dtype=np.float64)
     rng = np.random.default_rng(seed)
     boot_means = [float(rng.choice(arr, size=len(arr), replace=True).mean()) for _ in range(n_boot)]
@@ -478,10 +500,11 @@ def run_experiment(
         abs(predict_artifact(final_model, X[i]) - float(predict_batch(final_model, X[i : i + 1])[0]))
         for i in range(min(50, len(X)))
     )
-    assert sample_diff < 1e-9, f"artifact evaluator mismatch: {sample_diff}"
+    if sample_diff >= 1e-9:
+        raise RuntimeError(f"artifact evaluator mismatch: {sample_diff}")
 
     artifact_path.parent.mkdir(parents=True, exist_ok=True)
-    artifact_path.write_text(json.dumps(final_model, indent=2), encoding="utf-8")
+    artifact_path.write_text(json.dumps(final_model, indent=2, allow_nan=False), encoding="utf-8")
 
     # Write human-readable benchmark report for NIR / VKR Chapter 4
     imp_sorted = sorted(

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 )
 
 const schemaMigrationAdvisoryLockID = int64(0x4445544143414431) // "DETACAD1"
@@ -19,6 +20,7 @@ func (s *PostgresStorage) RunMigrations(dir string) error {
 	if dir == "" {
 		return nil
 	}
+	dir = filepath.Clean(dir)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return fmt.Errorf("read migrations dir %s: %w", dir, err)
@@ -31,7 +33,8 @@ func (s *PostgresStorage) RunMigrations(dir string) error {
 	}
 	sort.Strings(names)
 
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
 	conn, err := s.db.Conn(ctx)
 	if err != nil {
 		return fmt.Errorf("acquire migration connection: %w", err)

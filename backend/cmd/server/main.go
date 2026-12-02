@@ -177,7 +177,14 @@ func main() {
 			}
 		}
 	}
+	mediaUploadDir := os.Getenv("MEDIA_UPLOAD_DIR")
+	if mediaUploadDir == "" {
+		mediaUploadDir = "data/media/audio"
+	}
+	mediaHandler := handlers.NewMediaHandler(catService, mediaUploadDir)
+
 	evaluationQueue := service.NewEvaluationQueue(store.Sessions(), store.Questions(), transcriber, aiProvider)
+	evaluationQueue.SetBlobStore(mediaHandler.Store())
 	catService.SetEvaluationQueue(evaluationQueue)
 	queueCtx, queueCancel := context.WithCancel(context.Background())
 	defer queueCancel()
@@ -231,11 +238,6 @@ func main() {
 	recommenderService := recommender.NewService(store, os.Getenv("RECOMMENDER_HTTP_URL"))
 	recommendationHandler := handlers.NewRecommendationHandler(recommenderService)
 
-	mediaUploadDir := os.Getenv("MEDIA_UPLOAD_DIR")
-	if mediaUploadDir == "" {
-		mediaUploadDir = "data/media/audio"
-	}
-	mediaHandler := handlers.NewMediaHandler(catService, mediaUploadDir)
 	mediaHandler.SetCalibrationService(calibrationService)
 
 	// Text-to-speech: generated audio is cached forever under the persistent
@@ -446,7 +448,7 @@ func main() {
 				r.With(handlers.RateLimitMiddleware(120, time.Minute)).Post("/sessions/{id}/respond", testHandler.RecordResponse)
 				r.Post("/sessions/{id}/stage-complete", testHandler.CompleteStage)
 				r.Post("/sessions/{id}/complete", testHandler.CompleteSession)
-				r.Post("/sessions/{id}/audio", mediaHandler.UploadAudio)
+				r.With(handlers.RateLimitMiddleware(20, time.Minute)).Post("/sessions/{id}/audio", mediaHandler.UploadAudio)
 				r.Get("/sessions/{id}/evaluations", testHandler.GetSessionEvaluations)
 				r.Get("/sessions/{id}/review", testHandler.GetSessionReview)
 			})

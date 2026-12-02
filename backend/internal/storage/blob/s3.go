@@ -2,6 +2,7 @@ package blob
 
 import (
 	"bytes"
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -143,6 +144,68 @@ func (s *S3Store) Delete(objectKey string) error {
 		return fmt.Errorf("s3 delete failed (%d)", resp.StatusCode)
 	}
 	return nil
+}
+
+// MaterializeLocal downloads an S3 object to a bounded temporary file so local
+// consumers (speech-to-text, ffmpeg/ffprobe) can read it from disk and remove it
+// via cleanup() once finished.
+func (s *S3Store) MaterializeLocal(ctx context.Context, objectKey string) (string, func(), error) {
+	noop := func() {}
+	cleanKey, err := s.normalizeObjectKey(objectKey)
+	if err != nil {
+		return "", noop, err
+	}
+	targetURL := fmt.Sprintf("%s/%s/%s", s.cfg.Endpoint, s.cfg.Bucket, cleanKey)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
+	if err != nil {
+		return "", noop, err
+	}
+	s.signHeaderAuth(req, sha256Hex(nil))
+
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return "", noop, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return "", noop, fmt.Errorf("s3 get failed (%d): %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+
+	ext := strings.ToLower(path.Ext(cleanKey))
+	switch ext {
+	case ".webm", ".ogg", ".wav", ".m4a", ".mp3", ".mp4":
+	default:
+		ext = ".bin"
+	}
+
+	tmp, err := os.CreateTemp("", "det-s3-*"+ext)
+	if err != nil {
+		return "", noop, err
+	}
+	tmpPath := tmp.Name()
+	cleanup := func() {
+		_ = os.Remove(tmpPath)
+	}
+	written, err := io.Copy(tmp, io.LimitReader(resp.Body, maxS3PutBytes+1))
+	if err != nil {
+		_ = tmp.Close()
+		cleanup()
+		return "", noop, err
+	}
+	if err := tmp.Close(); err != nil {
+		cleanup()
+		return "", noop, err
+	}
+	if written == 0 {
+		cleanup()
+		return "", noop, os.ErrInvalid
+	}
+	if written > maxS3PutBytes {
+		cleanup()
+		return "", noop, fmt.Errorf("s3 get: object exceeds %d byte limit", maxS3PutBytes)
+	}
+	return tmpPath, cleanup, nil
 }
 
 // PresignGet issues a time-limited SigV4 query-string URL for GET download.

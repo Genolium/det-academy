@@ -25,6 +25,7 @@ jobs:
         env:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
         run: |
           set -euo pipefail
           if [ -z "$DEPLOY_HOST" ] || [ -z "$DEPLOY_SSH_KEY" ]; then
@@ -34,7 +35,11 @@ jobs:
           mkdir -p ~/.ssh
           printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
-          ssh-keyscan -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts
+          if [ -n "${DEPLOY_SSH_KNOWN_HOSTS:-}" ]; then
+            printf '%s\n' "$DEPLOY_SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          else
+            ssh-keyscan -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts
+          fi
 
       - name: Dump database and media on the production host
         env:
@@ -66,8 +71,11 @@ jobs:
         run: |
           set -euo pipefail
           STAMP="$(ssh -i ~/.ssh/deploy_key "${DEPLOY_USER:-root}@${DEPLOY_HOST}" \
-            "cat /tmp/det-backup-stamp")"
-          test -n "$STAMP"
+            "cat /tmp/det-backup-stamp" | tr -d '\r\n')"
+          if [[ ! "$STAMP" =~ ^[0-9]{8}T[0-9]{6}Z$ ]]; then
+            echo "::error::Invalid backup stamp format: $STAMP"
+            exit 1
+          fi
           echo "STAMP=$STAMP" >> "$GITHUB_ENV"
           scp -i ~/.ssh/deploy_key \
             "${DEPLOY_USER:-root}@${DEPLOY_HOST}:/var/backups/det/det_academy_${STAMP}.dump" \

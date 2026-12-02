@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -90,7 +91,7 @@ func (r *RemoteHTTPRanker) Rank(ctx context.Context, candidates map[string]Featu
 	}
 
 	var parsed remoteRankResponse
-	if err := json.NewDecoder(resp.Body).Decode(&parsed); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&parsed); err != nil {
 		return nil, "", fmt.Errorf("decode remote rank response: %w", err)
 	}
 	if len(parsed.Scores) == 0 {

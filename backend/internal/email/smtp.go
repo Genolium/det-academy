@@ -19,13 +19,14 @@ import (
 // SMTPSender delivers mail through a plain SMTP server. It supports both
 // common deployment styles: implicit TLS (port 465) and STARTTLS (port 587).
 type SMTPSender struct {
-	Host        string
-	Port        int
-	Username    string
-	Password    string
-	From        string
-	ImplicitTLS bool
-	Timeout     time.Duration
+	Host                   string
+	Port                   int
+	Username               string
+	Password               string
+	From                   string
+	ImplicitTLS            bool
+	AllowInsecurePlaintext bool
+	Timeout                time.Duration
 }
 
 func (s *SMTPSender) address() string {
@@ -133,6 +134,8 @@ func (s *SMTPSender) Send(ctx context.Context, msg Message) error {
 			}); err != nil {
 				return fmt.Errorf("smtp: starttls with %s: %w", addr, err)
 			}
+		} else if !s.AllowInsecurePlaintext {
+			return fmt.Errorf("smtp: server %s does not advertise STARTTLS", addr)
 		}
 	}
 

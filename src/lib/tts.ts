@@ -58,12 +58,14 @@ export async function playServerTTS(text: string, rate: number = 0.92): Promise<
 
   const controller = new AbortController();
   currentFetchAbort = controller;
+  const fetchTimeout = window.setTimeout(() => controller.abort(), 8_000);
 
   try {
     const response = await fetch(`/api/v1/tts?text=${encodeURIComponent(text)}`, {
       cache: 'force-cache',
       signal: controller.signal,
     });
+    window.clearTimeout(fetchTimeout);
     if (currentFetchAbort === controller) currentFetchAbort = null;
     if (generation !== playbackGeneration) return 'aborted';
     if (!response.ok) return 'failed';
@@ -113,6 +115,8 @@ export async function playServerTTS(text: string, rate: number = 0.92): Promise<
       void audio.play().catch(() => finish(generation !== playbackGeneration ? 'aborted' : 'failed'));
     });
   } catch {
+    window.clearTimeout(fetchTimeout);
+    if (currentFetchAbort === controller) currentFetchAbort = null;
     return generation !== playbackGeneration ? 'aborted' : 'failed';
   }
 }

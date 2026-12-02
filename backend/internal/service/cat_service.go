@@ -1000,7 +1000,7 @@ func (s *CATService) recordQuestionResponseLocked(ctx context.Context, sessionID
 	if pendingEvaluationID != "" {
 		// Link the evaluation to the answer for calibration joins. The
 		// response already exists here, so the foreign key is satisfied.
-		_ = s.sessionRepo.SetEvaluationResponseID(ctx, pendingEvaluationID, responseID)
+		_ = s.sessionRepo.SetEvaluationResponseID(ctx, pendingEvaluationID, resp.ID)
 	}
 	return isCorrect, calculatedScore, nil
 }
@@ -1511,7 +1511,7 @@ func (s *CATService) recordAudioResponseLocked(
 	}
 	// Link the evaluation to the answer for calibration joins. The response
 	// already exists here, so the foreign key is satisfied.
-	_ = s.sessionRepo.SetEvaluationResponseID(ctx, eval.ID, responseID)
+	_ = s.sessionRepo.SetEvaluationResponseID(ctx, eval.ID, resp.ID)
 
 	return &eval, nil
 }
@@ -1587,9 +1587,11 @@ func extractUserText(userResponse json.RawMessage) (text string, transcript stri
 			audioURL = aURL
 		}
 		if d, ok := obj["durationSec"].(float64); ok {
-			durationSec = d
+			if !math.IsNaN(d) && !math.IsInf(d, 0) && d >= 0 && d <= 3600 {
+				durationSec = d
+			}
 		} else if dStr, ok := obj["durationSec"].(string); ok {
-			if parsedD, err := strconv.ParseFloat(dStr, 64); err == nil {
+			if parsedD, err := strconv.ParseFloat(dStr, 64); err == nil && !math.IsNaN(parsedD) && !math.IsInf(parsedD, 0) && parsedD >= 0 && parsedD <= 3600 {
 				durationSec = parsedD
 			}
 		}
@@ -1953,6 +1955,10 @@ func (s *CATService) completeSessionLocked(ctx context.Context, sessionID, userI
 	}
 
 	assignments, _ := s.sessionRepo.GetAllAssignedQuestions(ctx, sessionID)
+	assignmentByQuestion := make(map[string]models.SessionQuestion, len(assignments))
+	for _, a := range assignments {
+		assignmentByQuestion[a.QuestionID] = a
+	}
 	answeredQuestionIDs := map[string]bool{}
 	for _, response := range responses {
 		answeredQuestionIDs[response.QuestionID] = true
@@ -2003,7 +2009,12 @@ func (s *CATService) completeSessionLocked(ctx context.Context, sessionID, userI
 		if failedEvaluations[r.QuestionID] {
 			continue
 		}
-		q := s.questionForResponse(ctx, sessionID, r.QuestionID)
+		var q *models.Question
+		if a, ok := assignmentByQuestion[r.QuestionID]; ok {
+			q = s.questionFromAssignment(ctx, a)
+		} else {
+			q = s.questionForResponse(ctx, sessionID, r.QuestionID)
+		}
 		qType := ""
 		diffBand := session.DifficultyLevel
 		if q != nil {
@@ -2131,15 +2142,14 @@ func (s *CATService) completeSessionLocked(ctx context.Context, sessionID, userI
 		AnswerCoverage:    answerCoverage,
 	}
 
-	now := time.Now()
+	now := time.Now().UTC()
 
-	// Immutable content snapshot of this attempt: capture all questions and responses
-	allAssignments, _ := s.sessionRepo.GetAllAssignedQuestions(ctx, session.ID)
+	// Immutable content snapshot of this attempt: reuse preloaded assignments.
 	sessionSnapshotMap := map[string]interface{}{
 		"blueprintVersion":       session.BlueprintVersion,
 		"scoringVersion":         session.ScoringVersion,
 		"selectionPolicyVersion": ItemSelectionPolicyVersion,
-		"assignedCount":          len(allAssignments),
+		"assignedCount":          len(assignments),
 		"answeredCount":          len(responses),
 		"scores":                 scores,
 		"completedAt":            now.Format(time.RFC3339),

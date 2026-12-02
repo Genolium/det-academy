@@ -92,39 +92,56 @@ export const AdminDashboard: React.FC = () => {
   const [newQWord, setNewQWord] = useState('');
   const [newQIsReal, setNewQIsReal] = useState(true);
 
-  // Load stats and active tab data only if user is admin
+  const loadRequestIdRef = useRef(0);
+
+  // Load stats and active tab data in parallel with stale-response protection
   const loadData = useCallback(async () => {
     if (!user || (user.role !== 'admin' && user.role !== 'superadmin')) return;
+    const reqId = ++loadRequestIdRef.current;
     try {
-      const statsData = await api.getAdminStats();
-      setStats(statsData);
+      const statsPromise = api.getAdminStats();
+      const tabPromise = (async () => {
+        if (activeTab === 'users' || activeTab === 'overview') {
+          const uRes = await api.getAdminUsers({ search: userSearch, role: userRoleFilter });
+          if (reqId === loadRequestIdRef.current) {
+            setUsers(Array.isArray(uRes?.users) ? uRes.users : []);
+          }
+        } else if (activeTab === 'sessions') {
+          const sRes = await api.getAdminSessions();
+          if (reqId === loadRequestIdRef.current) {
+            setSessions(Array.isArray(sRes?.sessions) ? sRes.sessions : []);
+          }
+        } else if (activeTab === 'banners') {
+          const bRes = await api.getAdminBanners();
+          if (reqId === loadRequestIdRef.current) {
+            setBanners(Array.isArray(bRes?.banners) ? bRes.banners : []);
+          }
+        } else if (activeTab === 'questions') {
+          const qRes = await api.getAdminQuestions();
+          if (reqId === loadRequestIdRef.current) {
+            setQuestions(Array.isArray(qRes?.questions) ? qRes.questions : []);
+          }
+        } else if (activeTab === 'ai') {
+          const usage = await api.getAdminAIUsage(aiDays);
+          if (reqId === loadRequestIdRef.current) {
+            setAIUsage(usage);
+          }
+        } else if (activeTab === 'institutions') {
+          const instRes = await api.getInstitutions();
+          if (reqId === loadRequestIdRef.current) {
+            setInstitutions(Array.isArray(instRes?.institutions) ? instRes.institutions : []);
+          }
+        }
+      })();
 
-      if (activeTab === 'users' || activeTab === 'overview') {
-        const uRes = await api.getAdminUsers({ search: userSearch, role: userRoleFilter });
-        setUsers(Array.isArray(uRes?.users) ? uRes.users : []);
-      }
-      if (activeTab === 'sessions') {
-        const sRes = await api.getAdminSessions();
-        setSessions(Array.isArray(sRes?.sessions) ? sRes.sessions : []);
-      }
-      if (activeTab === 'banners') {
-        const bRes = await api.getAdminBanners();
-        setBanners(Array.isArray(bRes?.banners) ? bRes.banners : []);
-      }
-      if (activeTab === 'questions') {
-        const qRes = await api.getAdminQuestions();
-        setQuestions(Array.isArray(qRes?.questions) ? qRes.questions : []);
-      }
-      if (activeTab === 'ai') {
-        const usage = await api.getAdminAIUsage(aiDays);
-        setAIUsage(usage);
-      }
-      if (activeTab === 'institutions') {
-        const instRes = await api.getInstitutions();
-        setInstitutions(Array.isArray(instRes?.institutions) ? instRes.institutions : []);
+      const [statsData] = await Promise.all([statsPromise, tabPromise]);
+      if (reqId === loadRequestIdRef.current) {
+        setStats(statsData);
       }
     } catch (err) {
-      console.error('Failed to load admin data:', err);
+      if (reqId === loadRequestIdRef.current) {
+        console.error('Failed to load admin data:', err);
+      }
     }
   }, [user, activeTab, userSearch, userRoleFilter, aiDays]);
 

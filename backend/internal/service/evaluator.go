@@ -433,6 +433,9 @@ func (e *Evaluator) EvaluateWriting(sessionID, questionID, qType string, userTex
 
 // EvaluateSpeaking assesses spoken responses (SPEAK_PHOTO, READ_THEN_SPEAK, INTERACTIVE_SPEAKING, SPEAKING_SAMPLE).
 func (e *Evaluator) EvaluateSpeaking(sessionID, questionID, qType string, transcript string, durationSec float64, contextKeywords []string) models.EvaluationResult {
+	if math.IsNaN(durationSec) || math.IsInf(durationSec, 0) || durationSec < 0 || durationSec > 3600 {
+		durationSec = 0
+	}
 	words := TokenizeWords(transcript)
 	wordCount := len(words)
 	now := time.Now().UTC()

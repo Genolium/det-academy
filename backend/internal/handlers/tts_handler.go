@@ -297,7 +297,8 @@ func clientIP(r *http.Request) string {
 		return canonicalIP(peerRaw)
 	}
 
-	if forwarded := r.Header.Get("X-Forwarded-For"); forwarded != "" {
+	if forwardedValues := r.Header.Values("X-Forwarded-For"); len(forwardedValues) > 0 {
+		forwarded := strings.Join(forwardedValues, ",")
 		parts := strings.Split(forwarded, ",")
 		for index := len(parts) - 1; index >= 0; index-- {
 			candidate := strings.TrimSpace(parts[index])

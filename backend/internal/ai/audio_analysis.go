@@ -120,8 +120,8 @@ func probeDuration(ctx context.Context, ffprobe, audioPath string) (float64, err
 		return 0, errors.New("audio analysis: duration unavailable from ffprobe")
 	}
 	value, err := strconv.ParseFloat(raw, 64)
-	if err != nil {
-		return 0, fmt.Errorf("audio analysis: invalid duration: %w", err)
+	if err != nil || math.IsNaN(value) || math.IsInf(value, 0) || value <= 0 {
+		return 0, errors.New("audio analysis: invalid duration")
 	}
 	return value, nil
 }

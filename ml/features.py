@@ -27,19 +27,32 @@ FEATURE_NAMES: tuple[str, ...] = (
 FEATURE_INDEX: dict[str, int] = {name: idx for idx, name in enumerate(FEATURE_NAMES)}
 
 
+def _validate_features(features: Sequence[float]) -> list[float]:
+    if len(features) != len(FEATURE_NAMES):
+        raise ValueError(f"expected {len(FEATURE_NAMES)} features, got {len(features)}")
+    cleaned: list[float] = []
+    for idx, val in enumerate(features):
+        num = float(val)
+        if not math.isfinite(num):
+            raise ValueError(f"feature[{idx}] ({FEATURE_NAMES[idx]}) must be finite")
+        cleaned.append(num)
+    return cleaned
+
+
 def baseline_score(features: Sequence[float]) -> float:
     """Deterministic rule-based ranking score matching Go BaselineRanker."""
-    skill_gap = features[0]
-    not_measured = features[1]
-    mastery = features[2]
-    type_err = features[3]
-    due_err = features[4]
-    diff_match = features[5]
-    days_since = features[6]
-    fail_streak = features[7]
-    budget_fit = features[8]
-    irt_info = features[10]
-    share_7d = features[11]
+    vec = _validate_features(features)
+    skill_gap = vec[0]
+    not_measured = vec[1]
+    mastery = vec[2]
+    type_err = vec[3]
+    due_err = vec[4]
+    diff_match = vec[5]
+    days_since = vec[6]
+    fail_streak = vec[7]
+    budget_fit = vec[8]
+    irt_info = vec[10]
+    share_7d = vec[11]
 
     raw = (
         0.28 * due_err
@@ -54,10 +67,14 @@ def baseline_score(features: Sequence[float]) -> float:
         + 0.04 * irt_info
         - 0.10 * share_7d
     )
+    if not math.isfinite(raw):
+        raise ValueError("baseline score produced non-finite value")
     return max(0.0, min(1.0, raw))
 
 
 def sigmoid(x: float) -> float:
+    if not math.isfinite(x):
+        raise ValueError("sigmoid input must be finite")
     if x >= 0:
         z = math.exp(-min(x, 60.0))
         return 1.0 / (1.0 + z)
@@ -67,33 +84,46 @@ def sigmoid(x: float) -> float:
 
 def eval_tree(node: Mapping[str, Any], features: Sequence[float]) -> float:
     cur = node
+    depth = 0
     while "leaf" not in cur:
-        if features[int(cur["feature"])] <= float(cur["threshold"]):
+        depth += 1
+        if depth > 64:
+            raise ValueError("decision tree exceeds maximum safe depth")
+        feat_idx = int(cur["feature"])
+        if feat_idx < 0 or feat_idx >= len(features):
+            raise ValueError(f"tree feature index out of bounds: {feat_idx}")
+        if features[feat_idx] <= float(cur["threshold"]):
             cur = cur["left"]
         else:
             cur = cur["right"]
-    return float(cur["leaf"])
+    leaf = float(cur["leaf"])
+    if not math.isfinite(leaf):
+        raise ValueError("tree leaf value must be finite")
+    return leaf
 
 
 def predict_artifact(artifact: Mapping[str, Any], features: Sequence[float]) -> float:
     """Evaluates an exported JSON model artifact (gbdt_binary or logreg_binary)."""
+    vec = _validate_features(features)
     model_type = artifact.get("model_type")
     if model_type == "gbdt_binary":
         margin = float(artifact.get("base_score", 0.0))
         lr = float(artifact.get("learning_rate", 0.1))
         for tree in artifact.get("trees", []):
-            margin += lr * eval_tree(tree, features)
+            margin += lr * eval_tree(tree, vec)
         return sigmoid(margin)
 
     if model_type == "logreg_binary":
         means = artifact["scaler_mean"]
         stds = artifact["scaler_std"]
         weights = artifact["weights"]
+        if len(means) != len(vec) or len(stds) != len(vec) or len(weights) != len(vec):
+            raise ValueError("logreg artifact parameter dimensions do not match feature vector")
         bias = float(artifact["bias"])
         z = bias
-        for i, val in enumerate(features):
+        for i, val in enumerate(vec):
             std = float(stds[i]) or 1.0
-            z += float(weights[i]) * ((float(val) - float(means[i])) / std)
+            z += float(weights[i]) * ((val - float(means[i])) / std)
         return sigmoid(z)
 
     raise ValueError(f"unsupported model_type: {model_type}")

@@ -100,23 +100,38 @@ export const TestResultModal: React.FC<TestResultModalProps> = ({
 
   useEffect(() => {
     if (!sessionId) return;
+    let cancelled = false;
     api
       .getCoachReport(sessionId)
-      .then((report) => setCoach(report))
-      .catch(() => setCoach(null));
+      .then((report) => {
+        if (!cancelled) setCoach(report);
+      })
+      .catch(() => {
+        if (!cancelled) setCoach(null);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [sessionId]);
 
   useEffect(() => {
     if (!sessionId) return;
+    let cancelled = false;
     api
       .getSessionReview(sessionId)
       .then((response) => {
+        if (cancelled) return;
         setReview(response.items || []);
         setReviewResponse(response);
       })
-      .catch((error: unknown) =>
-        setReviewError(error instanceof Error ? error.message : 'Разбор недоступен')
-      );
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          setReviewError(error instanceof Error ? error.message : 'Разбор недоступен');
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [sessionId]);
 
   const pendingEvaluations = evaluations.some((item) =>
@@ -148,19 +163,32 @@ export const TestResultModal: React.FC<TestResultModalProps> = ({
   useEffect(() => {
     if (!sessionId || loadingEvals || !pendingEvaluations) return;
     let cancelled = false;
-    const timer = setInterval(() => {
-      api
-        .getSessionEvaluations(sessionId)
-        .then((res) => {
-          if (!cancelled && res?.evaluations) {
-            setEvaluations(res.evaluations);
-          }
-        })
-        .catch(() => {});
-    }, 3000);
+    let attempts = 0;
+    const MAX_POLL_ATTEMPTS = 40;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const poll = () => {
+      if (cancelled || attempts >= MAX_POLL_ATTEMPTS) return;
+      attempts += 1;
+      timer = setTimeout(() => {
+        api
+          .getSessionEvaluations(sessionId)
+          .then((res) => {
+            if (!cancelled && res?.evaluations) {
+              setEvaluations(res.evaluations);
+            }
+          })
+          .catch(() => {})
+          .finally(() => {
+            if (!cancelled) poll();
+          });
+      }, 3000);
+    };
+
+    poll();
     return () => {
       cancelled = true;
-      clearInterval(timer);
+      if (timer !== null) clearTimeout(timer);
     };
   }, [sessionId, loadingEvals, pendingEvaluations]);
 

@@ -203,16 +203,19 @@ export function frameLevels(samples: Float32Array, sampleRate: number): number[]
   return levels;
 }
 
+export function voicedThresholdFromLevels(levels: number[]): number {
+  if (levels.length === 0) return SILENCE_FLOOR_DB;
+  const floor = Math.max(percentile(levels, 0.1), SILENCE_FLOOR_DB);
+  return Math.max(floor + VOICED_MARGIN_DB, SILENCE_FLOOR_DB);
+}
+
 /**
  * The single voicing threshold used for a recording: its own noise floor plus
  * 8 dB, never below -60 dBFS. Callers that measure individual words reuse the
  * value so every word is judged against the same floor.
  */
 export function voicedThresholdDb(samples: Float32Array, sampleRate: number): number {
-  const levels = frameLevels(samples, sampleRate);
-  if (levels.length === 0) return SILENCE_FLOOR_DB;
-  const floor = Math.max(percentile(levels, 0.1), SILENCE_FLOOR_DB);
-  return Math.max(floor + VOICED_MARGIN_DB, SILENCE_FLOOR_DB);
+  return voicedThresholdFromLevels(frameLevels(samples, sampleRate));
 }
 
 /**
@@ -226,11 +229,11 @@ export function voicedThresholdDb(samples: Float32Array, sampleRate: number): nu
 export function detectVoicedSegments(
   samples: Float32Array,
   sampleRate: number,
-  options: { mergeGapSec?: number; minSegmentSec?: number } = {}
+  options: { mergeGapSec?: number; minSegmentSec?: number; precomputedLevels?: number[]; thresholdDb?: number } = {}
 ): VoicedSegment[] {
-  const levels = frameLevels(samples, sampleRate);
+  const levels = options.precomputedLevels ?? frameLevels(samples, sampleRate);
   if (levels.length === 0) return [];
-  const threshold = voicedThresholdDb(samples, sampleRate);
+  const threshold = options.thresholdDb ?? voicedThresholdFromLevels(levels);
 
   const raw: VoicedSegment[] = [];
   let start: number | null = null;

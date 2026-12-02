@@ -10,9 +10,10 @@
 import {
   buildPronunciationReport,
   detectVoicedSegments,
+  frameLevels,
   measureWindow,
   refineTimingsToSpeech,
-  voicedThresholdDb,
+  voicedThresholdFromLevels,
   type PronunciationReport,
   type PronunciationTimingSource,
   type WordAcousticFeatures,
@@ -65,13 +66,16 @@ export async function capturePronunciationReport(
     });
     if (buffer.numberOfChannels === 0 || buffer.length === 0) return null;
 
-    // Channel 0 is enough for clarity metrics and keeps memory predictable for
-    // three-minute answers.
+    // Compute frame energy once and share across VAD and word measurement.
     const samples = buffer.getChannelData(0);
     const sampleRate = buffer.sampleRate;
-    const segments = detectVoicedSegments(samples, sampleRate);
+    const levels = frameLevels(samples, sampleRate);
+    const threshold = voicedThresholdFromLevels(levels);
+    const segments = detectVoicedSegments(samples, sampleRate, {
+      precomputedLevels: levels,
+      thresholdDb: threshold,
+    });
     const refined = refineTimingsToSpeech(words, segments);
-    const threshold = voicedThresholdDb(samples, sampleRate);
     const features: Array<WordAcousticFeatures | null> = refined.map((word) =>
       measureWindow(samples, sampleRate, word.start, word.end, threshold)
     );

@@ -164,15 +164,6 @@ func (s *StudyService) GetDashboard(ctx context.Context, userID string, utcOffse
 		sessions = append(sessions, session)
 	}
 
-	plan, planErr := s.GetStudyPlan(ctx, userID)
-	goalsConfigured := true
-	if errors.Is(planErr, ErrGoalsNotConfigured) {
-		goalsConfigured = false
-		plan = nil
-	} else if planErr != nil {
-		return nil, planErr
-	}
-
 	bestWpm, err := s.storage.Study().GetBestTypingWPM(ctx, userID)
 	if err != nil {
 		return nil, err
@@ -183,6 +174,15 @@ func (s *StudyService) GetDashboard(ctx context.Context, userID string, utcOffse
 	}
 	if errorsList == nil {
 		errorsList = []models.UserErrorItem{}
+	}
+
+	plan, planErr := s.buildStudyPlanWithData(ctx, userID, rawSessions, theory.CompletedLessons, errorsList)
+	goalsConfigured := true
+	if errors.Is(planErr, ErrGoalsNotConfigured) {
+		goalsConfigured = false
+		plan = nil
+	} else if planErr != nil {
+		return nil, planErr
 	}
 
 	return &models.DashboardResponse{
@@ -197,6 +197,16 @@ func (s *StudyService) GetDashboard(ctx context.Context, userID string, utcOffse
 }
 
 func (s *StudyService) GetStudyPlan(ctx context.Context, userID string) (*models.StudyPlanResponse, error) {
+	return s.buildStudyPlanWithData(ctx, userID, nil, nil, nil)
+}
+
+func (s *StudyService) buildStudyPlanWithData(
+	ctx context.Context,
+	userID string,
+	preloadedSessions []models.TestSession,
+	preloadedTheory []string,
+	preloadedErrors []models.UserErrorItem,
+) (*models.StudyPlanResponse, error) {
 	goal, err := s.GetGoals(ctx, userID)
 	if err != nil {
 		return nil, err
@@ -212,8 +222,11 @@ func (s *StudyService) GetStudyPlan(ctx context.Context, userID string) (*models
 		daysRemaining = 1
 	}
 
-	// Get user test sessions
-	sessions, _ := s.catService.GetUserSessions(ctx, userID)
+	// Get user test sessions (reuse preloaded slice from GetDashboard when provided)
+	sessions := preloadedSessions
+	if sessions == nil {
+		sessions, _ = s.catService.GetUserSessions(ctx, userID)
+	}
 	var completedSessions []models.TestSession
 	for _, sess := range sessions {
 		if sess.Status == "COMPLETED" && intVal(sess.OverallScore) > 0 {
@@ -256,7 +269,10 @@ func (s *StudyService) GetStudyPlan(ctx context.Context, userID string) (*models
 
 	// Theory progress against the trackable DET task lessons.
 	allLessonSlugs := LessonSlugs
-	theoryProgress, _ := s.storage.Theory().GetUserProgress(ctx, userID)
+	theoryProgress := preloadedTheory
+	if theoryProgress == nil {
+		theoryProgress, _ = s.storage.Theory().GetUserProgress(ctx, userID)
+	}
 	validLessons := map[string]bool{}
 	for _, slug := range allLessonSlugs {
 		validLessons[slug] = true
@@ -388,7 +404,10 @@ func (s *StudyService) GetStudyPlan(ctx context.Context, userID string) (*models
 	}
 
 	// Task 2: Error Notebook Recall
-	errorsList, _ := s.storage.Study().GetErrors(ctx, userID)
+	errorsList := preloadedErrors
+	if errorsList == nil {
+		errorsList, _ = s.storage.Study().GetErrors(ctx, userID)
+	}
 	unmasteredCount := 0
 	for _, errItem := range errorsList {
 		if !errItem.Mastered {
@@ -576,9 +595,9 @@ func (s *StudyService) GetWeeklyStudyPlan(ctx context.Context, userID string) (*
 	if userID == "" {
 		return nil, errors.New("authorization required")
 	}
-	goal, err := s.storage.Study().GetGoals(ctx, userID)
+	goal, err := s.GetGoals(ctx, userID)
 	if err != nil {
-		return nil, ErrGoalsNotConfigured
+		return nil, err
 	}
 
 	loc := time.UTC

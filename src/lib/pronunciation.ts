@@ -17,27 +17,38 @@ async function lookupAudio(word: string): Promise<string | null> {
   if (inFlight.has(key)) return inFlight.get(key)!;
 
   const request = (async () => {
+    const controller = new AbortController();
+    const timer = typeof window !== 'undefined' ? window.setTimeout(() => controller.abort(), 5_000) : null;
     try {
       const response = await fetch(
-        `https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(key)}`
+        `https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(key)}`,
+        { signal: controller.signal }
       );
       if (!response.ok) return null;
       const data = await response.json();
       const phonetics = Array.isArray(data?.[0]?.phonetics) ? data[0].phonetics : [];
       const withAudio = phonetics.find(
-        (item: { audio?: string }) => typeof item?.audio === 'string' && item.audio.length > 0
+        (item: { audio?: string }) =>
+          typeof item?.audio === 'string' &&
+          (item.audio.startsWith('https://') || item.audio.startsWith('http://'))
       );
       return withAudio?.audio ? String(withAudio.audio) : null;
     } catch {
       return null;
+    } finally {
+      if (timer !== null) window.clearTimeout(timer);
     }
   })();
 
   inFlight.set(key, request);
-  const result = await request;
-  inFlight.delete(key);
-  audioCache.set(key, result);
-  return result;
+  try {
+    const result = await request;
+    if (audioCache.size > 500) audioCache.clear();
+    audioCache.set(key, result);
+    return result;
+  } finally {
+    inFlight.delete(key);
+  }
 }
 
 let currentAudio: HTMLAudioElement | null = null;

@@ -14,6 +14,7 @@ from train_and_eval import (
     generate_benchmark_dataset,
     group_kfold_indices,
     predict_batch,
+    roc_auc,
     run_experiment,
 )
 
@@ -68,6 +69,26 @@ class RecommenderPipelineTest(unittest.TestCase):
         self.assertGreater(s_due, s_base)
         self.assertGreaterEqual(s_base, 0.0)
         self.assertLessEqual(s_due, 1.0)
+
+    def test_non_finite_and_invalid_length_features_are_rejected(self) -> None:
+        valid = [0.2] * len(FEATURE_NAMES)
+        with self.assertRaises(ValueError):
+            baseline_score(valid[:-1])
+        nan_vec = list(valid)
+        nan_vec[0] = float("nan")
+        with self.assertRaises(ValueError):
+            baseline_score(nan_vec)
+        inf_vec = list(valid)
+        inf_vec[2] = float("inf")
+        with self.assertRaises(ValueError):
+            predict_artifact({"model_type": "gbdt_binary", "base_score": 0.0, "trees": []}, inf_vec)
+
+    def test_roc_auc_handles_ties_fairly(self) -> None:
+        y_true = np.array([1.0, 0.0, 1.0, 0.0])
+        tied_scores = np.array([0.5, 0.5, 0.5, 0.5])
+        self.assertAlmostEqual(roc_auc(y_true, tied_scores), 0.5, places=7)
+        with self.assertRaises(ValueError):
+            roc_auc(y_true, np.array([0.5, float("nan"), 0.5, 0.5]))
 
 
 if __name__ == "__main__":

@@ -181,7 +181,10 @@ const getInitialState = (userId?: string | null) => {
   let testResults: TestResult[] = [];
   try {
     const raw = safeStorageGet(testsKey);
-    if (raw) testResults = JSON.parse(raw);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) testResults = parsed;
+    }
   } catch {}
 
   const bestTypingWpm = parseInt(safeStorageGet(wpmKey) || '0', 10) || 0;
@@ -567,6 +570,7 @@ export const useProgressStore = create<ProgressState>((set, get) => ({
     set({ progressStatus: 'pending' });
     try {
       const resp = await api.toggleTheoryLesson(slug);
+      if (get().userId !== uid) return;
       if (resp && resp.completedLessons) {
         set({
           completedLessons: normalizeTheoryCompletedLessons(resp.completedLessons),
@@ -574,7 +578,9 @@ export const useProgressStore = create<ProgressState>((set, get) => ({
         });
       }
     } catch {
-      set({ progressStatus: 'offline' });
+      if (get().userId === uid) {
+        set({ progressStatus: 'offline' });
+      }
     }
   },
 
@@ -635,9 +641,13 @@ export const useProgressStore = create<ProgressState>((set, get) => ({
     set({ streakDays: optimisticStreak, lastActiveDate: today });
 
     if (hasAuthSession()) {
+      const uid = state.userId;
       void api
         .recordUserActivity('study', -new Date().getTimezoneOffset())
-        .then((streak) => set({ streakDays: streak.streakDays, lastActiveDate: streak.lastActiveDate }))
+        .then((streak) => {
+          if (get().userId !== uid) return;
+          set({ streakDays: streak.streakDays, lastActiveDate: streak.lastActiveDate });
+        })
         .catch(() => {
           // Keep the optimistic local value until the next sync.
         });

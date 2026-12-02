@@ -1,6 +1,7 @@
 package blob
 
 import (
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -14,6 +15,13 @@ type Store interface {
 	Put(name string, r io.Reader) (absPath string, size int64, err error)
 	Delete(absPath string) error
 	Root() string
+}
+
+// Localizer extends Store for remote adapters (such as S3) that must download
+// an object to a temporary local file before local consumers (STT, ffmpeg) read it.
+type Localizer interface {
+	Store
+	MaterializeLocal(ctx context.Context, storedPath string) (localPath string, cleanup func(), err error)
 }
 
 type DiskStore struct {

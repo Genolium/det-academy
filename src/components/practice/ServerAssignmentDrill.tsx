@@ -86,6 +86,7 @@ export function ServerAssignmentDrill({
   const lockedByTimer = strictMode && timeExpired;
 
   useEffect(() => {
+    sound.stopSpeech();
     setAnswer('');
     setSelected(null);
     setCTestInputs({});
@@ -96,6 +97,9 @@ export function ServerAssignmentDrill({
     setIsPlayingAudio(false);
     startedAtRef.current = Date.now();
     setTimeLeft(limit);
+    return () => {
+      sound.stopSpeech();
+    };
   }, [assignment.assignmentId, limit]);
 
   useEffect(() => {

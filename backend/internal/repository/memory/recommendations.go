@@ -17,6 +17,27 @@ func (s *MemoryStorage) Recommendations() repository.RecommendationRepository {
 	return &recommendationMemoryRepo{s: s}
 }
 
+func cloneRecommendationLog(entry models.RecommendationLog) models.RecommendationLog {
+	cp := entry
+	if entry.RecommendedItems != nil {
+		cp.RecommendedItems = make([]models.RecommendedExercise, len(entry.RecommendedItems))
+		for i, item := range entry.RecommendedItems {
+			itemCopy := item
+			if item.TopSignals != nil {
+				itemCopy.TopSignals = append([]string(nil), item.TopSignals...)
+			}
+			cp.RecommendedItems[i] = itemCopy
+		}
+	}
+	if entry.FeaturesSummary != nil {
+		cp.FeaturesSummary = make(map[string]float64, len(entry.FeaturesSummary))
+		for k, v := range entry.FeaturesSummary {
+			cp.FeaturesSummary[k] = v
+		}
+	}
+	return cp
+}
+
 func (r *recommendationMemoryRepo) LogRecommendation(_ context.Context, entry *models.RecommendationLog) error {
 	r.s.mu.Lock()
 	defer r.s.mu.Unlock()
@@ -26,14 +47,7 @@ func (r *recommendationMemoryRepo) LogRecommendation(_ context.Context, entry *m
 	if entry.CreatedAt.IsZero() {
 		entry.CreatedAt = time.Now().UTC()
 	}
-	cp := *entry
-	cp.RecommendedItems = append([]models.RecommendedExercise(nil), entry.RecommendedItems...)
-	if entry.FeaturesSummary != nil {
-		cp.FeaturesSummary = make(map[string]float64, len(entry.FeaturesSummary))
-		for k, v := range entry.FeaturesSummary {
-			cp.FeaturesSummary[k] = v
-		}
-	}
+	cp := cloneRecommendationLog(*entry)
 	r.s.recommendationLogs[entry.UserID] = append([]models.RecommendationLog{cp}, r.s.recommendationLogs[entry.UserID]...)
 	return nil
 }
@@ -53,9 +67,7 @@ func (r *recommendationMemoryRepo) ListRecommendationLogs(_ context.Context, use
 	}
 	out := make([]models.RecommendationLog, len(logs))
 	for i, l := range logs {
-		cp := l
-		cp.RecommendedItems = append([]models.RecommendedExercise(nil), l.RecommendedItems...)
-		out[i] = cp
+		out[i] = cloneRecommendationLog(l)
 	}
 	return out, nil
 }

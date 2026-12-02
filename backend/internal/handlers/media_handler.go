@@ -39,6 +39,12 @@ func (h *MediaHandler) SetCalibrationService(cal *service.CalibrationService) {
 	h.calibrationService = cal
 }
 
+// Store exposes the configured blob adapter so background workers (such as the
+// evaluation queue) can localize remote objects without re-initializing storage.
+func (h *MediaHandler) Store() blob.Store {
+	return h.store
+}
+
 // UploadAudio handles audio file uploads from MediaRecorder for Speaking tasks.
 // POST /api/v1/test/sessions/{id}/audio
 // SetLimitGuard enables the IP/device quota for speaking audio uploads.
@@ -128,7 +134,10 @@ func (h *MediaHandler) UploadAudio(w http.ResponseWriter, r *http.Request) {
 		RespondError(w, http.StatusBadRequest, "Uploaded audio file is empty (0 bytes)")
 		return
 	}
-	if !isSupportedAudioHeader(header) {
+	// Derive canonical MIME type and extension directly from the sniffed audio
+	// magic bytes rather than trusting or byte-slicing the client Content-Type header.
+	contentType, ext, supported := detectAudioFormat(header)
+	if !supported {
 		RespondError(w, http.StatusBadRequest, "Unsupported or invalid audio file format")
 		return
 	}
@@ -143,19 +152,7 @@ func (h *MediaHandler) UploadAudio(w http.ResponseWriter, r *http.Request) {
 		pronunciation = nil
 	}
 
-	// Determine file extension and MIME type safely within VARCHAR(50).
-	contentType := normalizeMediaMIME(fileHeader.Header.Get("Content-Type"))
-	ext := ".webm"
-	switch {
-	case strings.Contains(contentType, "wav"):
-		ext = ".wav"
-	case strings.Contains(contentType, "mp4") || strings.Contains(contentType, "m4a"):
-		ext = ".m4a"
-	case strings.Contains(contentType, "ogg"):
-		ext = ".ogg"
-	case strings.Contains(contentType, "mp3") || strings.Contains(contentType, "mpeg"):
-		ext = ".mp3"
-	}
+	_ = fileHeader
 
 	assetID := uuid.New().String()
 	// The public filename is derived only from a server-generated UUID. Never
@@ -219,13 +216,20 @@ func (h *MediaHandler) UploadAudio(w http.ResponseWriter, r *http.Request) {
 
 func normalizeMediaMIME(raw string) string {
 	mime := strings.ToLower(strings.TrimSpace(strings.Split(raw, ";")[0]))
-	if mime == "" {
-		mime = "audio/webm"
+	switch mime {
+	case "audio/webm", "video/webm":
+		return "audio/webm"
+	case "audio/ogg", "application/ogg":
+		return "audio/ogg"
+	case "audio/wav", "audio/x-wav", "audio/wave":
+		return "audio/wav"
+	case "audio/mp4", "audio/x-m4a", "audio/m4a", "video/mp4":
+		return "audio/mp4"
+	case "audio/mpeg", "audio/mp3":
+		return "audio/mpeg"
+	default:
+		return "audio/webm"
 	}
-	if len(mime) > 50 {
-		mime = mime[:50]
-	}
-	return mime
 }
 
 // ServeAudio streams the recorded student audio with HTTP Range support.
@@ -325,26 +329,31 @@ func minF(a, b float64) float64 {
 	return math.Min(a, b)
 }
 
-func isSupportedAudioHeader(header []byte) bool {
+func detectAudioFormat(header []byte) (mime string, ext string, ok bool) {
 	if len(header) >= 4 && header[0] == 0x1A && header[1] == 0x45 && header[2] == 0xDF && header[3] == 0xA3 {
-		return true // WebM / EBML
+		return "audio/webm", ".webm", true // WebM / EBML
 	}
 	if len(header) >= 4 && string(header[:4]) == "OggS" {
-		return true // Ogg / OggOpus
+		return "audio/ogg", ".ogg", true // Ogg / OggOpus
 	}
 	if len(header) >= 12 && string(header[:4]) == "RIFF" && string(header[8:12]) == "WAVE" {
-		return true // WAV
+		return "audio/wav", ".wav", true // WAV
 	}
 	if len(header) >= 8 && string(header[4:8]) == "ftyp" {
-		return true // MP4 / M4A container
+		return "audio/mp4", ".m4a", true // MP4 / M4A container
 	}
 	if len(header) >= 3 && string(header[:3]) == "ID3" {
-		return true // MP3 with ID3 tag
+		return "audio/mpeg", ".mp3", true // MP3 with ID3 tag
 	}
 	if len(header) >= 2 && header[0] == 0xFF && (header[1]&0xE0) == 0xE0 {
-		return true // MPEG ADTS / MP3 frame sync
+		return "audio/mpeg", ".mp3", true // MPEG ADTS / MP3 frame sync
 	}
-	return false
+	return "", "", false
+}
+
+func isSupportedAudioHeader(header []byte) bool {
+	_, _, ok := detectAudioFormat(header)
+	return ok
 }
 
 // DeleteSessionAudio removes the audio recordings of an attempt. The rows are

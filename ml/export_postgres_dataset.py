@@ -13,6 +13,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlparse
 
 SQL_QUERY = """
 SELECT json_agg(row_to_json(t)) FROM (
@@ -42,33 +43,83 @@ def anonymize_id(raw_id: str, salt: str) -> str:
     return hashlib.sha256(f"{salt}:{raw_id}".encode("utf-8")).hexdigest()[:16]
 
 
+def _psql_env_from_url(db_url: str) -> dict[str, str]:
+    parsed = urlparse(db_url)
+    if parsed.scheme not in ("postgres", "postgresql"):
+        raise ValueError("DATABASE_URL must use postgres:// or postgresql:// scheme")
+    if not parsed.hostname or not parsed.path or parsed.path == "/":
+        raise ValueError("DATABASE_URL must include host and database name")
+
+    env = dict(os.environ)
+    env["PGHOST"] = parsed.hostname
+    if parsed.port:
+        env["PGPORT"] = str(parsed.port)
+    env["PGDATABASE"] = unquote(parsed.path.lstrip("/"))
+    if parsed.username is not None:
+        env["PGUSER"] = unquote(parsed.username)
+    if parsed.password is not None:
+        env["PGPASSWORD"] = unquote(parsed.password)
+    qs = parse_qs(parsed.query)
+    if "sslmode" in qs and qs["sslmode"]:
+        env["PGSSLMODE"] = qs["sslmode"][0]
+    env["PGCLIENTENCODING"] = "UTF8"
+    env["PGOPTIONS"] = "-c statement_timeout=30000"
+    return env
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Export consented recommender outcomes from PostgreSQL")
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--salt", default=os.environ.get("EXPORT_ANON_SALT", "det-academy-recommender"))
     args = parser.parse_args()
+
+    salt = os.environ.get("EXPORT_ANON_SALT", "").strip()
+    if len(salt) < 16:
+        print("EXPORT_ANON_SALT environment variable (>= 16 chars) is required", file=sys.stderr)
+        sys.exit(1)
 
     db_url = os.environ.get("DATABASE_URL", "").strip()
     if not db_url:
         print("DATABASE_URL is required", file=sys.stderr)
         sys.exit(1)
 
-    res = subprocess.run(
-        ["psql", db_url, "-tAc", SQL_QUERY],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    try:
+        psql_env = _psql_env_from_url(db_url)
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        sys.exit(1)
+
+    try:
+        res = subprocess.run(
+            ["psql", "-X", "-v", "ON_ERROR_STOP=1", "-tA", "-c", SQL_QUERY],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            env=psql_env,
+            timeout=60,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        print("psql export timed out after 60s", file=sys.stderr)
+        sys.exit(1)
+
     if res.returncode != 0:
         print(res.stderr.strip() or "psql query failed", file=sys.stderr)
         sys.exit(res.returncode)
 
     raw = res.stdout.strip()
-    rows = json.loads(raw) if raw and raw != "null" else []
+    try:
+        rows = json.loads(raw) if raw and raw != "null" else []
+    except json.JSONDecodeError as exc:
+        print(f"invalid JSON from psql: {exc}", file=sys.stderr)
+        sys.exit(1)
+    if not isinstance(rows, list):
+        print("unexpected non-list JSON payload from psql", file=sys.stderr)
+        sys.exit(1)
+
     anonymized = []
     for row in rows:
         uid = row.pop("raw_user_id", "")
-        row["anon_user_id"] = anonymize_id(uid, args.salt)
+        row["anon_user_id"] = anonymize_id(str(uid), salt)
         anonymized.append(row)
 
     args.output.parent.mkdir(parents=True, exist_ok=True)

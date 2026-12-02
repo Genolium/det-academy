@@ -7,6 +7,7 @@ import (
 	"det-academy-backend/internal/ai"
 	"det-academy-backend/internal/models"
 	"det-academy-backend/internal/repository"
+	"det-academy-backend/internal/storage/blob"
 	"errors"
 	"log"
 	"os"
@@ -38,8 +39,27 @@ type EvaluationQueue struct {
 	evaluator             *Evaluator
 	transcriber           ai.Transcriber
 	provider              ai.Provider
+	blobStore             blob.Store
 	allowClientTranscript bool
 	requireNeural         bool
+}
+
+// SetBlobStore attaches the media object store so S3-backed audio keys can be
+// materialized to a bounded temporary file before STT and acoustic analysis.
+func (q *EvaluationQueue) SetBlobStore(store blob.Store) {
+	q.blobStore = store
+}
+
+func (q *EvaluationQueue) materializeAudioPath(ctx context.Context, storedPath string) (string, func(), error) {
+	noop := func() {}
+	trimmed := strings.TrimSpace(storedPath)
+	if trimmed == "" {
+		return "", noop, nil
+	}
+	if localizer, ok := q.blobStore.(blob.Localizer); ok {
+		return localizer.MaterializeLocal(ctx, trimmed)
+	}
+	return trimmed, noop, nil
 }
 
 func NewEvaluationQueue(
@@ -170,10 +190,26 @@ func (q *EvaluationQueue) processJob(ctx context.Context, job *models.Evaluation
 	evaluation.FeedbackStatus = "transcribing"
 	_ = q.sessionRepo.UpdateEvaluation(ctx, evaluation)
 
+	localAudioPath := ""
+	cleanupAudio := func() {}
+	if job.AudioPath != "" {
+		var matErr error
+		localAudioPath, cleanupAudio, matErr = q.materializeAudioPath(ctx, job.AudioPath)
+		if matErr != nil {
+			log.Printf("[EvaluationQueue] failed to materialize audio for job %s: %v", job.ID, matErr)
+			evaluation.FeedbackStatus = "retryable_failed"
+			evaluation.LastError = "audio file is temporarily unavailable"
+			_ = q.sessionRepo.UpdateEvaluation(ctx, evaluation)
+			q.fail(ctx, job, matErr)
+			return
+		}
+		defer cleanupAudio()
+	}
+
 	transcript := strings.TrimSpace(job.ClientTranscript)
 	transcriptSource := "client"
-	if q.transcriber != nil && job.AudioPath != "" {
-		serverTranscript, transcribeErr := q.transcriber.Transcribe(ctx, job.AudioPath, job.AudioMIME)
+	if q.transcriber != nil && localAudioPath != "" {
+		serverTranscript, transcribeErr := q.transcriber.Transcribe(ctx, localAudioPath, job.AudioMIME)
 		if transcribeErr != nil {
 			if errors.Is(transcribeErr, ai.ErrEmptyTranscript) {
 				questionType := "SPEAKING_SAMPLE"
@@ -205,8 +241,9 @@ func (q *EvaluationQueue) processJob(ctx context.Context, job *models.Evaluation
 				}
 				return
 			}
+			log.Printf("[EvaluationQueue] transcription failed for job %s: %v", job.ID, transcribeErr)
 			evaluation.FeedbackStatus = "retryable_failed"
-			evaluation.LastError = transcribeErr.Error()
+			evaluation.LastError = "speech transcription temporarily unavailable"
 			_ = q.sessionRepo.UpdateEvaluation(ctx, evaluation)
 			q.fail(ctx, job, transcribeErr)
 			return
@@ -238,7 +275,21 @@ func (q *EvaluationQueue) processJob(ctx context.Context, job *models.Evaluation
 		keywords = extractContextKeywords(question.ContentPayload)
 		promptText = questionPromptText(question.Type, question.ContentPayload, "")
 	}
-	result := q.evaluator.EvaluateSpeaking(job.SessionID, job.QuestionID, questionType, transcript, evaluation.SpeakingDuration, keywords)
+
+	effectiveDuration := evaluation.SpeakingDuration
+	var speechMetrics *ai.SpeechMetrics
+	if localAudioPath != "" {
+		if metrics, metricsErr := ai.AnalyzeSpeech(ctx, localAudioPath, transcript); metricsErr == nil && metrics != nil {
+			speechMetrics = metrics
+			if metrics.DurationSec > 0 && metrics.DurationSec <= 3600 {
+				effectiveDuration = metrics.DurationSec
+			}
+		} else if metricsErr != nil {
+			log.Printf("[EvaluationQueue] speech metrics unavailable: %v", metricsErr)
+		}
+	}
+
+	result := q.evaluator.EvaluateSpeaking(job.SessionID, job.QuestionID, questionType, transcript, effectiveDuration, keywords)
 	result.ID = evaluation.ID
 	result.ResponseID = evaluation.ResponseID
 	result.AudioURL = evaluation.AudioURL
@@ -253,19 +304,15 @@ func (q *EvaluationQueue) processJob(ctx context.Context, job *models.Evaluation
 	result.RetryCount = job.Attempts
 	result.CreatedAt = evaluation.CreatedAt
 
-	if job.AudioPath != "" {
-		if metrics, metricsErr := ai.AnalyzeSpeech(ctx, job.AudioPath, transcript); metricsErr == nil {
-			result.SpeechRate = metrics.SpeechRate
-			result.PauseRatio = metrics.PauseRatio
-			result.PauseCount = metrics.PauseCount
-			result.FillerCount = metrics.FillerCount
-			result.PronunciationStability = metrics.PronunciationStability
-			result.Pauses = nil
-			for _, pause := range metrics.Pauses {
-				result.Pauses = append(result.Pauses, models.SpeechPause{Start: pause.Start, End: pause.End})
-			}
-		} else {
-			log.Printf("[EvaluationQueue] speech metrics unavailable: %v", metricsErr)
+	if speechMetrics != nil {
+		result.SpeechRate = speechMetrics.SpeechRate
+		result.PauseRatio = speechMetrics.PauseRatio
+		result.PauseCount = speechMetrics.PauseCount
+		result.FillerCount = speechMetrics.FillerCount
+		result.PronunciationStability = speechMetrics.PronunciationStability
+		result.Pauses = nil
+		for _, pause := range speechMetrics.Pauses {
+			result.Pauses = append(result.Pauses, models.SpeechPause{Start: pause.Start, End: pause.End})
 		}
 	}
 
@@ -279,12 +326,13 @@ func (q *EvaluationQueue) processJob(ctx context.Context, job *models.Evaluation
 				RuleScore:    result.Score,
 				RuleStatus:   result.Status,
 				WordCount:    result.WordCount,
-				DurationSec:  evaluation.SpeakingDuration,
+				DurationSec:  effectiveDuration,
 			})
 			switch {
 			case neuralErr != nil && q.requireNeural:
+				log.Printf("[EvaluationQueue] neural evaluation required but failed for job %s: %v", job.ID, neuralErr)
 				evaluation.FeedbackStatus = "retryable_failed"
-				evaluation.LastError = neuralErr.Error()
+				evaluation.LastError = "automated evaluation temporarily unavailable"
 				_ = q.sessionRepo.UpdateEvaluation(ctx, evaluation)
 				q.fail(ctx, job, neuralErr)
 				return
@@ -292,7 +340,7 @@ func (q *EvaluationQueue) processJob(ctx context.Context, job *models.Evaluation
 				// A provider outage must not lose the learner's result: the
 				// deterministic rubric is still a valid, explainable score.
 				log.Printf("[EvaluationQueue] neural evaluation unavailable, keeping rubric result: %v", neuralErr)
-				result.LastError = neuralErr.Error()
+				result.LastError = "automated feedback fallback used"
 			default:
 				log.Printf("[EvaluationQueue] %s rubric %.2f -> model %.2f (%s)", questionType, result.Score, neural.Score, neural.Model)
 				result.Score = neural.Score
@@ -364,14 +412,15 @@ func (q *EvaluationQueue) processWritingJob(ctx context.Context, job *models.Eva
 			})
 			switch {
 			case err != nil && q.requireNeural:
+				log.Printf("[EvaluationQueue] writing neural evaluation required but failed for job %s: %v", job.ID, err)
 				evaluation.FeedbackStatus = "retryable_failed"
-				evaluation.LastError = err.Error()
+				evaluation.LastError = "automated evaluation temporarily unavailable"
 				_ = q.sessionRepo.UpdateEvaluation(ctx, evaluation)
 				q.fail(ctx, job, err)
 				return
 			case err != nil:
 				log.Printf("[EvaluationQueue] neural evaluation unavailable, keeping rubric result: %v", err)
-				result.LastError = err.Error()
+				result.LastError = "automated feedback fallback used"
 			default:
 				log.Printf("[EvaluationQueue] %s rubric %.2f -> model %.2f (%s)", questionType, result.Score, neural.Score, neural.Model)
 				result.Score = neural.Score
@@ -417,20 +466,31 @@ func (q *EvaluationQueue) finalizeJobResult(ctx context.Context, job *models.Eva
 }
 
 func (q *EvaluationQueue) fail(ctx context.Context, job *models.EvaluationJob, err error) {
+	persistCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// If the worker context was cancelled during graceful shutdown, release the
+	// job back to the queue quickly instead of burning it to permanently_failed.
+	if ctx.Err() != nil {
+		log.Printf("[EvaluationQueue] job %s interrupted by shutdown, requeuing: %v", job.ID, err)
+		_ = q.sessionRepo.FailEvaluationJob(persistCtx, job.ID, time.Now().UTC().Add(5*time.Second), "interrupted by server restart")
+		return
+	}
+
 	backoff := time.Duration(job.Attempts*job.Attempts) * 10 * time.Second
 	if backoff > 5*time.Minute {
 		backoff = 5 * time.Minute
 	}
 	log.Printf("[EvaluationQueue] job %s failed: %v", job.ID, err)
-	_ = q.sessionRepo.FailEvaluationJob(ctx, job.ID, time.Now().UTC().Add(backoff), err.Error())
+	_ = q.sessionRepo.FailEvaluationJob(persistCtx, job.ID, time.Now().UTC().Add(backoff), err.Error())
 	if job.Attempts >= job.MaxAttempts && job.EvaluationID != "" {
-		if evaluations, listErr := q.sessionRepo.GetSessionEvaluations(ctx, job.SessionID); listErr == nil {
+		if evaluations, listErr := q.sessionRepo.GetSessionEvaluations(persistCtx, job.SessionID); listErr == nil {
 			for _, evaluation := range evaluations {
 				if evaluation.ID == job.EvaluationID {
 					evaluation.Status = "FAILED"
 					evaluation.FeedbackStatus = "permanently_failed"
-					evaluation.LastError = err.Error()
-					_ = q.sessionRepo.UpdateEvaluation(ctx, &evaluation)
+					evaluation.LastError = "automated evaluation failed after retries"
+					_ = q.sessionRepo.UpdateEvaluation(persistCtx, &evaluation)
 					break
 				}
 			}

@@ -132,10 +132,11 @@ func TestSMTPSenderDeliversVerificationMessage(t *testing.T) {
 	host, port := server.hostPort()
 
 	sender := &SMTPSender{
-		Host:    host,
-		Port:    port,
-		From:    "DET Academy <noreply@det-academy.ru>",
-		Timeout: 5 * time.Second,
+		Host:                   host,
+		Port:                   port,
+		From:                   "DET Academy <noreply@det-academy.ru>",
+		AllowInsecurePlaintext: true,
+		Timeout:                5 * time.Second,
 	}
 
 	link := "https://det-academy.ru/verify?token=abc123"
@@ -165,12 +166,13 @@ func TestSMTPSenderAuthenticatesWhenCredentialsAreSet(t *testing.T) {
 	host, port := server.hostPort()
 
 	sender := &SMTPSender{
-		Host:     host,
-		Port:     port,
-		Username: "mailer@det-academy.ru",
-		Password: "secret",
-		From:     "DET Academy <noreply@det-academy.ru>",
-		Timeout:  5 * time.Second,
+		Host:                   host,
+		Port:                   port,
+		Username:               "mailer@det-academy.ru",
+		Password:               "secret",
+		From:                   "DET Academy <noreply@det-academy.ru>",
+		AllowInsecurePlaintext: true,
+		Timeout:                5 * time.Second,
 	}
 
 	if err := sender.SendVerification(context.Background(), "student@example.com", "https://example.com/verify"); err != nil {
@@ -203,6 +205,25 @@ func TestSMTPSenderReportsUnreachableServer(t *testing.T) {
 	}
 	if err := sender.SendVerification(context.Background(), "student@example.com", "https://example.com"); err == nil {
 		t.Fatal("expected connection error")
+	}
+}
+
+func TestSMTPSenderRefusesPlaintextWithoutStartTLS(t *testing.T) {
+	server := startFakeSMTPServer(t)
+	host, port := server.hostPort()
+
+	sender := &SMTPSender{
+		Host:     host,
+		Port:     port,
+		Username: "mailer@det-academy.ru",
+		Password: "secret",
+		From:     "DET Academy <noreply@det-academy.ru>",
+		Timeout:  5 * time.Second,
+	}
+
+	err := sender.SendVerification(context.Background(), "student@example.com", "https://example.com/verify")
+	if err == nil || !strings.Contains(err.Error(), "STARTTLS") {
+		t.Fatalf("expected STARTTLS enforcement error, got %v", err)
 	}
 }
 

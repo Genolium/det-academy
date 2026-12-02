@@ -118,6 +118,8 @@ export const UniversityMatchWidget: React.FC<UniversityMatchWidgetProps> = ({
         const refreshed = await api.getShortlist();
         setShortlist(refreshed.items || []);
       }
+    } catch {
+      // Network or auth failure: leave current shortlist state intact without unhandled rejection.
     } finally {
       setSavingShortlistId(null);
     }

@@ -49,7 +49,19 @@ func (h *AuthHandler) setSessionCookies(w http.ResponseWriter, accessToken, refr
 			Name:     "det_refresh",
 			Value:    refreshToken,
 			Path:     "/",
-			Expires:  time.Now().Add(30 * 24 * time.Hour),
+			Expires:  time.Now().UTC().Add(30 * 24 * time.Hour),
+			HttpOnly: true,
+			SameSite: http.SameSiteLaxMode,
+			Secure:   h.secureCookie,
+		})
+	} else {
+		// Never leave a stale refresh token from a prior account when issuance fails.
+		http.SetCookie(w, &http.Cookie{
+			Name:     "det_refresh",
+			Value:    "",
+			Path:     "/",
+			Expires:  time.Unix(0, 0),
+			MaxAge:   -1,
 			HttpOnly: true,
 			SameSite: http.SameSiteLaxMode,
 			Secure:   h.secureCookie,
@@ -59,8 +71,32 @@ func (h *AuthHandler) setSessionCookies(w http.ResponseWriter, accessToken, refr
 }
 
 func (h *AuthHandler) setAuthCookies(w http.ResponseWriter, r *http.Request, userID, token string) {
-	refresh, _ := h.authService.IssueRefreshToken(r.Context(), userID)
+	refresh, err := h.authService.IssueRefreshToken(r.Context(), userID)
+	if err != nil {
+		log.Printf("[AuthHandler] failed to issue refresh token for user %s: %v", userID, err)
+	}
 	h.setSessionCookies(w, token, refresh)
+}
+
+// sanitizeClientError hides raw database, network, SMTP, or internal Go errors
+// from HTTP responses while preserving safe user-facing validation messages.
+func sanitizeClientError(err error, fallback string) string {
+	if err == nil {
+		return fallback
+	}
+	msg := err.Error()
+	lower := strings.ToLower(msg)
+	for _, needle := range []string{
+		"pq:", "sql:", "postgres", "duplicate key", "violates ", "relation ", "column ",
+		"failed to create", "failed to update", "failed to save", "failed to load",
+		"failed to send", "failed to connect", "dial tcp", "connection refused",
+		"context deadline", "context canceled", "eof", "smtp", "tls:", "x509:",
+	} {
+		if strings.Contains(lower, needle) {
+			return fallback
+		}
+	}
+	return msg
 }
 
 func (h *AuthHandler) setCSRFCookie(w http.ResponseWriter) {
@@ -98,7 +134,11 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 
 	user, token, err := h.authService.Register(r.Context(), req)
 	if err != nil {
-		RespondError(w, http.StatusBadRequest, err.Error())
+		msg := sanitizeClientError(err, "registration failed")
+		if msg == "registration failed" {
+			log.Printf("[AuthHandler] Register error: %v", err)
+		}
+		RespondError(w, http.StatusBadRequest, msg)
 		return
 	}
 
@@ -137,7 +177,11 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
-		RespondError(w, http.StatusUnauthorized, err.Error())
+		msg := sanitizeClientError(err, "invalid email or password")
+		if msg == "invalid email or password" {
+			log.Printf("[AuthHandler] Login error: %v", err)
+		}
+		RespondError(w, http.StatusUnauthorized, msg)
 		return
 	}
 
@@ -163,7 +207,11 @@ func (h *AuthHandler) StartOAuth(w http.ResponseWriter, r *http.Request) {
 	userID := GetUserIDFromContext(r.Context())
 	response, err := h.authService.StartOAuth(r.Context(), req, userID)
 	if err != nil {
-		RespondError(w, http.StatusBadRequest, err.Error())
+		msg := sanitizeClientError(err, "failed to start OAuth sign-in")
+		if msg == "failed to start OAuth sign-in" {
+			log.Printf("[AuthHandler] StartOAuth error: %v", err)
+		}
+		RespondError(w, http.StatusBadRequest, msg)
 		return
 	}
 	// Bind the OAuth state to this browser. The provider round-trip must come
@@ -201,7 +249,8 @@ func (h *AuthHandler) OAuthLogin(w http.ResponseWriter, r *http.Request) {
 
 	user, token, err := h.authService.OAuthLogin(r.Context(), req)
 	if err != nil {
-		RespondError(w, http.StatusBadRequest, err.Error())
+		log.Printf("[AuthHandler] OAuth login failed: %v", err)
+		RespondError(w, http.StatusBadRequest, sanitizeClientError(err, "oauth login failed"))
 		return
 	}
 
@@ -245,7 +294,8 @@ func (h *AuthHandler) UpdateProfile(w http.ResponseWriter, r *http.Request) {
 
 	user, err := h.authService.UpdateProfile(r.Context(), userID, req)
 	if err != nil {
-		RespondError(w, http.StatusBadRequest, err.Error())
+		log.Printf("[AuthHandler] update profile failed for %s: %v", userID, err)
+		RespondError(w, http.StatusBadRequest, sanitizeClientError(err, "failed to update profile"))
 		return
 	}
 
@@ -326,7 +376,8 @@ func (h *AuthHandler) GetLinkedProviders(w http.ResponseWriter, r *http.Request)
 
 	resp, err := h.authService.GetLinkedProviders(r.Context(), userID)
 	if err != nil {
-		RespondError(w, http.StatusBadRequest, err.Error())
+		log.Printf("[AuthHandler] get linked providers failed for %s: %v", userID, err)
+		RespondError(w, http.StatusBadRequest, sanitizeClientError(err, "failed to load linked providers"))
 		return
 	}
 
@@ -347,7 +398,8 @@ func (h *AuthHandler) SetPassword(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.authService.SetPassword(r.Context(), userID, req); err != nil {
-		RespondError(w, http.StatusBadRequest, err.Error())
+		log.Printf("[AuthHandler] set password failed for %s: %v", userID, err)
+		RespondError(w, http.StatusBadRequest, sanitizeClientError(err, "failed to update password"))
 		return
 	}
 
@@ -379,7 +431,8 @@ func (h *AuthHandler) LinkProvider(w http.ResponseWriter, r *http.Request) {
 	})
 
 	if err := h.authService.LinkSocialAccount(r.Context(), userID, req); err != nil {
-		RespondError(w, http.StatusBadRequest, err.Error())
+		log.Printf("[AuthHandler] link provider failed for %s: %v", userID, err)
+		RespondError(w, http.StatusBadRequest, sanitizeClientError(err, "failed to link social account"))
 		return
 	}
 
@@ -400,7 +453,8 @@ func (h *AuthHandler) UnlinkProvider(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.authService.UnlinkSocialAccount(r.Context(), userID, provider); err != nil {
-		RespondError(w, http.StatusBadRequest, err.Error())
+		log.Printf("[AuthHandler] unlink provider failed for %s: %v", userID, err)
+		RespondError(w, http.StatusBadRequest, sanitizeClientError(err, "failed to unlink social account"))
 		return
 	}
 
@@ -433,7 +487,8 @@ func (h *AuthHandler) ResendVerification(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if err := h.authService.ResendVerification(r.Context(), userID); err != nil {
-		RespondError(w, http.StatusBadRequest, err.Error())
+		log.Printf("[AuthHandler] resend verification failed for %s: %v", userID, err)
+		RespondError(w, http.StatusBadRequest, sanitizeClientError(err, "failed to resend verification email"))
 		return
 	}
 	RespondJSON(w, http.StatusOK, map[string]string{"status": "sent"})
@@ -507,7 +562,8 @@ func (h *AuthHandler) ResetPassword(w http.ResponseWriter, r *http.Request) {
 			RespondErrorCode(w, http.StatusBadRequest, "invalid_reset_token", "password reset link is invalid or expired")
 			return
 		}
-		RespondError(w, http.StatusBadRequest, err.Error())
+		log.Printf("[AuthHandler] reset password failed: %v", err)
+		RespondError(w, http.StatusBadRequest, sanitizeClientError(err, "failed to reset password"))
 		return
 	}
 	// The reset increments the token version and revokes refresh tokens. Clear
@@ -547,7 +603,8 @@ func (h *AuthHandler) RevokeActiveSession(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if err := h.authService.RevokeSessionByID(r.Context(), userID, sessionID); err != nil {
-		RespondError(w, http.StatusNotFound, err.Error())
+		log.Printf("[AuthHandler] revoke session %s failed for %s: %v", sessionID, userID, err)
+		RespondError(w, http.StatusNotFound, sanitizeClientError(err, "session not found"))
 		return
 	}
 	RespondJSON(w, http.StatusOK, map[string]string{"status": "revoked"})

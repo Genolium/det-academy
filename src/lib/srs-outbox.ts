@@ -3,6 +3,7 @@ import { api, ApiError } from '@/lib/api';
 const STORAGE_PREFIX = 'det_srs_outbox_v1_';
 const TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const flushInFlight = new Map<string, Promise<number>>();
+const submitInFlight = new Set<string>();
 let seqCounter = 0;
 
 interface QueuedReview {
@@ -80,6 +81,8 @@ export async function submitOrQueueSRSReview(
   const outbox = readOutbox(userId);
   outbox[cardId] = { cardId, quality, queuedAt, seq };
   writeOutbox(userId, outbox);
+  const cardKey = `${userId}:${cardId}`;
+  submitInFlight.add(cardKey);
   try {
     await api.reviewSRSCard(cardId, quality);
     removeIfUnchanged(userId, cardId, queuedAt, seq);
@@ -89,6 +92,8 @@ export async function submitOrQueueSRSReview(
       removeIfUnchanged(userId, cardId, queuedAt, seq);
     }
     return { synced: false };
+  } finally {
+    submitInFlight.delete(cardKey);
   }
 }
 
@@ -102,6 +107,7 @@ export async function flushSRSOutbox(userId: string): Promise<number> {
   const task = (async () => {
     const entries = Object.entries(readOutbox(userId));
     for (const [cardId, review] of entries) {
+      if (submitInFlight.has(`${userId}:${cardId}`)) continue;
       try {
         await api.reviewSRSCard(review.cardId, review.quality);
         removeIfUnchanged(userId, cardId, review.queuedAt, review.seq ?? 0);

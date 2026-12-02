@@ -112,6 +112,7 @@ async function proxy(request: NextRequest, path: string[]): Promise<Response> {
     });
 
     if (response.status >= 300 && response.status < 400) {
+      await response.body?.cancel().catch(() => {});
       return Response.json(
         { error: 'cms_unavailable', message: 'cms redirect rejected' },
         { status: 502, headers: { 'Cache-Control': 'no-store' } },
@@ -124,6 +125,7 @@ async function proxy(request: NextRequest, path: string[]): Promise<Response> {
     const contentType = response.headers.get('content-type') || fallbackContentType;
 
     if (!isAllowedDirectusContentType(safePath, contentType)) {
+      await response.body?.cancel().catch(() => {});
       if (response.ok) {
         return Response.json(
           { error: 'unsupported_media_type', message: 'Directus returned disallowed content type' },
@@ -151,6 +153,7 @@ async function proxy(request: NextRequest, path: string[]): Promise<Response> {
 
     const declaredLen = Number.parseInt(response.headers.get('content-length') || '', 10);
     if (Number.isFinite(declaredLen) && declaredLen > MAX_UPSTREAM_BYTES) {
+      await response.body?.cancel().catch(() => {});
       return Response.json(
         { error: 'payload_too_large', message: 'upstream asset exceeds maximum allowed size' },
         { status: 413, headers: { 'Cache-Control': 'no-store' } },
@@ -167,17 +170,28 @@ async function proxy(request: NextRequest, path: string[]): Promise<Response> {
         );
       }
       body = bounded as unknown as BodyInit;
+    } else {
+      await response.body?.cancel().catch(() => {});
+    }
+
+    const responseHeaders: Record<string, string> = {
+      'Content-Type': contentType,
+      'X-Content-Type-Options': 'nosniff',
+      'Cache-Control': response.ok
+        ? 'public, s-maxage=60, stale-while-revalidate=300'
+        : 'no-store',
+    };
+    if (safePath.startsWith('assets/')) {
+      responseHeaders['Content-Security-Policy'] = "default-src 'none'; sandbox";
+      const mimeLower = contentType.split(';')[0]?.trim().toLowerCase() ?? '';
+      if (mimeLower === 'application/pdf' || mimeLower === 'application/octet-stream') {
+        responseHeaders['Content-Disposition'] = 'attachment';
+      }
     }
 
     return new Response(body, {
       status: response.status,
-      headers: {
-        'Content-Type': contentType,
-        'X-Content-Type-Options': 'nosniff',
-        'Cache-Control': response.ok
-          ? 'public, s-maxage=60, stale-while-revalidate=300'
-          : 'no-store',
-      },
+      headers: responseHeaders,
     });
   } catch {
     return Response.json(

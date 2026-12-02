@@ -11,9 +11,13 @@ class SoundEngine {
   private initCtx() {
     if (typeof window === 'undefined') return null;
     if (!this.ctx) {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      if (AudioCtx) {
-        this.ctx = new AudioCtx();
+      try {
+        const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        if (AudioCtx) {
+          this.ctx = new AudioCtx();
+        }
+      } catch {
+        return null;
       }
     }
     if (this.ctx && this.ctx.state === 'suspended') {
@@ -220,6 +224,19 @@ class SoundEngine {
     };
 
     speak(0);
+  }
+
+  stopSpeech() {
+    this.speechToken += 1;
+    if (this.voiceWaitTimer !== null && typeof window !== 'undefined') {
+      window.clearTimeout(this.voiceWaitTimer);
+      this.voiceWaitTimer = null;
+    }
+    stopServerTTS();
+    if (typeof window !== 'undefined' && window.speechSynthesis) {
+      window.speechSynthesis.onvoiceschanged = null;
+      window.speechSynthesis.cancel();
+    }
   }
 
   // Convenient semantic aliases

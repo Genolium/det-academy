@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/lib/pq"
 )
 
 type CohortRepo struct{ db *sql.DB }
@@ -43,7 +44,7 @@ func (r *CohortRepo) ListCohortsByTeacher(ctx context.Context, teacherID string)
 				FROM cohort_members cm
 				JOIN user_activity ua ON ua.user_id = cm.student_id
 				WHERE cm.cohort_id = c.id
-				  AND ua.activity_date >= CURRENT_DATE - INTERVAL '7 days'
+				  AND ua.activity_date >= (NOW() AT TIME ZONE 'UTC')::date - 7
 			) AS active_week_count,
 			(SELECT COUNT(*) FROM cohort_assignments ca WHERE ca.cohort_id = c.id) AS assignment_count,
 			(
@@ -378,68 +379,108 @@ func (r *CohortRepo) ListStudentCohorts(ctx context.Context, studentID string) (
 		return nil, err
 	}
 
-	for i := range views {
-		assignments, assignErr := r.ListCohortAssignments(ctx, views[i].Cohort.ID)
-		if assignErr != nil {
-			return nil, assignErr
-		}
-		views[i].Assignments = assignments
+	if len(views) == 0 {
+		return views, nil
+	}
 
-		fbRows, fbErr := execer(ctx, r.db).QueryContext(ctx, `
-			SELECT
-				e.id,
-				e.session_id,
-				ts.user_id,
-				COALESCE(stu.name, stu.email),
-				e.question_id,
-				e.question_type,
-				COALESCE(q.content_payload->>'prompt', q.content_payload->>'part1Prompt', ''),
-				COALESCE(
-					NULLIF(e.transcript, ''),
-					NULLIF(qr.user_response->>'text', ''),
-					NULLIF(qr.user_response->>'answer', ''),
-					''
-				),
-				e.score,
-				COALESCE(e.feedback, ''),
-				ten.override_score,
-				COALESCE(ten.comment, ''),
-				ten.updated_at
-			FROM teacher_evaluation_notes ten
-			JOIN evaluations e ON e.id = ten.evaluation_id
-			JOIN test_sessions ts ON ts.id = e.session_id
-			JOIN users stu ON stu.id = ts.user_id
-			LEFT JOIN question_responses qr ON qr.id = e.response_id
-			LEFT JOIN questions q ON q.id = e.question_id
-			WHERE ten.teacher_id = $1 AND ts.user_id = $2
-			ORDER BY ten.updated_at DESC
-			LIMIT 20
-		`, views[i].Cohort.TeacherID, studentID)
-		if fbErr != nil {
-			return nil, fbErr
+	cohortIDs := make([]string, 0, len(views))
+	teacherIDSet := make(map[string]struct{}, len(views))
+	teacherIDs := make([]string, 0, len(views))
+	for _, v := range views {
+		cohortIDs = append(cohortIDs, v.Cohort.ID)
+		if _, exists := teacherIDSet[v.Cohort.TeacherID]; !exists {
+			teacherIDSet[v.Cohort.TeacherID] = struct{}{}
+			teacherIDs = append(teacherIDs, v.Cohort.TeacherID)
 		}
-		for fbRows.Next() {
-			var item models.TeacherReviewItem
-			var override sql.NullFloat64
-			if scanErr := fbRows.Scan(
-				&item.EvaluationID, &item.SessionID, &item.StudentID, &item.StudentName,
-				&item.QuestionID, &item.QuestionType, &item.Prompt, &item.AnswerText,
-				&item.AIScore, &item.Feedback, &override, &item.Comment, &item.CreatedAt,
-			); scanErr != nil {
-				fbRows.Close()
-				return nil, scanErr
-			}
-			if override.Valid {
-				v := override.Float64
-				item.OverrideScore = &v
-			}
-			views[i].Feedback = append(views[i].Feedback, item)
+	}
+
+	assignRows, assignErr := execer(ctx, r.db).QueryContext(ctx, `
+		SELECT id, cohort_id, title, task_type, due_date, instructions, created_at
+		FROM cohort_assignments
+		WHERE cohort_id = ANY($1)
+		ORDER BY created_at DESC
+	`, pq.Array(cohortIDs))
+	if assignErr != nil {
+		return nil, assignErr
+	}
+	assignmentsByCohort := make(map[string][]models.CohortAssignment, len(views))
+	for assignRows.Next() {
+		var a models.CohortAssignment
+		if scanErr := assignRows.Scan(&a.ID, &a.CohortID, &a.Title, &a.TaskType, &a.DueDate, &a.Instructions, &a.CreatedAt); scanErr != nil {
+			assignRows.Close()
+			return nil, scanErr
 		}
-		if err := fbRows.Err(); err != nil {
+		assignmentsByCohort[a.CohortID] = append(assignmentsByCohort[a.CohortID], a)
+	}
+	if err := assignRows.Err(); err != nil {
+		assignRows.Close()
+		return nil, err
+	}
+	assignRows.Close()
+
+	fbRows, fbErr := execer(ctx, r.db).QueryContext(ctx, `
+		SELECT
+			ten.teacher_id,
+			e.id,
+			e.session_id,
+			ts.user_id,
+			COALESCE(stu.name, stu.email),
+			e.question_id,
+			e.question_type,
+			COALESCE(q.content_payload->>'prompt', q.content_payload->>'part1Prompt', ''),
+			COALESCE(
+				NULLIF(e.transcript, ''),
+				NULLIF(qr.user_response->>'text', ''),
+				NULLIF(qr.user_response->>'answer', ''),
+				''
+			),
+			e.score,
+			COALESCE(e.feedback, ''),
+			ten.override_score,
+			COALESCE(ten.comment, ''),
+			ten.updated_at
+		FROM teacher_evaluation_notes ten
+		JOIN evaluations e ON e.id = ten.evaluation_id
+		JOIN test_sessions ts ON ts.id = e.session_id
+		JOIN users stu ON stu.id = ts.user_id
+		LEFT JOIN question_responses qr ON qr.id = e.response_id
+		LEFT JOIN questions q ON q.id = e.question_id
+		WHERE ten.teacher_id = ANY($1) AND ts.user_id = $2
+		ORDER BY ten.updated_at DESC
+	`, pq.Array(teacherIDs), studentID)
+	if fbErr != nil {
+		return nil, fbErr
+	}
+	feedbackByTeacher := make(map[string][]models.TeacherReviewItem, len(teacherIDs))
+	for fbRows.Next() {
+		var teacherID string
+		var item models.TeacherReviewItem
+		var override sql.NullFloat64
+		if scanErr := fbRows.Scan(
+			&teacherID, &item.EvaluationID, &item.SessionID, &item.StudentID, &item.StudentName,
+			&item.QuestionID, &item.QuestionType, &item.Prompt, &item.AnswerText,
+			&item.AIScore, &item.Feedback, &override, &item.Comment, &item.CreatedAt,
+		); scanErr != nil {
 			fbRows.Close()
-			return nil, err
+			return nil, scanErr
 		}
+		if override.Valid {
+			v := override.Float64
+			item.OverrideScore = &v
+		}
+		if len(feedbackByTeacher[teacherID]) < 20 {
+			feedbackByTeacher[teacherID] = append(feedbackByTeacher[teacherID], item)
+		}
+	}
+	if err := fbRows.Err(); err != nil {
 		fbRows.Close()
+		return nil, err
+	}
+	fbRows.Close()
+
+	for i := range views {
+		views[i].Assignments = assignmentsByCohort[views[i].Cohort.ID]
+		views[i].Feedback = feedbackByTeacher[views[i].Cohort.TeacherID]
 	}
 
 	return views, nil

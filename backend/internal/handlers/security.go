@@ -45,9 +45,9 @@ func (l *rateLimiter) allow(key string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := time.Now()
-	// Sweep expired buckets periodically or when the map grows large instead
-	// of O(N) scanning the entire map on every request.
-	if len(l.buckets) >= maxRateLimitBuckets || now.Sub(l.lastSweep) >= l.window {
+	// Sweep expired buckets periodically or at most once per second when at capacity
+	// so IP-flood fallback fails fast in O(1) instead of scanning 10,000 buckets on every request.
+	if now.Sub(l.lastSweep) >= l.window || (len(l.buckets) >= maxRateLimitBuckets && now.Sub(l.lastSweep) >= time.Second) {
 		for bucketKey, bucket := range l.buckets {
 			if now.Sub(bucket.windowStart) > l.window {
 				delete(l.buckets, bucketKey)

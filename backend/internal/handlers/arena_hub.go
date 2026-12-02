@@ -714,15 +714,21 @@ func (h *ArenaHandler) GetLeaderboard(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	var queryErr error
 	if fastRepo, ok := h.sessionRepo.(repository.LeaderboardQueryRepository); ok {
-		if rows, err := fastRepo.TopMockLeaderboard(r.Context(), 50); err == nil {
+		rows, err := fastRepo.TopMockLeaderboard(r.Context(), 50)
+		if err != nil {
+			queryErr = err
+		} else {
 			for _, row := range rows {
 				entries = append(entries, buildEntry(row.UserID, row.Name, row.AvatarURL, row.BestScore))
 			}
 		}
 	} else if h.userRepo != nil {
 		users, _, err := h.userRepo.ListAll(r.Context(), 1, 50, "", "")
-		if err == nil {
+		if err != nil {
+			queryErr = err
+		} else {
 			for _, u := range users {
 				bestScore := 0
 				if h.sessionRepo != nil {
@@ -736,6 +742,22 @@ func (h *ArenaHandler) GetLeaderboard(w http.ResponseWriter, r *http.Request) {
 				entries = append(entries, buildEntry(u.ID, u.Name, u.AvatarURL, bestScore))
 			}
 		}
+	}
+
+	if queryErr != nil {
+		// Never overwrite the cache with an empty slice on transient DB failure.
+		h.lbMu.RLock()
+		stale := h.lbCache
+		h.lbMu.RUnlock()
+		if len(stale) > 0 {
+			RespondJSON(w, http.StatusOK, map[string]interface{}{
+				"leaderboard": stale,
+				"total":       len(stale),
+			})
+			return
+		}
+		RespondError(w, http.StatusInternalServerError, "failed to load leaderboard")
+		return
 	}
 
 	// Sort by Elo descending
@@ -783,7 +805,10 @@ func (h *ArenaHandler) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 		Done: make(chan struct{}),
 	}
 	if h.userRepo != nil {
-		if user, userErr := h.userRepo.GetByID(r.Context(), userID); userErr == nil && user != nil {
+		dbCtx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+		user, userErr := h.userRepo.GetByID(dbCtx, userID)
+		cancel()
+		if userErr == nil && user != nil {
 			client.Name = user.Name
 		}
 	}
@@ -810,6 +835,8 @@ func (h *ArenaHandler) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				}
 			case <-client.Done:
 				return
+			case <-h.hub.done:
+				return
 			}
 		}
 	}()
@@ -824,6 +851,7 @@ func (h *ArenaHandler) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 		_ = conn.Close()
 	}()
 
+	var lastJoinQueueAt time.Time
 	for {
 		_, message, err := conn.ReadMessage()
 		if err != nil {
@@ -838,12 +866,19 @@ func (h *ArenaHandler) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 
 		switch msg.Type {
 		case "join_queue":
+			if client.getRoom() != nil || time.Since(lastJoinQueueAt) < 2*time.Second {
+				continue
+			}
+			lastJoinQueueAt = time.Now()
 			var p JoinQueuePayload
 			_ = json.Unmarshal(msg.Payload, &p)
 			// Derive ELO from server-owned mock sessions when available instead of trusting arbitrary client values.
 			derivedELO := 0
 			if h.sessionRepo != nil {
-				if sessions, sErr := h.sessionRepo.GetUserSessions(r.Context(), userID); sErr == nil {
+				dbCtx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+				sessions, sErr := h.sessionRepo.GetUserSessions(dbCtx, userID)
+				cancel()
+				if sErr == nil {
 					bestScore := 0
 					for _, s := range sessions {
 						if s.Status == "COMPLETED" && s.OverallScore != nil && *s.OverallScore > bestScore {

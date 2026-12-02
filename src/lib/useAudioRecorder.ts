@@ -54,6 +54,8 @@ export function useAudioRecorder(): AudioRecorderState {
   const audioContextRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const resolveStopRef = useRef<((blob: Blob | null) => void) | null>(null);
+  const stopPromiseRef = useRef<Promise<Blob | null> | null>(null);
+  const stopTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const audioBlobRef = useRef<Blob | null>(null);
   const audioUrlRef = useRef<string | null>(null);
   const mountedRef = useRef(true);
@@ -81,7 +83,7 @@ export function useAudioRecorder(): AudioRecorderState {
     }
     if (audioContextRef.current && audioContextRef.current.state !== 'closed') {
       try {
-        void audioContextRef.current.close();
+        void audioContextRef.current.close().catch(() => {});
       } catch {}
       audioContextRef.current = null;
     }
@@ -226,38 +228,45 @@ export function useAudioRecorder(): AudioRecorderState {
   }, [cleanupTracksAndAudio, revokeCurrentAudioUrl, startVolumeAnalysis]);
 
   const stopRecording = useCallback((): Promise<Blob | null> => {
-    return new Promise((resolve) => {
+    if (stopPromiseRef.current) {
+      return stopPromiseRef.current;
+    }
+    const promise = new Promise<Blob | null>((resolve) => {
       if (!mediaRecorderRef.current || mediaRecorderRef.current.state === 'inactive') {
         resolve(audioBlobRef.current);
         return;
       }
 
-      // Never leave the learner on a dead button if the recorder never emits
-      // onstop (background tab, dead track, browser bug).
-      const timeout = setTimeout(() => {
-        cleanupTracksAndAudio();
-        if (resolveStopRef.current) {
-          resolveStopRef.current(audioBlobRef.current);
-          resolveStopRef.current = null;
+      const finish = (blob: Blob | null) => {
+        if (stopTimeoutRef.current) {
+          clearTimeout(stopTimeoutRef.current);
+          stopTimeoutRef.current = null;
         }
-      }, 5_000);
-
-      resolveStopRef.current = (blob) => {
-        clearTimeout(timeout);
+        resolveStopRef.current = null;
+        stopPromiseRef.current = null;
         resolve(blob);
       };
+
+      // Never leave the learner on a dead button if the recorder never emits
+      // onstop (background tab, dead track, browser bug).
+      stopTimeoutRef.current = setTimeout(() => {
+        cleanupTracksAndAudio();
+        finish(audioBlobRef.current);
+      }, 5_000);
+
+      resolveStopRef.current = finish;
       setIsRecording(false);
       setIsPaused(false);
 
       try {
         mediaRecorderRef.current.stop();
       } catch {
-        clearTimeout(timeout);
-        resolveStopRef.current = null;
         cleanupTracksAndAudio();
-        resolve(null);
+        finish(null);
       }
     });
+    stopPromiseRef.current = promise;
+    return promise;
   }, [cleanupTracksAndAudio]);
 
   const restoreAudio = useCallback((blob: Blob) => {
@@ -314,6 +323,15 @@ export function useAudioRecorder(): AudioRecorderState {
     return () => {
       mountedRef.current = false;
       recordingGenRef.current += 1;
+      if (stopTimeoutRef.current) {
+        clearTimeout(stopTimeoutRef.current);
+        stopTimeoutRef.current = null;
+      }
+      if (resolveStopRef.current) {
+        resolveStopRef.current(null);
+        resolveStopRef.current = null;
+      }
+      stopPromiseRef.current = null;
       const recorder = mediaRecorderRef.current;
       mediaRecorderRef.current = null;
       if (recorder && recorder.state !== 'inactive') {

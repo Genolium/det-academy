@@ -259,18 +259,27 @@ export const useErrorNotebookStore = create<ErrorNotebookState>((set, get) => ({
 
   hydrateFromServer: async (userId, serverErrors) => {
     const targetUserId = userId || null;
-    set({ activeUserId: targetUserId, isSyncing: true, syncError: null });
+    const prevUserId = get().activeUserId;
+    const sameUser = prevUserId === targetUserId;
+    set({
+      activeUserId: targetUserId,
+      errors: sameUser ? get().errors : readCache(targetUserId),
+      isSyncing: true,
+      syncError: null,
+    });
 
     // Migrate the old local-only bank and retry browser-created errors before
     // accepting the server snapshot. This keeps the aggregate path equivalent
     // to loadForUser for pending writes without a second GET.
     await migrateLegacyErrorBank();
+    if (get().activeUserId !== targetUserId) return;
     const pending = [
-      ...get().errors.filter((item) => item.pendingSync),
+      ...(sameUser ? get().errors.filter((item) => item.pendingSync) : []),
       ...readCache(targetUserId).filter((item) => item.pendingSync),
     ].filter((item, index, all) => all.findIndex((candidate) => candidate.id === item.id) === index);
     const uploaded: ErrorItem[] = [];
     for (const item of pending) {
+      if (get().activeUserId !== targetUserId) return;
       try {
         const saved = await api.saveUserError({
           type: item.type,
@@ -282,6 +291,7 @@ export const useErrorNotebookStore = create<ErrorNotebookState>((set, get) => ({
           errorRule: item.errorRule,
           contextVariants: item.contextVariants,
         });
+        if (get().activeUserId !== targetUserId) return;
         const mapped = mapServerItem(saved);
         uploaded.push(mapped);
         set((state) => ({
@@ -374,6 +384,7 @@ export const useErrorNotebookStore = create<ErrorNotebookState>((set, get) => ({
   addError: async (input) => {
     const normalizedType = normalizeErrorType(input.type);
     const state = get();
+    const targetUserId = state.activeUserId;
     const existing = state.errors.find(
       (item) =>
         !item.mastered &&
@@ -405,13 +416,16 @@ export const useErrorNotebookStore = create<ErrorNotebookState>((set, get) => ({
           errorRule: input.errorRule,
           contextVariants: input.contextVariants,
         });
+        if (get().activeUserId !== targetUserId) return;
         item = mapServerItem(saved);
       } catch {
+        if (get().activeUserId !== targetUserId) return;
         // Keep the local item marked as pending; it is retried on next load.
         set({ syncError: 'Ошибка сохранена локально и будет отправлена на сервер позже.' });
       }
     }
 
+    if (get().activeUserId !== targetUserId) return;
     set((current) => {
       const withoutDuplicate = current.errors.filter(
         (entry) =>
@@ -426,11 +440,13 @@ export const useErrorNotebookStore = create<ErrorNotebookState>((set, get) => ({
 
   recallError: async (id, answer) => {
     const state = get();
+    const targetUserId = state.activeUserId;
     const currentItem = state.errors.find((item) => item.id === id);
 
     if (hasAuthSession() && currentItem && !currentItem.pendingSync) {
       try {
         const resp = await api.recallUserError(id, answer);
+        if (get().activeUserId !== targetUserId) return resp;
         set((current) => {
           const updated = current.errors.map((item) =>
             item.id === id
@@ -518,6 +534,7 @@ export const useErrorNotebookStore = create<ErrorNotebookState>((set, get) => ({
 
   removeError: async (id) => {
     const state = get();
+    const targetUserId = state.activeUserId;
     const item = state.errors.find((entry) => entry.id === id);
     if (!item) return;
 
@@ -525,11 +542,14 @@ export const useErrorNotebookStore = create<ErrorNotebookState>((set, get) => ({
       try {
         await api.deleteUserError(id);
       } catch {
-        set({ syncError: 'Не удалось удалить ошибку на сервере. Повторите попытку.' });
+        if (get().activeUserId === targetUserId) {
+          set({ syncError: 'Не удалось удалить ошибку на сервере. Повторите попытку.' });
+        }
         return;
       }
     }
 
+    if (get().activeUserId !== targetUserId) return;
     set((current) => {
       const updated = current.errors.filter((entry) => entry.id !== id);
       persist(updated, current.activeUserId);
@@ -539,6 +559,7 @@ export const useErrorNotebookStore = create<ErrorNotebookState>((set, get) => ({
 
   clearAll: async () => {
     const state = get();
+    const targetUserId = state.activeUserId;
     if (hasAuthSession()) {
       const failed: ErrorItem[] = [];
       for (const item of state.errors) {
@@ -549,17 +570,19 @@ export const useErrorNotebookStore = create<ErrorNotebookState>((set, get) => ({
           failed.push(item);
         }
       }
+      if (get().activeUserId !== targetUserId) return;
       if (failed.length > 0) {
         set({
           errors: failed,
           syncError: 'Часть ошибок не удалось удалить на сервере. Повторите попытку.',
         });
-        persist(failed, state.activeUserId);
+        persist(failed, targetUserId);
         return;
       }
     }
 
+    if (get().activeUserId !== targetUserId) return;
     set({ errors: [], syncError: null });
-    persist([], state.activeUserId);
+    persist([], targetUserId);
   },
 }));

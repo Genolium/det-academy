@@ -34,6 +34,7 @@ function isCacheableApi(pathname) {
 
 const MAX_STATIC_ENTRIES = 120;
 const MAX_PAGE_ENTRIES = 40;
+const MAX_API_ENTRIES = 60;
 
 async function trimCache(cache, maxEntries) {
   try {
@@ -68,7 +69,10 @@ async function cacheApiResponse(request) {
   const cache = await caches.open(`${API_CACHE_PREFIX}${cacheNamespace(request)}`);
   const response = await fetch(request);
   if (!isSensitiveResponse(response) && (response.headers.get('content-type') || '').includes('application/json')) {
-    cache.put(request, response.clone()).catch(() => {});
+    cache
+      .put(request, response.clone())
+      .then(() => trimCache(cache, MAX_API_ENTRIES))
+      .catch(() => {});
   }
   return response;
 }
@@ -167,7 +171,7 @@ self.addEventListener('fetch', (event) => {
       if (cached) return cached;
       return fetch(request)
         .then((response) => {
-          if (response.ok) {
+          if (!isSensitiveResponse(response)) {
             const copy = response.clone();
             caches
               .open(STATIC_CACHE)

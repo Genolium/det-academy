@@ -26,10 +26,13 @@ function openDb(): Promise<IDBDatabase> {
     }
     const request = indexedDB.open(DB_NAME, DB_VERSION);
     request.onupgradeneeded = () => {
-      request.result.createObjectStore(STORE, { keyPath: 'key' });
+      if (!request.result.objectStoreNames.contains(STORE)) {
+        request.result.createObjectStore(STORE, { keyPath: 'key' });
+      }
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
+    request.onblocked = () => reject(new Error('IndexedDB open blocked'));
   });
 }
 
@@ -59,6 +62,7 @@ export async function saveAudioDraft(
       } satisfies AudioDraftRecord);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
     });
   } catch {
     // Storage may be unavailable (private mode/quota). Upload still works.
@@ -79,6 +83,7 @@ export async function loadAudioDraftRecord(
       const request = tx.objectStore(STORE).get(draftKey(sessionId, questionId));
       request.onsuccess = () => resolve(request.result as AudioDraftRecord | undefined);
       request.onerror = () => reject(request.error);
+      tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
     });
     if (!record || Date.now() - record.createdAt > 24 * 60 * 60 * 1000) {
       if (record) await deleteAudioDraft(sessionId, questionId);
@@ -112,9 +117,28 @@ export async function deleteAudioDraft(sessionId: string, questionId: string): P
       tx.objectStore(STORE).delete(draftKey(sessionId, questionId));
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
     });
   } catch {
     // Nothing to clean up.
+  } finally {
+    db?.close();
+  }
+}
+
+export async function clearAllAudioDrafts(): Promise<void> {
+  let db: IDBDatabase | null = null;
+  try {
+    db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db!.transaction(STORE, 'readwrite');
+      tx.objectStore(STORE).clear();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
+    });
+  } catch {
+    // Storage may be unavailable.
   } finally {
     db?.close();
   }

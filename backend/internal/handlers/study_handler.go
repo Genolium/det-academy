@@ -73,7 +73,8 @@ func (h *StudyHandler) UpdateGoals(w http.ResponseWriter, r *http.Request) {
 
 	goal, err := h.studyService.UpdateGoals(r.Context(), userID, req)
 	if err != nil {
-		RespondError(w, http.StatusBadRequest, err.Error())
+		log.Printf("[Study] update goals error: %v", err)
+		RespondError(w, http.StatusBadRequest, sanitizeClientError(err, "failed to update study goals"))
 		return
 	}
 
@@ -178,7 +179,8 @@ func (h *StudyHandler) SaveError(w http.ResponseWriter, r *http.Request) {
 
 	item, err := h.studyService.SaveError(r.Context(), userID, req)
 	if err != nil {
-		RespondError(w, http.StatusBadRequest, err.Error())
+		log.Printf("[Study] save error failed: %v", err)
+		RespondError(w, http.StatusBadRequest, sanitizeClientError(err, "failed to save error entry"))
 		return
 	}
 
@@ -206,7 +208,8 @@ func (h *StudyHandler) RecallError(w http.ResponseWriter, r *http.Request) {
 
 	resp, err := h.studyService.RecallError(r.Context(), userID, errorID, req.Answer)
 	if err != nil {
-		RespondError(w, http.StatusNotFound, err.Error())
+		log.Printf("[Study] recall error failed: %v", err)
+		RespondError(w, http.StatusNotFound, sanitizeClientError(err, "error entry not found"))
 		return
 	}
 
@@ -320,7 +323,8 @@ func (h *StudyHandler) ReviewSRSCard(w http.ResponseWriter, r *http.Request) {
 
 	res, err := h.studyService.ReviewSRSCard(r.Context(), userID, req)
 	if err != nil {
-		RespondError(w, http.StatusBadRequest, err.Error())
+		log.Printf("[Study] review srs card failed: %v", err)
+		RespondError(w, http.StatusBadRequest, sanitizeClientError(err, "failed to review card"))
 		return
 	}
 
@@ -350,7 +354,8 @@ func (h *StudyHandler) CompletePlanTask(w http.ResponseWriter, r *http.Request) 
 	}
 	taskID := chi.URLParam(r, "id")
 	if err := h.studyService.CompletePlanTask(r.Context(), userID, taskID); err != nil {
-		RespondError(w, http.StatusBadRequest, err.Error())
+		log.Printf("[Study] complete plan task failed: %v", err)
+		RespondError(w, http.StatusBadRequest, sanitizeClientError(err, "failed to complete task"))
 		return
 	}
 	RespondJSON(w, http.StatusOK, map[string]string{"status": "completed"})
@@ -438,7 +443,8 @@ func (h *StudyHandler) GetPracticeAssignment(w http.ResponseWriter, r *http.Requ
 			RespondError(w, http.StatusTooManyRequests, "Дневной лимит заданий исчерпан. Возвращайтесь завтра.")
 			return
 		}
-		RespondError(w, http.StatusNotFound, err.Error())
+		log.Printf("[Study] create practice assignment failed: %v", err)
+		RespondError(w, http.StatusNotFound, sanitizeClientError(err, "practice assignment is unavailable"))
 		return
 	}
 	RespondJSON(w, http.StatusOK, asgn)
@@ -545,7 +551,8 @@ func (h *StudyHandler) RecordTypingAttempt(w http.ResponseWriter, r *http.Reques
 		r.Context(), userID, req.WPM, req.Accuracy, req.Mode, req.DurationSec,
 	)
 	if err != nil {
-		RespondError(w, http.StatusBadRequest, err.Error())
+		log.Printf("[Study] record typing attempt failed: %v", err)
+		RespondError(w, http.StatusBadRequest, sanitizeClientError(err, "failed to record typing attempt"))
 		return
 	}
 	RespondJSON(w, http.StatusOK, attempt)
@@ -678,7 +685,8 @@ func (h *StudyHandler) SaveShortlistItem(w http.ResponseWriter, r *http.Request)
 	}
 	item, err := h.studyService.SaveShortlistItem(r.Context(), userID, req)
 	if err != nil {
-		RespondError(w, http.StatusBadRequest, err.Error())
+		log.Printf("[Study] save shortlist item failed: %v", err)
+		RespondError(w, http.StatusBadRequest, sanitizeClientError(err, "failed to save shortlist item"))
 		return
 	}
 	RespondJSON(w, http.StatusOK, item)
@@ -696,7 +704,8 @@ func (h *StudyHandler) DeleteShortlistItem(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if err := h.studyService.RemoveShortlistItem(r.Context(), userID, instID); err != nil {
-		RespondError(w, http.StatusBadRequest, err.Error())
+		log.Printf("[Study] delete shortlist item failed: %v", err)
+		RespondError(w, http.StatusBadRequest, sanitizeClientError(err, "failed to remove shortlist item"))
 		return
 	}
 	RespondJSON(w, http.StatusOK, map[string]string{"status": "deleted"})

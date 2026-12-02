@@ -42,9 +42,11 @@ type AuthService struct {
 	appleJWKSURL       string
 	isProduction       bool
 
-	appleKeysMu        sync.RWMutex
-	appleKeys          map[string]*rsa.PublicKey
-	appleKeysFetchedAt time.Time
+	appleKeysMu          sync.RWMutex
+	appleKeysFetchMu     sync.Mutex
+	appleKeys            map[string]*rsa.PublicKey
+	appleKeysFetchedAt   time.Time
+	appleKeysLastAttempt time.Time
 
 	oauthRepo          repository.OAuthTransactionRepository
 	googleClientSecret string
@@ -812,16 +814,51 @@ type appleJWKSResponse struct {
 }
 
 func (s *AuthService) fetchAppleKeys(ctx context.Context, force bool) (map[string]*rsa.PublicKey, error) {
-	s.appleKeysMu.RLock()
-	if !force && len(s.appleKeys) > 0 && time.Since(s.appleKeysFetchedAt) < time.Hour {
+	copyCachedKeys := func() map[string]*rsa.PublicKey {
 		copyKeys := make(map[string]*rsa.PublicKey, len(s.appleKeys))
 		for keyID, key := range s.appleKeys {
 			copyKeys[keyID] = key
 		}
-		s.appleKeysMu.RUnlock()
-		return copyKeys, nil
+		return copyKeys
+	}
+
+	s.appleKeysMu.RLock()
+	if len(s.appleKeys) > 0 {
+		if !force && time.Since(s.appleKeysFetchedAt) < time.Hour {
+			keys := copyCachedKeys()
+			s.appleKeysMu.RUnlock()
+			return keys, nil
+		}
+		if force && time.Since(s.appleKeysLastAttempt) < time.Minute {
+			keys := copyCachedKeys()
+			s.appleKeysMu.RUnlock()
+			return keys, nil
+		}
 	}
 	s.appleKeysMu.RUnlock()
+
+	// Coalesce concurrent JWKS refreshes and rate-limit forced refreshes.
+	s.appleKeysFetchMu.Lock()
+	defer s.appleKeysFetchMu.Unlock()
+
+	s.appleKeysMu.RLock()
+	if len(s.appleKeys) > 0 {
+		if !force && time.Since(s.appleKeysFetchedAt) < time.Hour {
+			keys := copyCachedKeys()
+			s.appleKeysMu.RUnlock()
+			return keys, nil
+		}
+		if force && time.Since(s.appleKeysLastAttempt) < time.Minute {
+			keys := copyCachedKeys()
+			s.appleKeysMu.RUnlock()
+			return keys, nil
+		}
+	}
+	s.appleKeysMu.RUnlock()
+
+	s.appleKeysMu.Lock()
+	s.appleKeysLastAttempt = time.Now().UTC()
+	s.appleKeysMu.Unlock()
 
 	req, err := http.NewRequestWithContext(ctx, "GET", s.appleJWKSURL, nil)
 	if err != nil {

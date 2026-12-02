@@ -224,6 +224,9 @@ func (r *AnalyticsRepo) AnalyticsFeatures(ctx context.Context, from, to time.Tim
 	if limit <= 0 {
 		limit = 12
 	}
+	if limit > 100 {
+		limit = 100
+	}
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT source, key, count, users FROM (
 			SELECT 'learning_events' AS source, le.event_type AS key,
@@ -267,19 +270,24 @@ func (r *AnalyticsRepo) AnalyticsFeatures(ctx context.Context, from, to time.Tim
 
 func (r *AnalyticsRepo) AnalyticsRetention(ctx context.Context, from, to, now time.Time) ([]models.RetentionCohort, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		WITH max_activity AS (
-			SELECT user_id, MAX(activity_date) AS max_date
-			FROM user_activity
-			GROUP BY user_id
+		WITH cohort_users AS (
+			SELECT id, created_at
+			FROM users
+			WHERE role = 'student' AND created_at >= $1 AND created_at < $2
+		),
+		max_activity AS (
+			SELECT ua.user_id, MAX(ua.activity_date) AS max_date
+			FROM user_activity ua
+			JOIN cohort_users cu ON cu.id = ua.user_id
+			GROUP BY ua.user_id
 		)
 		SELECT to_char(u.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS cohort,
 		       COUNT(*)::int AS size,
 		       COUNT(*) FILTER (WHERE ma.max_date >= (u.created_at AT TIME ZONE 'UTC')::date + 1)::int AS d1,
 		       COUNT(*) FILTER (WHERE ma.max_date >= (u.created_at AT TIME ZONE 'UTC')::date + 7)::int AS d7,
 		       COUNT(*) FILTER (WHERE ma.max_date >= (u.created_at AT TIME ZONE 'UTC')::date + 30)::int AS d30
-		FROM users u
+		FROM cohort_users u
 		LEFT JOIN max_activity ma ON ma.user_id = u.id
-		WHERE u.role = 'student' AND u.created_at >= $1 AND u.created_at < $2
 		GROUP BY 1 ORDER BY 1
 	`, from, to)
 	if err != nil {

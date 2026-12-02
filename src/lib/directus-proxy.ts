@@ -8,6 +8,17 @@ const READ_ONLY_COLLECTIONS = new Set([
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ITEM_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 const FILTER_KEY_RE = /^filter(?:\[[a-zA-Z0-9_]+\]){1,4}$/;
+const SORT_VALUE_RE = /^-?[a-zA-Z0-9_]+(?:,-?[a-zA-Z0-9_]+)*$/;
+const BLOCKED_FILTER_SEGMENTS = new Set([
+  'user_created',
+  'user_updated',
+  'password',
+  'token',
+  'secret',
+  'email',
+  'role',
+  'directus_users',
+]);
 const ASSET_TRANSFORM_PARAM_KEYS = new Set([
   'width',
   'height',
@@ -172,7 +183,23 @@ export function buildSafeDirectusUpstreamUrl(
       return;
     }
 
-    if (ITEM_ALLOWED_PARAM_KEYS.has(key) || FILTER_KEY_RE.test(key)) {
+    if (key === 'sort') {
+      if (SORT_VALUE_RE.test(value)) {
+        upstream.searchParams.append(key, value);
+      }
+      return;
+    }
+
+    if (FILTER_KEY_RE.test(key)) {
+      const segments = Array.from(key.matchAll(/\[([a-zA-Z0-9_]+)\]/g), (m) => m[1].toLowerCase());
+      if (segments.some((seg) => BLOCKED_FILTER_SEGMENTS.has(seg))) {
+        return;
+      }
+      upstream.searchParams.append(key, value);
+      return;
+    }
+
+    if (ITEM_ALLOWED_PARAM_KEYS.has(key)) {
       upstream.searchParams.append(key, value);
     }
   });

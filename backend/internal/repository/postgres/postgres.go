@@ -434,8 +434,8 @@ func (r *UserRepo) ListAll(ctx context.Context, page, limit int, search, role st
 	}
 
 	if search != "" {
-		searchLike := "%" + strings.ToLower(search) + "%"
-		whereClauses = append(whereClauses, fmt.Sprintf("(LOWER(name) LIKE $%d OR LOWER(email) LIKE $%d)", argIdx, argIdx))
+		searchLike := "%" + escapeLike(strings.ToLower(search)) + "%"
+		whereClauses = append(whereClauses, fmt.Sprintf(`(LOWER(name) LIKE $%d ESCAPE '\' OR LOWER(email) LIKE $%d ESCAPE '\')`, argIdx, argIdx))
 		args = append(args, searchLike)
 		argIdx++
 	}
@@ -917,9 +917,12 @@ func (r *SessionRepo) RecordResponse(ctx context.Context, resp *models.QuestionR
 			is_correct = EXCLUDED.is_correct,
 			raw_score = EXCLUDED.raw_score,
 			time_spent_sec = EXCLUDED.time_spent_sec
+		RETURNING id
 	`
-	_, err := execer(ctx, r.db).ExecContext(ctx, query, resp.ID, resp.SessionID, resp.QuestionID, resp.UserResponse, resp.IsCorrect, resp.RawScore, resp.TimeSpentSec, resp.CreatedAt)
-	return err
+	return execer(ctx, r.db).QueryRowContext(
+		ctx, query,
+		resp.ID, resp.SessionID, resp.QuestionID, resp.UserResponse, resp.IsCorrect, resp.RawScore, resp.TimeSpentSec, resp.CreatedAt,
+	).Scan(&resp.ID)
 }
 
 func (r *SessionRepo) UpdateResponseScore(ctx context.Context, sessionID, questionID string, rawScore float64, isCorrect bool) error {
@@ -1579,18 +1582,18 @@ func (r *InstitutionRepo) List(ctx context.Context, search, country string, minS
 		idx++
 	}
 	if country != "" {
-		query += fmt.Sprintf(" AND LOWER(country) LIKE $%d", idx)
-		args = append(args, "%"+strings.ToLower(country)+"%")
+		query += fmt.Sprintf(` AND LOWER(country) LIKE $%d ESCAPE '\'`, idx)
+		args = append(args, "%"+escapeLike(strings.ToLower(country))+"%")
 		idx++
 	}
 	if category != "" {
-		query += fmt.Sprintf(" AND LOWER(COALESCE(category, '')) LIKE $%d", idx)
-		args = append(args, "%"+strings.ToLower(category)+"%")
+		query += fmt.Sprintf(` AND LOWER(COALESCE(category, '')) LIKE $%d ESCAPE '\'`, idx)
+		args = append(args, "%"+escapeLike(strings.ToLower(category))+"%")
 		idx++
 	}
 	if search != "" {
-		query += fmt.Sprintf(" AND (LOWER(name) LIKE $%d OR LOWER(city) LIKE $%d OR LOWER(country) LIKE $%d)", idx, idx, idx)
-		args = append(args, "%"+strings.ToLower(search)+"%")
+		query += fmt.Sprintf(` AND (LOWER(name) LIKE $%d ESCAPE '\' OR LOWER(city) LIKE $%d ESCAPE '\' OR LOWER(country) LIKE $%d ESCAPE '\')`, idx, idx, idx)
+		args = append(args, "%"+escapeLike(strings.ToLower(search))+"%")
 		idx++
 	}
 
@@ -2468,8 +2471,8 @@ func (r *VocabularyRepo) List(ctx context.Context, search, level, source string,
 	args := []interface{}{}
 	idx := 1
 	if search != "" {
-		query += fmt.Sprintf(" AND (LOWER(word) LIKE $%d OR LOWER(meaning_ru) LIKE $%d OR LOWER(definition_en) LIKE $%d)", idx, idx, idx)
-		pattern := "%" + strings.ToLower(search) + "%"
+		query += fmt.Sprintf(` AND (LOWER(word) LIKE $%d ESCAPE '\' OR LOWER(meaning_ru) LIKE $%d ESCAPE '\' OR LOWER(definition_en) LIKE $%d ESCAPE '\')`, idx, idx, idx)
+		pattern := "%" + escapeLike(strings.ToLower(search)) + "%"
 		args = append(args, pattern)
 		idx++
 	}
@@ -2581,8 +2584,8 @@ func (r *VocabularyRepo) CountFiltered(ctx context.Context, search, level, sourc
 	args := []interface{}{}
 	idx := 1
 	if search != "" {
-		query += fmt.Sprintf(" AND (LOWER(word) LIKE $%d OR LOWER(meaning_ru) LIKE $%d OR LOWER(definition_en) LIKE $%d)", idx, idx, idx)
-		args = append(args, "%"+strings.ToLower(search)+"%")
+		query += fmt.Sprintf(` AND (LOWER(word) LIKE $%d ESCAPE '\' OR LOWER(meaning_ru) LIKE $%d ESCAPE '\' OR LOWER(definition_en) LIKE $%d ESCAPE '\')`, idx, idx, idx)
+		args = append(args, "%"+escapeLike(strings.ToLower(search))+"%")
 		idx++
 	}
 	if level != "" && level != "ALL" {
@@ -3043,7 +3046,7 @@ func (s *PostgresStorage) CleanupExpiredData(ctx context.Context) (int64, error)
 		`DELETE FROM password_reset_tokens WHERE expires_at < NOW()`,
 		`DELETE FROM practice_assignments WHERE consumed_at IS NULL AND created_at < NOW() - INTERVAL '48 hours'`,
 		`DELETE FROM rate_limit_counters WHERE window_start < NOW() - INTERVAL '2 days'`,
-		`DELETE FROM daily_limit_counters WHERE window_start < NOW() - INTERVAL '7 days'`,
+		`DELETE FROM daily_limit_counters WHERE window_start < (NOW() AT TIME ZONE 'UTC')::date - 7`,
 	}
 	var total int64
 	for _, query := range queries {
@@ -3056,4 +3059,10 @@ func (s *PostgresStorage) CleanupExpiredData(ctx context.Context) (int64, error)
 		}
 	}
 	return total, nil
+}
+
+// escapeLike escapes SQL LIKE metacharacters so user search input is matched literally.
+func escapeLike(s string) string {
+	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return r.Replace(s)
 }

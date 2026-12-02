@@ -234,6 +234,12 @@ services:
       STORAGE_LOCAL_ROOT: "./uploads"
     volumes:
       - directus_uploads:/directus/uploads
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8055/server/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
     depends_on:
       postgres:
         condition: service_healthy
@@ -255,7 +261,7 @@ services:
     ports:
       - "127.0.0.1:18090:8090"
     environment:
-      MODEL_ARTIFACT_PATH: "/app/artifacts/model_v1.json"
+      RECOMMENDER_MODEL_PATH: "/app/model_v1.json"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health', timeout=2)"]
       interval: 10s

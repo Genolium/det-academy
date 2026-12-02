@@ -24,7 +24,7 @@ import subprocess
 import sys
 import uuid
 from pathlib import Path
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 QUESTION_TYPES = (
     "WRITING_SAMPLE",
@@ -106,7 +106,34 @@ def stable_hash(salt: str, prefix: str, value: str) -> str:
 
 def audio_basename(url: str) -> str:
     parsed = urlparse(url)
-    return unquote(os.path.basename(parsed.path))
+    decoded = unquote(parsed.path).replace("\\", "/")
+    name = os.path.basename(decoded)
+    if not name or name in (".", "..") or "/" in name or "\\" in name:
+        return ""
+    return name
+
+
+def psql_env_from_url(db_url: str) -> dict[str, str]:
+    parsed = urlparse(db_url)
+    if parsed.scheme not in ("postgres", "postgresql"):
+        raise ValueError("DATABASE_URL must use postgres:// or postgresql://")
+    if not parsed.hostname or not parsed.path or parsed.path == "/":
+        raise ValueError("DATABASE_URL must include host and database name")
+    env = dict(os.environ)
+    env["PGHOST"] = parsed.hostname
+    if parsed.port:
+        env["PGPORT"] = str(parsed.port)
+    env["PGDATABASE"] = unquote(parsed.path.lstrip("/"))
+    if parsed.username is not None:
+        env["PGUSER"] = unquote(parsed.username)
+    if parsed.password is not None:
+        env["PGPASSWORD"] = unquote(parsed.password)
+    qs = parse_qs(parsed.query)
+    if "sslmode" in qs and qs["sslmode"]:
+        env["PGSSLMODE"] = qs["sslmode"][0]
+    env["PGCLIENTENCODING"] = "UTF8"
+    env["PGOPTIONS"] = "-c statement_timeout=30000"
+    return env
 
 
 EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
@@ -158,16 +185,36 @@ def main() -> int:
         print("psql is required", file=sys.stderr)
         return 1
 
+    if not re.fullmatch(r"[0-9A-Za-z._-]{1,64}", args.consent_version):
+        print("invalid --consent-version format", file=sys.stderr)
+        return 1
+    if args.limit < 1 or args.limit > 50000:
+        print("--limit must be between 1 and 50000", file=sys.stderr)
+        return 1
+
+    try:
+        psql_env = psql_env_from_url(args.database_url)
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
     salt = args.salt or uuid.uuid4().hex
     generated_salt = not args.salt
     types = ", ".join(f"'{value}'" for value in QUESTION_TYPES)
     query = SQL.format(types=types, limit=args.limit, consent_version=args.consent_version)
-    result = subprocess.run(
-        ["psql", args.database_url, "-At", "-c", query],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    try:
+        result = subprocess.run(
+            ["psql", "-X", "-v", "ON_ERROR_STOP=1", "-At", "-c", query],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            env=psql_env,
+            timeout=60,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        print("psql export timed out after 60s", file=sys.stderr)
+        return 1
     if result.returncode != 0:
         print(result.stderr.strip() or "psql export failed", file=sys.stderr)
         return 1
@@ -186,6 +233,7 @@ def main() -> int:
         audio_out.mkdir(parents=True, exist_ok=True)
     if source_dir is None:
         source_dir = Path(".")
+    resolved_source_dir = source_dir.resolve()
 
     exported = []
     copied_audio = 0
@@ -196,8 +244,8 @@ def main() -> int:
         audio_url = row.pop("audio_url", "")
         if audio_out and audio_url:
             source_name = audio_basename(audio_url)
-            source = source_dir / source_name
-            if source.is_file():
+            source = (source_dir / source_name).resolve() if source_name else None
+            if source is not None and source.is_relative_to(resolved_source_dir) and source.is_file():
                 suffix = source.suffix or ".bin"
                 target_name = f"{item_id}{suffix}"
                 shutil.copy2(source, audio_out / target_name)

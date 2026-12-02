@@ -141,6 +141,17 @@ export default function MultiplayerArenaPage() {
     };
   }, []);
 
+  const clearArenaTimers = () => {
+    if (timerRef.current) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+    if (countdownTimerRef.current) {
+      clearInterval(countdownTimerRef.current);
+      countdownTimerRef.current = null;
+    }
+  };
+
   // Start finding match
   const handleFindMatch = () => {
     if (socketRef.current) {
@@ -148,8 +159,7 @@ export default function MultiplayerArenaPage() {
       socketRef.current.close();
       socketRef.current = null;
     }
-    if (timerRef.current) clearInterval(timerRef.current);
-    if (countdownTimerRef.current) clearInterval(countdownTimerRef.current);
+    clearArenaTimers();
     setState('SEARCHING');
 
     // Connect WebSocket
@@ -219,7 +229,7 @@ export default function MultiplayerArenaPage() {
             setPvpElo(msg.payload.yourElo);
             recordDailyActivity();
             setState('RESULT');
-            if (timerRef.current) clearInterval(timerRef.current);
+            clearArenaTimers();
           }
         } catch {
           // ignore
@@ -227,6 +237,7 @@ export default function MultiplayerArenaPage() {
       };
 
       ws.onerror = () => {
+        clearArenaTimers();
         setState('OFFLINE');
         try {
           ws.close();
@@ -234,6 +245,7 @@ export default function MultiplayerArenaPage() {
       };
 
       ws.onclose = () => {
+        clearArenaTimers();
         setState((current) => (current === 'SEARCHING' || current === 'COUNTDOWN' || current === 'DUELING' ? 'OFFLINE' : current));
       };
     } catch {

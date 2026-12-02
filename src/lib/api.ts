@@ -829,6 +829,7 @@ export interface PracticeAttemptResult {
 }
 
 const REFRESH_LOCK_NAME = 'det-auth-refresh';
+const REFRESH_TIMEOUT_MS = 10_000;
 
 /**
  * Serializes refresh across tabs. Each tab has its own single-flight promise,
@@ -838,7 +839,16 @@ const REFRESH_LOCK_NAME = 'det-auth-refresh';
 async function withCrossTabRefreshLock<T>(task: () => Promise<T>): Promise<T> {
   const lockManager = typeof navigator !== 'undefined' ? navigator.locks : undefined;
   if (lockManager) {
-    return lockManager.request(REFRESH_LOCK_NAME, task);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), REFRESH_TIMEOUT_MS);
+    try {
+      return await lockManager.request(REFRESH_LOCK_NAME, { signal: controller.signal }, () => {
+        clearTimeout(timer);
+        return task();
+      });
+    } finally {
+      clearTimeout(timer);
+    }
   }
   return task();
 }
@@ -1024,20 +1034,27 @@ class ApiClient {
   async refreshSession(): Promise<AuthResponse> {
     if (this.refreshPromise) return this.refreshPromise;
     this.refreshPromise = withCrossTabRefreshLock(async () => {
-      const res = await fetch(`${API_BASE_URL}/api/v1/auth/refresh`, {
-        method: 'POST',
-        headers: this.getHeaders(),
-        credentials: 'include',
-      });
-      if (!res.ok) {
-        throw new ApiError('Session refresh failed', res.status);
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), REFRESH_TIMEOUT_MS);
+      try {
+        const res = await fetch(`${API_BASE_URL}/api/v1/auth/refresh`, {
+          method: 'POST',
+          headers: this.getHeaders(),
+          credentials: 'include',
+          signal: controller.signal,
+        });
+        if (!res.ok) {
+          throw new ApiError('Session refresh failed', res.status);
+        }
+        const data: AuthResponse = await res.json();
+        if (!data?.user) {
+          throw new ApiError('Invalid authentication response', 500);
+        }
+        setAuthUser(data.user.id);
+        return data;
+      } finally {
+        clearTimeout(timer);
       }
-      const data: AuthResponse = await res.json();
-      if (!data?.user) {
-        throw new ApiError('Invalid authentication response', 500);
-      }
-      setAuthUser(data.user.id);
-      return data;
     });
     try {
       return await this.refreshPromise;

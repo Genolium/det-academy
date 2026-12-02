@@ -23,23 +23,23 @@ docker run --rm -v det-academy_media_data:/data alpine:3.21 \
 missing=0
 while IFS='|' read -r id path; do
   [ -z "$path" ] && continue
-  name="$(basename "$path")"
-  if ! grep -qx "$name" "$files"; then
+  name="$(basename -- "$path")"
+  if ! grep -F -qx -- "$name" "$files"; then
     echo "MISSING_FILE asset=$id path=$path"
     missing=$((missing+1))
     if [ "$DELETE_ROWS" = true ]; then
-      docker compose exec -T postgres psql -U "$db_user" -d "$db_name" -Atc \
-        "DELETE FROM media_assets WHERE id = '$id'" >/dev/null
+      docker compose exec -T postgres psql -U "$db_user" -d "$db_name" -v ON_ERROR_STOP=1 -v id="$id" -Atc \
+        "DELETE FROM media_assets WHERE id = :'id'" >/dev/null
     fi
   fi
 done <"$rows"
 
 known_names="$(mktemp)"
 trap 'rm -f "$rows" "$files" "$known_names"' EXIT
-while IFS='|' read -r _ path; do basename "$path"; done <"$rows" | sort -u >"$known_names"
+while IFS='|' read -r _ path; do basename -- "$path"; done <"$rows" | sort -u >"$known_names"
 orphans=0
 while IFS= read -r name; do
-  if ! grep -qx "$name" "$known_names"; then
+  if ! grep -F -qx -- "$name" "$known_names"; then
     echo "ORPHAN_FILE $name"
     orphans=$((orphans+1))
   fi

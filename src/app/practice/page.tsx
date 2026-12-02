@@ -386,14 +386,20 @@ const PracticeStrictTimer: React.FC = () => {
   const { locale } = useSettingsStore();
   const copy = practiceCopy[locale];
   const [secondsLeft, setSecondsLeft] = useState(10 * 60);
+  const deadlineRef = React.useRef<number>(0);
 
   useEffect(() => {
-    const deadline = Date.now() + 10 * 60 * 1000;
+    deadlineRef.current = Date.now() + 10 * 60 * 1000;
     const timer = setInterval(() => {
-      setSecondsLeft(Math.max(0, Math.ceil((deadline - Date.now()) / 1000)));
+      setSecondsLeft(Math.max(0, Math.ceil((deadlineRef.current - Date.now()) / 1000)));
     }, 250);
     return () => clearInterval(timer);
   }, []);
+
+  const handleReset = () => {
+    deadlineRef.current = Date.now() + 10 * 60 * 1000;
+    setSecondsLeft(10 * 60);
+  };
 
   const expired = secondsLeft === 0;
   const minutes = Math.floor(secondsLeft / 60);
@@ -422,7 +428,7 @@ const PracticeStrictTimer: React.FC = () => {
           {minutes}:{seconds.toString().padStart(2, '0')}
         </span>
         <button
-          onClick={() => setSecondsLeft(10 * 60)}
+          onClick={handleReset}
           className="rounded-xl border border-neutral-300 bg-white px-3 py-1.5 text-xs font-bold text-neutral-600 hover:border-neutral-400"
         >
           {copy.reset}
