@@ -145,6 +145,14 @@ func NewFromEnv() *OpenAICompatible {
 func (p *OpenAICompatible) Name() string    { return "openai-compatible" }
 func (p *OpenAICompatible) Version() string { return p.Model }
 
+// CompleteJSON runs a structured JSON-mode prompt against the configured LLM provider.
+func (p *OpenAICompatible) CompleteJSON(ctx context.Context, kind, system, user string, temperature float64) (string, error) {
+	if p == nil {
+		return "", errors.New("ai provider is not configured")
+	}
+	return p.chatCompletion(ctx, kind, p.Model, system, user, temperature)
+}
+
 // chatCompletion sends one chat request and reports the answer together with
 // the token usage. A shared path keeps the headers (including the Yandex
 // folder) and the accounting in one place.

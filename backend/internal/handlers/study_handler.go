@@ -238,6 +238,28 @@ func (h *StudyHandler) DeleteError(w http.ResponseWriter, r *http.Request) {
 	RespondJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
 
+// GenerateErrorTutor serves POST /api/v1/user/errors/tutor
+func (h *StudyHandler) GenerateErrorTutor(w http.ResponseWriter, r *http.Request) {
+	userID := GetUserIDFromContext(r.Context())
+	if userID == "" {
+		RespondError(w, http.StatusUnauthorized, "authorization required")
+		return
+	}
+
+	var req models.ErrorTutorRequest
+	if r.Body != nil {
+		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10)).Decode(&req)
+	}
+
+	resp, err := h.studyService.GenerateErrorTutor(r.Context(), userID, req)
+	if err != nil {
+		log.Printf("[Study] error tutor failed for user %s: %v", userID, err)
+		RespondError(w, http.StatusInternalServerError, "failed to generate AI tutor analysis")
+		return
+	}
+	RespondJSON(w, http.StatusOK, resp)
+}
+
 // --- Spaced Repetition (SRS) ---
 
 func (h *StudyHandler) GetStreak(w http.ResponseWriter, r *http.Request) {

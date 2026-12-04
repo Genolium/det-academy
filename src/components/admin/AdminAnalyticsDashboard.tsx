@@ -24,6 +24,7 @@ import {
   AnalyticsRange,
   AnalyticsRetention,
   AnalyticsSeries,
+  RecommenderABSummary,
 } from '@/lib/api';
 import { useSettingsStore } from '@/store/useSettingsStore';
 import { Locale } from '@/lib/translations';
@@ -38,6 +39,7 @@ interface AnalyticsData {
   evaluations: AnalyticsSeries;
   features: AnalyticsFeatures;
   retention: AnalyticsRetention;
+  recommenderAB?: RecommenderABSummary | null;
 }
 
 const RANGES: AnalyticsRange[] = ['24h', '7d', '30d', '90d'];
@@ -670,8 +672,9 @@ export const AdminAnalyticsDashboard: React.FC = () => {
       api.getAdminAnalyticsTimeseries('evaluations', range, bucket, controller.signal),
       api.getAdminAnalyticsFeatures(range, controller.signal),
       api.getAdminAnalyticsRetention(range, controller.signal),
+      api.getAdminRecommenderAB(range === '90d' ? 90 : range === '7d' ? 7 : 30, controller.signal).catch(() => null),
     ])
-      .then(([overview, users, active, mocks, evaluations, features, retention]) => {
+      .then(([overview, users, active, mocks, evaluations, features, retention, recommenderAB]) => {
         if (cancelled) return;
         const safeOverview: AnalyticsOverview = {
           ...overview,
@@ -691,7 +694,7 @@ export const AdminAnalyticsDashboard: React.FC = () => {
             otherFailed: overview.errorBreakdown?.otherFailed ?? 0,
           },
         };
-        setData({ overview: safeOverview, users, active, mocks, evaluations, features, retention });
+        setData({ overview: safeOverview, users, active, mocks, evaluations, features, retention, recommenderAB });
       })
       .catch((err: unknown) => {
         if (cancelled || (err instanceof DOMException && err.name === 'AbortError')) return;
@@ -1076,6 +1079,58 @@ export const AdminAnalyticsDashboard: React.FC = () => {
                 </div>
                 <RetentionTable retention={data.retention} locale={locale} labels={labels} />
               </div>
+
+              {data.recommenderAB && (
+                <div className="rounded-3xl border border-neutral-200 bg-white p-5 sm:p-6 shadow-sm">
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                    <div>
+                      <h3 className="text-sm font-black text-[#0E1012]">
+                        {locale === 'ru'
+                          ? 'A/B-эксперимент рекомендателя (50/50 Control vs ML)'
+                          : 'Recommender Online A/B Experiment (50/50 Control vs ML)'}
+                      </h3>
+                      <p className="mt-0.5 text-[11px] leading-relaxed text-neutral-500">
+                        {locale === 'ru'
+                          ? `Окно ${data.recommenderAB.windowDays} дн. · Salt: ${data.recommenderAB.saltVersion} · Требуемый размер выборки для MDE +${Math.round(data.recommenderAB.recommendedMde * 100)}%: ${data.recommenderAB.requiredSamplePerArm} показов/группа.`
+                          : `${data.recommenderAB.windowDays}d window · Salt: ${data.recommenderAB.saltVersion} · Required N for MDE +${Math.round(data.recommenderAB.recommendedMde * 100)}%: ${data.recommenderAB.requiredSamplePerArm} impressions/arm.`}
+                      </p>
+                    </div>
+                    <span className="shrink-0 rounded-full bg-[#F1FCD6] px-2.5 py-1 text-[9px] font-black uppercase tracking-wide text-[#4d6505]">
+                      p={data.recommenderAB.ctrPValue.toFixed(3)} · ΔCTR {(data.recommenderAB.ctrLift * 100).toFixed(1)}%
+                    </span>
+                  </div>
+                  <div className="mt-4 overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead>
+                        <tr className="border-b border-neutral-200 text-[10px] font-bold uppercase tracking-wider text-neutral-500">
+                          <th className="py-2 pr-3">{locale === 'ru' ? 'Группа' : 'Arm'}</th>
+                          <th className="py-2 pr-3">{locale === 'ru' ? 'Студенты' : 'Users'}</th>
+                          <th className="py-2 pr-3">{locale === 'ru' ? 'Показы' : 'Impr.'}</th>
+                          <th className="py-2 pr-3">CTR</th>
+                          <th className="py-2 pr-3">{locale === 'ru' ? 'Завершение' : 'Completion'}</th>
+                          <th className="py-2 pr-3">{locale === 'ru' ? 'Успех' : 'Success'}</th>
+                          <th className="py-2 pr-3">D7</th>
+                          <th className="py-2">Δθ</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-neutral-100 font-mono text-[11px]">
+                        {[data.recommenderAB.control, data.recommenderAB.treatment].map((arm) => (
+                          <tr key={arm.group}>
+                            <td className="py-2.5 pr-3 font-sans font-bold text-[#0E1012]">{arm.group}</td>
+                            <td className="py-2.5 pr-3">{arm.users}</td>
+                            <td className="py-2.5 pr-3">{arm.impressions}</td>
+                            <td className="py-2.5 pr-3">{(arm.ctr * 100).toFixed(1)}%</td>
+                            <td className="py-2.5 pr-3">{(arm.completionRate * 100).toFixed(1)}%</td>
+                            <td className="py-2.5 pr-3">{(arm.outcomeSuccessRate * 100).toFixed(1)}%</td>
+                            <td className="py-2.5 pr-3">{(arm.retentionD7Rate * 100).toFixed(1)}%</td>
+                            <td className="py-2.5">{arm.meanThetaDelta >= 0 ? '+' : ''}{arm.meanThetaDelta.toFixed(3)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
             </>
           )}
 

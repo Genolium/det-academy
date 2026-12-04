@@ -196,6 +196,9 @@ func main() {
 	}()
 
 	studyService := service.NewStudyService(store, theoryService, catService)
+	if aiProvider != nil {
+		studyService.SetAIProvider(aiProvider)
+	}
 	digestService := service.NewDigestService(store, studyService, email.NewFromEnv())
 	go func() {
 		defer bgWG.Done()
@@ -378,10 +381,12 @@ func main() {
 			r.Post("/plan/tasks/{id}/complete", studyHandler.CompletePlanTask)
 			r.Get("/recommendations", recommendationHandler.GetRecommendations)
 			r.Get("/recommendations/history", recommendationHandler.GetRecommendationHistory)
+			r.Post("/recommendations/click", recommendationHandler.RecordRecommendationClick)
 			r.Post("/recommendations/outcome", recommendationHandler.RecordRecommendationOutcome)
 			r.Get("/analytics/skills", studyHandler.GetSkillAnalytics)
 			r.Get("/errors", studyHandler.GetErrors)
 			r.Post("/errors", studyHandler.SaveError)
+			r.With(handlers.RateLimitMiddleware(15, time.Minute)).Post("/errors/tutor", studyHandler.GenerateErrorTutor)
 			r.Post("/errors/{id}/recall", studyHandler.RecallError)
 			r.Delete("/errors/{id}", studyHandler.DeleteError)
 			r.Get("/streak", studyHandler.GetStreak)
@@ -493,6 +498,7 @@ func main() {
 				r.Get("/timeseries", analyticsHandler.Timeseries)
 				r.Get("/features", analyticsHandler.Features)
 				r.Get("/retention", analyticsHandler.Retention)
+				r.Get("/recommender-ab", recommendationHandler.GetRecommenderABSummary)
 			})
 			r.Get("/ai-usage", studyHandler.GetAIUsage)
 			r.Post("/digest/send", digestHandler.SendWeekly)

@@ -515,7 +515,8 @@ export interface RecommendedExercise {
 
 export interface RecommendationResponse {
   recommendationLogId: string;
-  mode: 'ml_embedded' | 'ml_http' | 'baseline_cold_start' | 'baseline_fallback' | 'baseline_requested' | string;
+  mode: 'ml_embedded' | 'ml_http' | 'baseline_cold_start' | 'baseline_ab' | 'baseline_fallback' | 'baseline_requested' | string;
+  experimentGroup?: 'treatment_ml' | 'control_baseline' | 'cold_start' | 'manual' | string;
   algorithmVersion: string;
   isColdStart: boolean;
   fallbackReason?: string;
@@ -529,6 +530,7 @@ export interface RecommendationLogItem {
   id: string;
   userId: string;
   mode: string;
+  experimentGroup?: string;
   algorithmVersion: string;
   fallbackReason?: string;
   featuresSummary?: Record<string, number>;
@@ -774,6 +776,59 @@ export interface AnalyticsRetention {
   range: AnalyticsRange;
   cohorts: AnalyticsRetentionCohort[];
   note: string;
+}
+
+export interface RecommenderABGroupMetrics {
+  group: string;
+  users: number;
+  impressions: number;
+  clicks: number;
+  ctr: number;
+  completions: number;
+  completionRate: number;
+  outcomeSuccessRate: number;
+  meanOutcomeScore: number;
+  retentionD7Rate: number;
+  meanThetaDelta: number;
+}
+
+export interface RecommenderABSummary {
+  windowDays: number;
+  abEnabled: boolean;
+  saltVersion: string;
+  control: RecommenderABGroupMetrics;
+  treatment: RecommenderABGroupMetrics;
+  ctrLift: number;
+  ctrPValue: number;
+  completionLift: number;
+  completionPValue: number;
+  recommendedMde: number;
+  requiredSamplePerArm: number;
+  generatedAt: string;
+}
+
+export interface ErrorTutorCitation {
+  chunkId: string;
+  title: string;
+  excerpt: string;
+}
+
+export interface ErrorTutorDrillStep {
+  step: number;
+  skill: string;
+  title: string;
+  action: string;
+}
+
+export interface ErrorTutorResponse {
+  diagnosis: string;
+  focusSkill: string;
+  drillPlan: ErrorTutorDrillStep[];
+  citations: ErrorTutorCitation[];
+  groundingConfidence: number;
+  mode: string;
+  analyzedErrorsCount: number;
+  generatedAt: string;
 }
 
 export class ApiError extends Error {
@@ -1574,6 +1629,18 @@ class ApiClient {
     return res.json();
   }
 
+  async getAdminRecommenderAB(
+    days = 30,
+    signal?: AbortSignal
+  ): Promise<RecommenderABSummary> {
+    const res = await this.authFetch(
+      `${API_BASE_URL}/api/v1/admin/analytics/recommender-ab?days=${days}`,
+      { signal }
+    );
+    if (!res.ok) throw new ApiError('Failed to load recommender A/B metrics', res.status);
+    return res.json();
+  }
+
   async getAdminUsers(params?: {
     search?: string;
     role?: string;
@@ -1954,6 +2021,20 @@ class ApiClient {
     return res.json();
   }
 
+  async recordRecommendationClick(payload: {
+    recommendationLogId: string;
+    questionId: string;
+    rank: number;
+  }): Promise<{ status: string }> {
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/user/recommendations/click`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw new ApiError('Failed to record recommendation click', res.status);
+    return res.json();
+  }
+
   async recordRecommendationOutcome(payload: {
     recommendationLogId: string;
     questionId: string;
@@ -2003,7 +2084,21 @@ class ApiClient {
     if (!res.ok) {
       throw new ApiError('Failed to record practice attempt', res.status);
     }
-    return res.json();
+    const result: PracticeAttemptResult = await res.json();
+    if (typeof window !== 'undefined') {
+      const qs = new URLSearchParams(window.location.search);
+      const recLogId = qs.get('recLogId');
+      const recQuestionId = qs.get('questionId') || data.questionId;
+      if (recLogId && recQuestionId) {
+        void this.recordRecommendationOutcome({
+          recommendationLogId: recLogId,
+          questionId: recQuestionId,
+          isCorrect: Boolean(result.isCorrect),
+          score: typeof result.score === 'number' ? result.score : 0,
+        }).catch(() => {});
+      }
+    }
+    return result;
   }
 
   async recordTypingAttempt(data: {
@@ -2110,6 +2205,21 @@ class ApiClient {
     if (!res.ok) {
       throw new ApiError('Failed to delete error item', res.status);
     }
+  }
+
+  async generateErrorTutor(payload?: {
+    focusSkill?: string;
+    focusErrorId?: string;
+  }): Promise<ErrorTutorResponse> {
+    const res = await this.authFetch(`${API_BASE_URL}/api/v1/user/errors/tutor`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload || {}),
+    });
+    if (!res.ok) {
+      throw new ApiError('Failed to generate AI tutor analysis', res.status);
+    }
+    return res.json();
   }
 
   async getDashboard(utcOffsetMinutes = 0): Promise<DashboardResponse> {

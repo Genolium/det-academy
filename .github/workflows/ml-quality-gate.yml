@@ -1,0 +1,53 @@
+name: ML Quality Gate
+
+on:
+  push:
+    branches: [master, main]
+    paths:
+      - "ml/**"
+      - "backend/internal/service/recommender/**"
+      - "backend/internal/ai/**"
+      - ".github/workflows/ml-quality-gate.yml"
+  pull_request:
+    paths:
+      - "ml/**"
+      - "backend/internal/service/recommender/**"
+      - "backend/internal/ai/**"
+      - ".github/workflows/ml-quality-gate.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  ml-and-parity-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+          cache-dependency-path: backend/go.sum
+
+      - name: Install ML dependencies
+        run: python -m pip install -r ml/requirements-dev.txt
+
+      - name: Run Python ML & MLOps unit tests
+        run: python -m pytest ml/ -v
+
+      - name: Enforce LLM Grader QWK & Anti-Gaming Catch Rate Gates
+        run: python ml/eval_llm_grader.py --check-gates --min-qwk 0.70 --min-catch-rate 0.90
+
+      - name: Verify PSI Drift Monitor Self-Check
+        run: python ml/check_drift.py --self-check
+
+      - name: Verify Synthetic Sanity Training NDCG@10 Gate
+        run: python ml/train_and_eval.py --synthetic --no-save --users 80 --candidates 20 --min-ndcg10 0.70
+
+      - name: Verify Go Recommender IEEE-754 Parity (<1e-9), A/B Split, AI Tutor & Guardrails
+        working-directory: backend
+        run: go test ./internal/service/recommender/... ./internal/ai/... -count=1 -v

@@ -10,6 +10,7 @@ import {
 import { useAuthStore } from '@/store/useAuthStore';
 import { useFocusTrap } from '@/lib/useFocusTrap';
 import { sound } from '@/lib/sound';
+import { api, ErrorTutorResponse } from '@/lib/api';
 import { Button } from '@/components/ui/Button';
 import {
   AlertCircle,
@@ -18,6 +19,9 @@ import {
   Trash2,
   X,
   Check,
+  Sparkles,
+  ShieldCheck,
+  BookOpen,
 } from 'lucide-react';
 
 interface ErrorBankModalProps {
@@ -52,6 +56,22 @@ export const ErrorBankModal: React.FC<ErrorBankModalProps> = ({ isOpen, onClose 
     null
   );
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [tutorData, setTutorData] = useState<ErrorTutorResponse | null>(null);
+  const [tutorLoading, setTutorLoading] = useState(false);
+  const [tutorError, setTutorError] = useState<string | null>(null);
+
+  const handleRunTutor = async () => {
+    setTutorLoading(true);
+    setTutorError(null);
+    try {
+      const res = await api.generateErrorTutor();
+      setTutorData(res);
+    } catch {
+      setTutorError('Не удалось выполнить AI-разбор ошибок. Повторите попытку.');
+    } finally {
+      setTutorLoading(false);
+    }
+  };
 
   useEffect(() => {
     if (isOpen) {
@@ -184,15 +204,81 @@ export const ErrorBankModal: React.FC<ErrorBankModalProps> = ({ isOpen, onClose 
               })}
             </div>
 
-            {errors.length > 0 && (
+            <div className="flex items-center gap-3 flex-wrap">
               <button
-                onClick={() => void clearAll()}
-                className="text-[11px] font-bold text-red-400 hover:text-red-300 flex items-center gap-1 cursor-pointer"
+                type="button"
+                onClick={() => void handleRunTutor()}
+                disabled={tutorLoading}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#D2F544]/15 hover:bg-[#D2F544]/25 border border-[#D2F544]/35 text-[#D2F544] text-xs font-bold transition-all cursor-pointer disabled:opacity-50"
               >
-                <Trash2 className="w-3.5 h-3.5" /> Очистить весь банк
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>{tutorLoading ? 'Анализ ошибок...' : 'AI-разбор ошибок (RAG)'}</span>
               </button>
-            )}
+
+              {errors.length > 0 && (
+                <button
+                  onClick={() => void clearAll()}
+                  className="text-[11px] font-bold text-red-400 hover:text-red-300 flex items-center gap-1 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" /> Очистить весь банк
+                </button>
+              )}
+            </div>
           </div>
+
+          {tutorError && <p className="text-[11px] text-rose-400">{tutorError}</p>}
+
+          {tutorData && (
+            <div className="p-4 rounded-2xl bg-neutral-900/90 border border-[#D2F544]/30 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-black text-[#D2F544]">
+                  <BookOpen className="w-4 h-4" />
+                  <span>Персональный разбор ({tutorData.focusSkill.toUpperCase()})</span>
+                </div>
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-[10px] font-bold text-emerald-300">
+                  <ShieldCheck className="w-3 h-3" />
+                  Верификация рубрики DET: {Math.round(tutorData.groundingConfidence * 100)}%
+                </span>
+              </div>
+
+              <p className="text-xs text-neutral-200 leading-relaxed">{tutorData.diagnosis}</p>
+
+              {tutorData.drillPlan?.length > 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {tutorData.drillPlan.map((step) => (
+                    <div
+                      key={step.step}
+                      className="p-2.5 rounded-xl bg-neutral-950/70 border border-neutral-800 space-y-1"
+                    >
+                      <div className="text-[10px] font-black text-[#D2F544]">
+                        Шаг {step.step}: {step.title}
+                      </div>
+                      <p className="text-[11px] text-neutral-300 leading-snug">{step.action}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {tutorData.citations?.length > 0 && (
+                <div className="pt-2 border-t border-neutral-800/80 space-y-1">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-neutral-400">
+                    Источники рубрики DET:
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {tutorData.citations.map((cit) => (
+                      <span
+                        key={cit.chunkId}
+                        title={cit.excerpt}
+                        className="px-2 py-0.5 rounded-md bg-neutral-950 border border-neutral-800 text-[10px] font-mono text-neutral-300"
+                      >
+                        [{cit.chunkId}] {cit.title}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           {isSyncing && (
             <p className="text-[11px] text-neutral-400">Синхронизация с сервером...</p>

@@ -288,7 +288,9 @@ type CohortRepository interface {
 type RecommendationRepository interface {
 	LogRecommendation(ctx context.Context, entry *models.RecommendationLog) error
 	ListRecommendationLogs(ctx context.Context, userID string, limit int) ([]models.RecommendationLog, error)
+	RecordRecommendationClick(ctx context.Context, logID, userID, questionID string, rank int) error
 	RecordRecommendationOutcome(ctx context.Context, logID, userID, questionID string, isCorrect bool, score float64) error
+	GetRecommenderABSummary(ctx context.Context, windowDays int) (*models.RecommenderABSummary, error)
 }
 
 type Storage interface {

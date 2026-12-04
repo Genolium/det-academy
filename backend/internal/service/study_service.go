@@ -21,6 +21,7 @@ type StudyService struct {
 	storage       repository.Storage
 	theoryService *TheoryService
 	catService    *CATService
+	aiClient      ErrorTutorAIClient
 }
 
 func NewStudyService(storage repository.Storage, theoryService *TheoryService, catService *CATService) *StudyService {

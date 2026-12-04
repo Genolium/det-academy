@@ -42,7 +42,7 @@ class RecommenderPipelineTest(unittest.TestCase):
             self.assertTrue(report_path.is_file())
 
             loaded = json.loads(artifact_path.read_text(encoding="utf-8"))
-            self.assertEqual(loaded["model_type"], "gbdt_binary")
+            self.assertIn(loaded["model_type"], ("gbdt_binary", "gbdt_ranker"))
             self.assertEqual(tuple(loaded["feature_names"]), FEATURE_NAMES)
             self.assertGreater(len(loaded["trees"]), 10)
 
@@ -82,6 +82,18 @@ class RecommenderPipelineTest(unittest.TestCase):
         inf_vec[2] = float("inf")
         with self.assertRaises(ValueError):
             predict_artifact({"model_type": "gbdt_binary", "base_score": 0.0, "trees": []}, inf_vec)
+
+    def test_committed_artifact_matches_parity_vectors(self) -> None:
+        repo_root = Path(__file__).resolve().parent.parent
+        artifact_path = repo_root / "backend" / "internal" / "service" / "recommender" / "artifacts" / "model_v1.json"
+        parity_path = repo_root / "backend" / "internal" / "service" / "recommender" / "artifacts" / "parity_vectors.json"
+        artifact = json.loads(artifact_path.read_text(encoding="utf-8"))
+        parity = json.loads(parity_path.read_text(encoding="utf-8"))
+        self.assertEqual(artifact["algorithm_version"], parity["algorithm_version"])
+        self.assertGreaterEqual(len(parity["vectors"]), 5)
+        for vec in parity["vectors"]:
+            got = predict_artifact(artifact, vec["features"])
+            self.assertLess(abs(got - vec["expected_score"]), 1e-9)
 
     def test_roc_auc_handles_ties_fairly(self) -> None:
         y_true = np.array([1.0, 0.0, 1.0, 0.0])

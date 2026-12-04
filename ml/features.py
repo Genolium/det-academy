@@ -75,11 +75,11 @@ def baseline_score(features: Sequence[float]) -> float:
 def sigmoid(x: float) -> float:
     if not math.isfinite(x):
         raise ValueError("sigmoid input must be finite")
-    if x >= 0:
-        z = math.exp(-min(x, 60.0))
-        return 1.0 / (1.0 + z)
-    z = math.exp(max(x, -60.0))
-    return z / (1.0 + z)
+    if x >= 35.0:
+        return 1.0
+    if x <= -35.0:
+        return 0.0
+    return 1.0 / (1.0 + math.exp(-x))
 
 
 def eval_tree(node: Mapping[str, Any], features: Sequence[float]) -> float:
@@ -103,19 +103,19 @@ def eval_tree(node: Mapping[str, Any], features: Sequence[float]) -> float:
 
 
 def predict_artifact(artifact: Mapping[str, Any], features: Sequence[float]) -> float:
-    """Evaluates an exported JSON model artifact (gbdt_binary or logreg_binary)."""
+    """Evaluates an exported JSON model artifact (gbdt_binary, gbdt_ranker, or logreg_binary)."""
     vec = _validate_features(features)
     model_type = artifact.get("model_type")
-    if model_type == "gbdt_binary":
+    if model_type in ("gbdt_binary", "gbdt_ranker"):
         margin = float(artifact.get("base_score", 0.0))
         lr = float(artifact.get("learning_rate", 0.1))
         for tree in artifact.get("trees", []):
             margin += lr * eval_tree(tree, vec)
-        return sigmoid(margin)
+        return max(0.0, min(1.0, sigmoid(margin)))
 
     if model_type == "logreg_binary":
-        means = artifact["scaler_mean"]
-        stds = artifact["scaler_std"]
+        means = artifact.get("scaler_mean") or [0.0] * len(vec)
+        stds = artifact.get("scaler_std") or [1.0] * len(vec)
         weights = artifact["weights"]
         if len(means) != len(vec) or len(stds) != len(vec) or len(weights) != len(vec):
             raise ValueError("logreg artifact parameter dimensions do not match feature vector")
@@ -124,6 +124,6 @@ def predict_artifact(artifact: Mapping[str, Any], features: Sequence[float]) -> 
         for i, val in enumerate(vec):
             std = float(stds[i]) or 1.0
             z += float(weights[i]) * ((val - float(means[i])) / std)
-        return sigmoid(z)
+        return max(0.0, min(1.0, sigmoid(z)))
 
     raise ValueError(f"unsupported model_type: {model_type}")

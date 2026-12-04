@@ -90,3 +90,40 @@ func (h *RecommendationHandler) RecordRecommendationOutcome(w http.ResponseWrite
 	}
 	RespondJSON(w, http.StatusOK, map[string]string{"status": "recorded"})
 }
+
+// RecordRecommendationClick serves POST /api/v1/user/recommendations/click
+func (h *RecommendationHandler) RecordRecommendationClick(w http.ResponseWriter, r *http.Request) {
+	userID := GetUserIDFromContext(r.Context())
+	if userID == "" {
+		RespondError(w, http.StatusUnauthorized, "authorization required")
+		return
+	}
+
+	var req models.RecommendationClickRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil {
+		RespondError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if err := h.service.RecordClick(r.Context(), userID, req); err != nil {
+		RespondError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	RespondJSON(w, http.StatusOK, map[string]string{"status": "recorded"})
+}
+
+// GetRecommenderABSummary serves GET /api/v1/admin/analytics/recommender-ab?days=30
+func (h *RecommendationHandler) GetRecommenderABSummary(w http.ResponseWriter, r *http.Request) {
+	days := 30
+	if rawDays := r.URL.Query().Get("days"); rawDays != "" {
+		if parsed, err := strconv.Atoi(rawDays); err == nil && parsed > 0 {
+			days = parsed
+		}
+	}
+	summary, err := h.service.GetABSummary(r.Context(), days)
+	if err != nil {
+		log.Printf("[Recommender] ab summary error: %v", err)
+		RespondError(w, http.StatusInternalServerError, "failed to load recommender A/B summary")
+		return
+	}
+	RespondJSON(w, http.StatusOK, summary)
+}

@@ -49,9 +49,13 @@ next-env.d.ts
 # Compiled phoneme test output
 .tmp-phonemes/
 
-# Python
+# Python & ML artifacts
 __pycache__/
 *.pyc
+/ml/.venv/
+/ml/data/
+/mlruns/
+/catboost_info/
 
 # Playwright CLI artifacts
 .playwright-cli/

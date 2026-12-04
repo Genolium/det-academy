@@ -47,6 +47,7 @@ type evaluationSignals struct {
 
 func reconcileEvaluation(score float64, feedback string, evidence []Evidence, input EnrichInput, signals evaluationSignals) (float64, string, string, []Evidence) {
 	score = math.Min(1, math.Max(0, score))
+	responseText := firstNonEmpty(input.Response, input.Transcript)
 
 	// The model may be harsher than the rule-based baseline (it can see
 	// off-topic content and weak grammar), but it may not inflate the score:
@@ -75,12 +76,25 @@ func reconcileEvaluation(score float64, feedback string, evidence []Evidence, in
 		score = math.Min(score, 0.10)
 	}
 
-	if countWords(firstNonEmpty(input.Response, input.Transcript)) < 5 {
+	if countWords(responseText) < 5 {
 		score = math.Min(score, 0.05)
 	}
 
+	trimmedFeedback := strings.TrimSpace(feedback)
+	guard := DetectGaming(input.Prompt, responseText)
+	if guard.Flagged {
+		score = math.Min(score, guard.MaxScoreCap)
+		if guard.ReasonRU != "" && !strings.Contains(trimmedFeedback, guard.ReasonRU) {
+			if trimmedFeedback == "" {
+				trimmedFeedback = guard.ReasonRU
+			} else {
+				trimmedFeedback = guard.ReasonRU + " " + trimmedFeedback
+			}
+		}
+	}
+
 	score = math.Round(score*100) / 100
-	return score, cefrForScore(score), strings.TrimSpace(feedback), alignEvidence(evidence, firstNonEmpty(input.Response, input.Transcript))
+	return score, cefrForScore(score), trimmedFeedback, alignEvidence(evidence, responseText)
 }
 
 // alignEvidence keeps only quotes that really occur in the response. Models

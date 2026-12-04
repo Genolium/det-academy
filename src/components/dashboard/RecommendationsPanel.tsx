@@ -52,6 +52,11 @@ function modeLabel(mode: string, ru: boolean): { text: string; tone: string } {
         text: ru ? 'Базовый режим (холодный старт)' : 'Baseline (Cold Start)',
         tone: 'bg-sky-500/15 text-sky-300 border-sky-500/30',
       };
+    case 'baseline_ab':
+      return {
+        text: ru ? 'A/B контроль (Baseline)' : 'A/B Control (Baseline)',
+        tone: 'bg-violet-500/15 text-violet-300 border-violet-500/30',
+      };
     case 'baseline_requested':
       return {
         text: ru ? 'Базовый алгоритм (сравнение)' : 'Baseline (Comparison)',
@@ -288,6 +293,15 @@ export const RecommendationsPanel: React.FC<{ variant?: 'dark' | 'light' }> = ({
 
                   <Link
                     href={item.actionUrl}
+                    onClick={() => {
+                      if (data?.recommendationLogId) {
+                        void api.recordRecommendationClick({
+                          recommendationLogId: data.recommendationLogId,
+                          questionId: item.questionId,
+                          rank: item.rank,
+                        }).catch(() => {});
+                      }
+                    }}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#D2F544] hover:bg-[#c4f22c] text-[#0C2418] font-black text-[11px] transition-all"
                   >
                     <span>{ru ? 'Начать' : 'Start'}</span>

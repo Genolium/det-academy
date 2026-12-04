@@ -21,13 +21,15 @@ type TreeNode struct {
 
 // MLArtifact mirrors the JSON schema exported by ml/train_and_eval.py.
 type MLArtifact struct {
-	ModelType          string     `json:"model_type"` // gbdt_binary | logreg_binary
+	ModelType          string     `json:"model_type"` // gbdt_binary | gbdt_ranker | logreg_binary
 	AlgorithmVersion   string     `json:"algorithm_version"`
 	ColdStartMinEvents int        `json:"cold_start_min_events"`
 	FeatureNames       []string   `json:"feature_names"`
 	BaseScore          float64    `json:"base_score"`
 	LearningRate       float64    `json:"learning_rate"`
 	Trees              []TreeNode `json:"trees,omitempty"`
+	ScalerMean         []float64  `json:"scaler_mean,omitempty"`
+	ScalerStd          []float64  `json:"scaler_std,omitempty"`
 	Weights            []float64  `json:"weights,omitempty"`
 	Bias               float64    `json:"bias,omitempty"`
 }
@@ -64,13 +66,19 @@ func LoadArtifactFromBytes(data []byte) (*EmbeddedMLRanker, error) {
 		art.AlgorithmVersion = "ml-embedded-v1"
 	}
 	switch art.ModelType {
-	case "gbdt_binary":
+	case "gbdt_binary", "gbdt_ranker":
 		if len(art.Trees) == 0 {
-			return nil, fmt.Errorf("gbdt_binary artifact has no trees")
+			return nil, fmt.Errorf("%s artifact has no trees", art.ModelType)
 		}
 	case "logreg_binary":
 		if len(art.Weights) != FeatureCount {
 			return nil, fmt.Errorf("logreg_binary artifact weights length %d != %d", len(art.Weights), FeatureCount)
+		}
+		if len(art.ScalerMean) != 0 && len(art.ScalerMean) != FeatureCount {
+			return nil, fmt.Errorf("logreg_binary artifact scaler_mean length %d != %d", len(art.ScalerMean), FeatureCount)
+		}
+		if len(art.ScalerStd) != 0 && len(art.ScalerStd) != FeatureCount {
+			return nil, fmt.Errorf("logreg_binary artifact scaler_std length %d != %d", len(art.ScalerStd), FeatureCount)
 		}
 	default:
 		return nil, fmt.Errorf("unsupported ML artifact model_type %q", art.ModelType)
@@ -114,11 +122,11 @@ func evalTree(node *TreeNode, fv FeatureVector) float64 {
 	return 0.0
 }
 
-// Score returns the predicted learning-gain probability in [0, 1].
-// Matches ml/features.py:predict_artifact to floating-point precision.
+// Score returns the predicted learning-gain / remediation score in [0, 1].
+// Matches ml/features.py:predict_artifact within < 1e-12 IEEE-754 precision.
 func (r *EmbeddedMLRanker) Score(fv FeatureVector) float64 {
 	switch r.artifact.ModelType {
-	case "gbdt_binary":
+	case "gbdt_binary", "gbdt_ranker":
 		margin := r.artifact.BaseScore
 		for i := range r.artifact.Trees {
 			margin += r.artifact.LearningRate * evalTree(&r.artifact.Trees[i], fv)
@@ -126,8 +134,17 @@ func (r *EmbeddedMLRanker) Score(fv FeatureVector) float64 {
 		return clamp01(sigmoid(margin))
 	case "logreg_binary":
 		margin := r.artifact.Bias
+		hasScaler := len(r.artifact.ScalerMean) == FeatureCount && len(r.artifact.ScalerStd) == FeatureCount
 		for i := 0; i < FeatureCount; i++ {
-			margin += r.artifact.Weights[i] * fv[i]
+			val := fv[i]
+			if hasScaler {
+				std := r.artifact.ScalerStd[i]
+				if std == 0 {
+					std = 1.0
+				}
+				val = (val - r.artifact.ScalerMean[i]) / std
+			}
+			margin += r.artifact.Weights[i] * val
 		}
 		return clamp01(sigmoid(margin))
 	default:
